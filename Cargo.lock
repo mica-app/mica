@@ -649,6 +649,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-foundation",
+ "thiserror",
 ]
 
 [[package]]

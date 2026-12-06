@@ -1,4 +1,4 @@
-//! Spike 4 driver: spike4 <video|-> <audio> <out> <mp4|m4v|mov> [thumb.jpg] [chapters.txt] [subs.vtt]
+//! Spike 4 driver: spike4 <video|-> <audio> <out> <mp4|m4v> [thumb.jpg] [chapters.txt] [subs.vtt]
 //! chapters.txt lines: "<seconds> <title>".
 #[cfg(target_os = "macos")]
 fn main() {
@@ -22,7 +22,7 @@ fn main() {
         })
         .unwrap_or_default();
     let subtitles = opt(7)
-        .map(|p| parse_vtt(&std::fs::read_to_string(p).unwrap()))
+        .map(|p| parse_vtt(&std::fs::read_to_string(p).unwrap()).unwrap())
         .unwrap_or_default();
     let out = PathBuf::from(&a[3]);
     if !subtitles.is_empty() {
@@ -32,7 +32,6 @@ fn main() {
         output: out,
         container: match a[4].as_str() {
             "m4v" => Container::M4v,
-            "mov" => Container::Mov,
             _ => Container::Mp4,
         },
         title: "Spike4 Test Title \u{2014} d\u{e9}j\u{e0} vu".into(),
@@ -47,7 +46,16 @@ fn main() {
     };
     let t = std::time::Instant::now();
     match Mux::join(opt(1).as_deref(), std::path::Path::new(&a[2]), &meta) {
-        Ok(p) => println!("OK {} in {:.2}s", p.display(), t.elapsed().as_secs_f64()),
+        Ok(s) => {
+            for w in &s.warnings {
+                println!("warning: {w:?}");
+            }
+            println!(
+                "OK {} in {:.2}s",
+                s.path.display(),
+                t.elapsed().as_secs_f64()
+            )
+        }
         Err(e) => {
             println!("ERR {e} after {:.2}s", t.elapsed().as_secs_f64());
             std::process::exit(1)
