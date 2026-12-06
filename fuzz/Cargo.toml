@@ -1,0 +1,38 @@
+[package]
+name = "mica-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+mica-yt = { path = "../crates/mica-yt" }
+mica-media = { path = "../crates/mica-media" }
+
+# Its own workspace: `cargo fuzz` builds it with nightly and sanitizer flags.
+[workspace]
+
+[[bin]]
+name = "hls_filter"
+path = "fuzz_targets/hls_filter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_vtt"
+path = "fuzz_targets/parse_vtt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "player_response"
+path = "fuzz_targets/player_response.rs"
+test = false
+doc = false
+bench = false
