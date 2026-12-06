@@ -106,7 +106,7 @@ async fn main() {
                     .send()
                     .await
                 {
-                    Ok(r) => format!("segment HTTP {}", r.status().as_u16()),
+                    Ok(r) => format!("segment HTTP {} ({:?})", r.status().as_u16(), r.version()),
                     Err(e) => format!("segment error {e}"),
                 },
                 None => "no segment".to_string(),

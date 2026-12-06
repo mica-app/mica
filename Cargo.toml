@@ -11,6 +11,6 @@ license = "GPL-3.0-or-later"
 [profile.release]
 lto = "fat"
 codegen-units = 1
-opt-level = "s"
+opt-level = "z"
 panic = "abort"
 strip = true
