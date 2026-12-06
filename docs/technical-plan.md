@@ -32,6 +32,7 @@ An independent review found errors in the first draft. The owner then settled ev
 8. **Commits and PRs carry no Claude credit:** no `Co-Authored-By` lines and no "Generated with Claude" lines (§16).
 9. **Idle gate:** Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded, window 1440 × 900 (§1).
 10. **Settings is a separate window**, like System Settings: 8 panes with coloured icon tiles, a search field that filters every setting, 900 × 660 by default with the size remembered, opened with ⌘, (§4).
+11. **Code review findings (Rust, security, performance) on code not written yet** are hard requirements in the sections below, each with an acceptance check, and are tracked in `docs/review-followups.md`.
 
 ---
 
@@ -68,7 +69,7 @@ Six crates. Every crate except `mica-app` and `mica-media` builds and tests with
 
 ```
 mica/
-  Cargo.toml            workspace, shared deps, [profile.release] lto="fat", codegen-units=1, opt-level="s", panic="abort", strip=true
+  Cargo.toml            workspace, shared deps, [profile.release] lto="fat", codegen-units=1, opt-level="z", panic="abort", strip=true
   design/tokens.json    generated from DESIGN.md in Phase 1, the single source for colours, type and space
   crates/
     mica-core/          runtime, HTTP, rate limits, commands, settings, add-ons, downloads queue
@@ -83,8 +84,8 @@ mica/
 
 | Crate | Job | Public interface (sketch) | Main dependencies |
 | --- | --- | --- | --- |
-| `mica-core` | Owns the tokio runtime, the one `reqwest` client, token buckets, the command registry, typed settings, SponsorBlock / RYD / DeArrow / RSS clients, the download queue | `Core::start(paths) -> Core`; `core.spawn(fut)`; `Http::get(req, Bucket)`; `CommandId`, `Command { id, title, default_keys, menu, available: fn(&UiState) -> bool }`; `Settings::get::<T>() / set()`; `Addons::segments(video) / votes(video) / branding(video)`; `Downloads::enqueue(item) / pause / resume / events()` | tokio (rt-multi-thread, time, sync, fs), reqwest (rustls-tls-native-roots, gzip, brotli, stream), serde, serde_json, quick-xml, sha2, ed25519-dalek, thiserror, tracing |
-| `mica-yt` | Everything that talks to YouTube, through Mica's own Innertube client (modules forked from rustypipe where useful, GPL-3.0 to GPL-3.0) | `trait Extractor` (below); `innertube::Client`; `Rules::load(signed_bytes)`; `hls::filter(master, Cap) -> String`; `hls::synthesize(dash_formats) -> String`; `deobf` (player JS); `YtError` taxonomy | rquickjs (current 0.15, MIT), regex, mica-core; no rustypipe crate dependency |
+| `mica-core` | Owns the tokio runtime, the one `reqwest` client, token buckets, the command registry, typed settings, SponsorBlock / RYD / DeArrow / RSS clients, the download queue | `Core::start(paths) -> Core`; `core.spawn(fut)`; `Http::get(req, Bucket)`; `CommandId`, `Command { id, title, default_keys, menu, available: fn(&UiState) -> bool }`; `Settings::get::<T>() / set()`; `Addons::segments(video) / votes(video) / branding(video)`; `Downloads::enqueue(item) / pause / resume / events()` | tokio (rt-multi-thread, time, sync, fs), reqwest (native-tls, http2, gzip, brotli, stream; see §3 "TLS backend"), serde, serde_json, quick-xml, sha2, ed25519-dalek, thiserror, tracing |
+| `mica-yt` | Everything that talks to YouTube, through Mica's own Innertube client (modules forked from rustypipe where useful, GPL-3.0 to GPL-3.0) | `trait Extractor` (below); `innertube::Client`; `Rules::load(signed_bytes)`; `hls::filter(master, Cap) -> Filtered`; `hls::synthesize(dash_formats) -> String`; `deobf` (player JS); `YtError` taxonomy | rquickjs (current 0.15, MIT), regex, mica-core; no rustypipe crate dependency |
 | `mica-store` | One SQLite file in the app container | `Store::open(path)`; `Store::writer()` actor; typed queries per table; `export_v1(&mut Write)`, `import(reader, Format)` | rusqlite (bundled), serde |
 | `mica-media` | Everything that touches AVFoundation, AVKit, MediaPlayer, ImageIO, VideoToolbox | `Player::new(view) / load(PlayItem) / set_cap(Cap) / boundary(times, cb) / release()`; `Pip`; `NowPlaying::update(meta)`; `Mux::join(video, audio, Meta) -> Result<Path>`; `Thumb::decode(bytes, px) -> CGImage` | objc2, objc2-foundation, objc2-av-foundation, objc2-av-kit, objc2-media-player, objc2-core-media, objc2-image-io, objc2-quartz-core, block2, dispatch2 |
 | `mica-app` | Window, screens, theming, menus, accessibility | `main()` only; internally `AppDelegate`, `Router`, one view controller per screen | objc2-app-kit, mica-media, mica-core, mica-store, mica-yt |
@@ -127,7 +128,13 @@ pub struct Chain { links: Vec<Box<dyn Extractor>> } // implements Extractor: tri
 
 **QuickJS decision: in-process.** rustypipe runs YouTube's player code with `rquickjs` in-process (its `Cargo.toml` depends on `rquickjs = 0.9`), and Mica's forked deobfuscation module does the same on the current rquickjs. The primary playback route (`web_safari` HLS, §6) does not need signature or `n` deobfuscation (unverified for every video; spike 3 checks), so QuickJS runs only for route 2 and downloads, and only when the player script version changes. Rules: one runtime at a time, memory limit 16 MB, 2 s interrupt timeout, no host functions exposed, runtime dropped immediately after the deobfuscation functions are extracted, results cached by player version. QuickJS is an interpreter, so no JIT entitlement is needed. A sandboxed XPC helper would cost a second process (several MB resident) and an XPC bundle for little gain while the app itself is sandboxed; revisit only if spike 3 shows the transient peak breaks the idle gate or a QuickJS CVE appears.
 
-**Memory implications.** Two tokio workers plus two blocking threads keep thread stacks touched to well under 1 MB. One `reqwest::Client` (one connection pool, HTTP/2 to googlevideo) for everything. No global caches without a byte cap; every cache is listed in §9.
+**Memory implications.** Two tokio workers plus two blocking threads keep thread stacks touched to well under 1 MB. One `reqwest::Client` for everything: `pool_max_idle_per_host(1)`, `pool_idle_timeout(30 s)`, HTTP/2 where the server offers it. HTTP/2 is enabled explicitly (reqwest's `http2` feature; it was off until 2026-12-06 while this text already claimed it). Verified 2026-12-06: `www.youtube.com` and `manifest.googlevideo.com` negotiate HTTP/2; the `rr*.googlevideo.com` segment hosts answered HTTP/1.1. No global caches without a byte cap; every cache is listed in §9.
+
+**Hard requirement: runtime shape.** `mica-core` builds the runtime with `tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(2).thread_stack_size(256 * 1024)`; no other crate creates a runtime (`mica-yt` has tokio only as a dev-dependency). *Acceptance:* a unit test in `mica-core` asserts the builder values, and the idle RAM gate run lists exactly 2 tokio worker threads in `sample <pid>`.
+
+**TLS backend (decided 2026-12-06, measured).** reqwest uses `native-tls`, which on macOS is Security.framework: the system trust store and the system TLS stack, no bundled crypto. Release size of the `mica-yt` probe example: rustls + aws-lc-rs 2,383,424 B (opt "s") / 2,126,672 B (opt "z"); native-tls 1,186,544 B / 1,056,944 B; native-tls + HTTP/2 1,368,848 B / 1,223,328 B. rustls with `ring` would still bundle its own crypto and needs a second crate to reach the system trust store, so it cannot be smaller than native-tls. **Release profile:** `opt-level = "z"` (about 10 % smaller than "s"); the 1 h mux join, the only CPU-heavy Rust loop so far, measured within run-to-run noise (s 1.8–6.2 s, z 2.5–4.3 s, I/O-bound) on 2026-12-06.
+
+**Hard requirement: the mux runs out of process.** `Mux::join` is blocking (it documents `spawn_blocking`), and it hands AVFoundation untrusted media. It runs in a small XPC helper (`MicaMux.xpc`) so a crash or memory spike on a hostile file cannot take down playback. *Acceptance:* killing the helper during a join marks the download failed and resumable while the app keeps running; the app's own footprint rises by less than 2 MB during a 1 h join.
 
 ---
 
@@ -335,6 +342,14 @@ Every error is written to `error_log` (kind, route, video id, no personal data) 
 
 `rules.json` holds client names and versions, Innertube API keys and context fields, the player route order, regex patterns used to find deobfuscation functions in the player script, and canary results. It contains no code. Release flow: CI builds `rules.json`, signs it with an Ed25519 key kept offline (`minisign`-compatible signature), and attaches `rules.json` + `rules.json.sig` to a GitHub Release in `mica-app/rules`. The app checks at launch and every 6 h (If-None-Match), verifies the signature with the public key compiled into the binary, rejects a lower `serial` than the current one, validates against the schema (regexes compiled with size limits), and keeps the last good file. A bundled copy ships in the app as the floor.
 
+**Hard requirements for the rules file** (each with a unit test in `mica-yt::rules`):
+- **Caps before parsing:** body ≤ 256 KB (streamed with a cap, like the player JSON), JSON nesting depth ≤ 16, ≤ 64 regexes, each ≤ 1 KB source and compiled with `regex::RegexBuilder::size_limit(1 MB)`. Over any cap → rejected, last good file kept.
+- **Rollback:** the signed payload carries `serial`; a file with `serial` ≤ the stored one is rejected (the stored serial survives app updates; the bundled floor's serial is the minimum).
+- **Max age:** the signed payload carries `issued_at`; a file older than 30 days is rejected as a new download (stops replay of an old, valid file), and the app keeps its current file.
+- **Key rotation:** two Ed25519 public keys are compiled in (current and next). A file signed by either verifies; the release after a rotation drops the old key. The private keys live on offline hardware tokens (below), never on CI.
+- **Visitor id:** `Innertube::visitor_data()` is persisted in SQLite (`settings` table) after the first player call and restored with `set_visitor_data()` at launch (validated: non-empty, ≤ 1024 visible ASCII bytes; real ids are ~440 bytes). *Acceptance:* a second launch sends `X-Goog-Visitor-Id` on its first request.
+- *Fuzz target:* `rules` (parse + signature check), see §11.
+
 ### yt-dlp fallback: cut from 1.0
 
 A sandboxed app very likely cannot run an executable it downloaded itself. Files a sandboxed app writes get the quarantine attribute, and Gatekeeper and the sandbox block launching them (**unverified** in detail, but not worth a spike given the schedule). Weakening the sandbox to allow it is not acceptable. 1.0 therefore has no yt-dlp. The prototype's Advanced row "Use yt-dlp as a last resort" is removed from the native Settings, and `DESIGN.md`/the prototype need the same change. "Try another way" on the block screen means route 2 and a rules refresh. This is a technical change, not a user-facing feature cut, because the user-facing promise ("try other ways automatically") stays.
@@ -350,7 +365,7 @@ A scheduled GitHub Actions job (macOS runner, 06:00 UTC) runs `mica-yt`'s live t
 ### HLS selection
 
 1. Fetch the master playlist (route 1) or synthesize one (routes 2–4).
-2. Filter: keep only `CODECS` with `avc1` and `mp4a`, and drop variants above the user's cap or the smart-quality cap. The default cap is 1080 lines at ≤ 30 fps (`FRAME-RATE` attribute), so 60 fps variants are present only when the user picks 1080p60 or 720p60 in the quality menu.
+2. Filter: keep only `CODECS` with `avc1` and `mp4a`, and drop variants above the user's cap or the smart-quality cap. The cap compares the short side (`min(width, height)`), so portrait videos are capped like landscape ones. The default cap is 1080 lines at ≤ 30 fps (`hls::Cap::new`, `max_fps: Some(30)`), so 60 fps variants are present only when the user picks 1080p60 or 720p60 in the quality menu (`max_fps: None`). The master is untrusted input: every URI must be https on `*.googlevideo.com` or its variant/rendition is dropped, `EXT-X-KEY`/`SESSION-KEY`/`SESSION-DATA` are removed (YouTube HLS is unencrypted), malformed attribute lists are rejected (implemented 2026-12-06 in `mica-yt::hls`). Audio only uses `Cap { audio_only: true, .. }`: a master whose single variant is the AAC-LC rendition.
 3. Serve the filtered master through an `AVAssetResourceLoaderDelegate` on a custom scheme (`mica-hls://<id>/master.m3u8`). Media playlist and segment URIs inside stay absolute `https://` so AVFoundation fetches them itself. Synthesized media playlists are also served by the delegate. **Unverified:** that AVPlayer fetches absolute HTTPS media playlists listed in a resource-loader master without routing them back to the delegate (spike 1).
 4. Manual quality = a master with one variant, swapped in with `replaceCurrentItem` at the current time.
 
@@ -358,9 +373,9 @@ A scheduled GitHub Actions job (macOS runner, 06:00 UTC) runs `mica-yt`'s live t
 
 | Setting | Value | Reason |
 | --- | --- | --- |
-| `AVPlayerItem.preferredForwardBufferDuration` | 10 s video, 60 s audio only | Buffered segments live in our process. 1080p60 HLS at ~5–9 Mbps is 6–11 MB per 10 s; the default can grow much larger |
+| `AVPlayerItem.preferredForwardBufferDuration` | 2 s video, +1 s after each stall up to 5 s (reset per item); 60 s audio only | Buffered segments live in our process. 1080p60 HLS at ~5–9 Mbps is 6–11 MB per 10 s; the default can grow much larger. **Hard requirement** (performance review 2026-12-06). *Acceptance:* the 1080p30 RAM gate passes with the 2 s value, and a throttled-network test (Network Link Conditioner, 3G) shows the value growing to 5 s and no further |
 | `preferredMaximumResolution` | Window's backing pixel size, capped at 1920 × 1080 | Smart quality: a small window never fetches 1080p |
-| `preferredPeakBitRate` | 0 (none) on AC; 2.5 Mbps on battery or Low Power Mode if smart quality is on | Battery read via IOKit power sources; Low Power Mode via `NSProcessInfo.isLowPowerModeEnabled` |
+| `preferredPeakBitRate` | The highest `BANDWIDTH` left in the filtered master (so AVPlayer never probes above the cap); 2.5 Mbps on battery or Low Power Mode if smart quality is on | **Hard requirement.** Battery read via IOKit power sources; Low Power Mode via `NSProcessInfo.isLowPowerModeEnabled`. *Acceptance:* unit test on the value derived from `hls::filter` output; player test logs `accessLog().events.last.indicatedBitrate` ≤ the value |
 | `automaticallyWaitsToMinimizeStalling` | true | |
 | `AVPlayerLayer` | Attached to a plain layer-backed `NSView` (not `AVPlayerView`) | Lighter, custom controls per `DESIGN.md`; `AVPlayerView` only if spike 2 shows PiP needs it |
 | `audioTimePitchAlgorithm` | `.timeDomain` for ≤ 2×, `.spectral` above | Speech stays clear at speed |
@@ -394,7 +409,8 @@ Leaving Watch (no mini player in 1.0, so playback stops unless PiP is open): rem
 
 - **Formats:** DASH from route 2 (`android_vr`): H.264 video (itag 137 for 1080p, 299 for 1080p60, lower as chosen) plus AAC audio (itag 140); audio-only = 140 alone into `.m4a`. 4K exists on YouTube only as VP9 or AV1; 4K muxing is **best effort** (owner decision): offered when `AVAssetWriter` can pass AV1 (or VP9) into an MP4 on macOS 14, which spike 4 and the downloads track test. If it cannot, the 4K options stay hidden and the quality menu says "up to 1080p".
 - **Fetching:** `reqwest` range requests in 10 MB chunks (`Range` header; YouTube throttles large unranged reads), written to `<name>.video.part` / `.audio.part`, offset stored in `download.bytes_done` after each chunk, so pause, quit and resume continue where they stopped. URLs expire; on 403 the format list is refreshed and the download resumes at the same offset. Concurrency: 2 downloads (1 on battery), within the `media` cap.
-- **Joining:** `AVAssetReader` (passthrough, `outputSettings = nil`) on both parts → `AVAssetWriter` (`.mp4` or `.m4a`) with passthrough inputs. No ffmpeg. Metadata via `AVMetadataItem`: title, artist (channel), description, creation date, artwork (thumbnail JPEG), URL in comment.
+- **Verify before muxing (hard requirement):** each finished part's size must equal the format's `contentLength`; YouTube publishes no hash, so the integrity check is size plus `AVAsset.isReadable` and a duration within 1 s of `approxDurationMs`. A mismatch deletes the part and restarts it once, then fails the download with "Download was incomplete". *Acceptance:* tests truncate a part by one byte and append one byte; both are caught before `Mux::join` runs.
+- **Joining:** `AVAssetReader` (passthrough, `outputSettings = nil`) on both parts → `AVAssetWriter` (`.mp4` or `.m4a`) with passthrough inputs, in the mux helper process (§3). Output names come from `mux::safe_file_name` (no control or bidi characters, no `/` or `:`, no leading dots, ≤ 200 bytes); the temporary file is hidden with a random suffix. No ffmpeg. Metadata via `AVMetadataItem`: title, artist (channel), description, creation date, artwork (thumbnail JPEG), URL in comment.
 - **Chapters:** `AVAssetWriter` text track with chapter titles associated to the video track with `.chapterList` — supported for QuickTime-family files; for `.mp4` **unverified** (spike 4). If not supported, write chapters to `.m4v`/`.m4a` instead of `.mp4`, or as a sidecar `.chapters.txt`.
 - **Subtitles:** a `tx3g` subtitle track embedded if spike 4 shows the writer accepts it for MP4; always also write a sidecar `.srt` next to the file (converted from YouTube timed text), because players differ in what they read.
 - **What AVFoundation cannot do here:** no Opus or VP9-in-WebM handling, no re-encode in passthrough, no arbitrary metadata atoms beyond `AVMetadataItem` keys. Everything else is out of scope.
@@ -412,6 +428,7 @@ Leaving Watch (no mini player in 1.0, so playback stops unless PiP is open): rem
 - **Cost and size choice:** a 3-across card at 1440 × 900 is about 370 pt wide; at full Retina that is 740 × 416 px = 1.2 MB as 32-bit BGRA. 16-bit output is not an option: ImageIO decodes to 8-bit-per-component formats, and Core Animation may convert other formats back to 32-bit when compositing. Instead, decode at **about 1.5× the point size** (555 × 312 px ≈ 0.7 MB) and let Core Animation scale up. Spike 1 compares sharpness and bytes for 1×, 1.5× and 2×.
 - **Mitigations, in order:** (1) the 1.5× decode; (2) Continue and Shorts thumbnails decoded at their smaller cell size; (3) only visible cells plus one prefetched row hold images; (4) decoded-image LRU capped at **12 MB** (hard cap, evicts least-recently displayed first); (5) on entering Watch, the LRU is emptied and back-stack controllers are released (only their route and scroll offset are kept), so Home costs nothing while video plays. Returning to Home re-decodes from the disk cache, which takes about 5 ms per image on the blocking pool.
 - **Reuse:** `prepareForReuse` clears `layer.contents`; images are owned by the LRU, not the cells.
+- **Hard requirements (performance review 2026-12-06):** (a) the decoded-image LRU **starts at 8 MB** and may grow to the 12 MB cap only on screens that need it (Home at full Retina), shrinking back on navigation; (b) grid and list thumbnails always use `mqdefault` unless the cell is wider than 320 px at 1.5×; (c) decode at 1.5× the point size, never 2×; (d) after a burst of decodes or a screen change, call `malloc_zone_pressure_relief(NULL, 0)` once (debounced to at most once per 2 s) so freed decode buffers return to the system. *Acceptance:* the idle gate run logs LRU bytes ≤ 8 MB on a 1440 × 900 Home; a test asserts the chosen URL is `mqdefault` for a 370 pt card; `footprint` 5 s after leaving Search drops by at least the LRU bytes freed.
 - **Per-screen budget (app footprint, excluding decoder):**
 
 | Screen | Budget | Main cost |
@@ -463,13 +480,28 @@ Not requested: camera, microphone, contacts, location, Apple Events, JIT (`cs.al
 
 **Network destinations (complete list):** `www.youtube.com`, `youtubei.googleapis.com` (Innertube), `*.googlevideo.com` (media), `i.ytimg.com`, `yt3.ggpht.com` (images), `sponsor.ajay.app` (+ DeArrow thumbnail host if enabled), `returnyoutubedislikeapi.com` (if enabled), `github.com` and `objects.githubusercontent.com` (appcast, rules). Listed in the Privacy pane and README. A user proxy setting (HTTP/SOCKS5) applies to all of them.
 
+**The host allowlist is enforced in code.** `com.apple.security.network.client` allows any host; the sandbox cannot filter by destination. So every request goes through an allowlist check: https only (plain http only to loopback in tests), no userinfo, default port, host in the list above. Redirects are followed only to allowlisted https hosts, at most 3 hops. Done for `mica-yt` (`innertube::host_allowed`, `media_url_allowed`, applied to Innertube calls, playlist GETs, `hlsManifestUrl` and every URI in a filtered master). *Hard requirement:* `mica-core::Http` applies the same check (and the same redirect policy) to every crate's requests, with the add-on hosts added only while the add-on is enabled. *Acceptance:* a test per crate that a non-allowlisted URL and a redirect to one both fail without a connection being made.
+
+**Response size caps:** every body is streamed with a cap counted after decompression (player/search JSON 2 MB, playlists 1 MB, rules 256 KB, images 2 MB); over the cap the request fails with a typed error.
+
 **No telemetry.** No analytics, crash reporting or usage pings. Crashes are written to the local error log; "Copy for bug report" puts a redacted text block on the clipboard for the user to paste.
 
-**Update signing:** Sparkle 2 verifies each update with EdDSA (Ed25519) signatures plus Apple code signing; the private key lives only in the release machine's Keychain and a sealed offline backup. **Rule signing:** separate Ed25519 key (§6), so a leaked rules key cannot ship code.
+**Update signing:** Sparkle 2 verifies each update with EdDSA (Ed25519) signatures plus Apple code signing. **Rule signing:** separate Ed25519 key (§6), so a leaked rules key cannot ship code.
+
+**Signing keys live on an offline hardware token** (security review 2026-12-06): the Sparkle EdDSA key, both rules keys and the code-signing identity are generated on and kept on a hardware token (e.g. a YubiKey with PIV/OpenPGP, or an offline machine that never connects to a network) and used only on an offline signing machine; CI never holds them. Encrypted backups as in §13.
+
+**Sparkle EdDSA rotation procedure** (Sparkle 2 supports this because an update signed with the *current* key may carry a *new* `SUPublicEDKey` in its Info.plist):
+1. Generate the new key pair on the hardware token; record the new public key.
+2. Ship release N with Info.plist `SUPublicEDKey` = new key, signed (appcast `sparkle:edSignature`) with the **old** key, so every installed copy accepts it.
+3. From release N+1 on, sign with the new key only. Keep the old private key offline (not destroyed) until the oldest supported version has updated past N.
+4. If the old key is compromised: ship N as above immediately, then revoke by never signing with it again; code signing (unchanged self-signed certificate) is the second check that stops a forged update.
+*Acceptance:* a dry run on a test appcast with two local builds proves 1–3 before the first public release.
+
+**Rust panics abort the app.** Release builds use `panic = "abort"` (§17), so a deliberate `panic!`, `unwrap` or `expect` in library code ends the whole process. Library code returns typed errors; `unwrap`/`expect` are allowed only on values proven infallible at that line, with a comment saying why (e.g. a `json!` literal's object), and never on network, file or FFI results.
 
 **Dependency policy:** `cargo deny` (licences allowlist compatible with GPL-3.0: MIT, Apache-2.0, BSD, Zlib, ISC, MPL-2.0, GPL-3.0, Unicode, OFL for fonts; bans duplicate major versions where avoidable; sources only crates.io), `cargo audit` on every PR and nightly, `Cargo.lock` committed, new dependencies need a line in `docs/dependencies.md` saying why. Mica depends on rquickjs directly (0.15, 2026-11-27) rather than on rustypipe, which pins 0.9.
 
-**Fuzzing (`cargo fuzz`, 10 min per target nightly), four targets:** (1) rules file parse + signature check, (2) HLS master/media playlist parser and filter, (3) DASH `sidx` parser and HLS synthesizer, (4) importers (Takeout, FreeTube, NewPipe, `mica-export`). Other parsers are covered by unit tests and recorded fixtures.
+**Fuzzing (`cargo fuzz`, 10 min per target nightly):** the `fuzz/` crate (outside the workspace) has `hls_filter`, `parse_vtt` and `player_response` since 2026-12-06. Still to add, each a hard requirement in the phase that lands its parser: `rules` (parse + signature check, with the caps above), `sidx` + HLS synthesizer, and the importers (Takeout, FreeTube, NewPipe, `mica-export`). Other parsers are covered by unit tests and recorded fixtures.
 
 ---
 
@@ -579,7 +611,7 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 
 ## 17. Crash handling
 
-- **Rust panics:** `panic = "abort"` in release builds, so a panic never unwinds across an Objective-C frame. A panic hook runs first and appends the message, thread name and a short backtrace (`std::backtrace`, symbol names only) to `error_log` and to `Library/Logs/Mica/crash.log`, then aborts. Debug builds keep unwinding for tests.
+- **Rust panics:** `panic = "abort"` in release builds, so a panic never unwinds across an Objective-C frame. A panic hook runs first and appends the message, thread name and a short backtrace (`std::backtrace`, symbol names only) to `error_log` and to `Library/Logs/Mica/crash.log`, then aborts. Debug builds keep unwinding for tests. Because of this, a panic is never used as error handling: see "Rust panics abort the app" in §11.
 - **Objective-C exceptions:** AppKit and AVFoundation can raise `NSException`, and an exception unwinding into Rust is undefined behaviour. Calls that are documented to throw (KVO setup, `AVAssetWriter` inputs, `NSKeyedUnarchiver`, collection-view batch updates) go through `objc2::exception::catch` (objc2's `catch` feature) at the FFI boundary. A caught exception becomes a Rust `Err`, which is logged and shown as the relevant error state.
 - **Hangs:** a main-thread watchdog on the runtime pings the main queue every 2 s. Three missed pings write a "main thread stalled" entry with the current route.
 - **Reports:** no crash uploader (no telemetry). macOS writes its own `.ips` reports to `~/Library/Logs/DiagnosticReports/` (Mica-*.ips). Help → "Report a problem" opens that folder and the error log, and "Copy for bug report" bundles the last 50 log rows with the app and macOS versions. The GitHub issue template asks for the `.ips` file. Release builds keep a `.dSYM` per version, attached to the GitHub Release, so the maintainers can symbolicate.

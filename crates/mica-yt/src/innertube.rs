@@ -118,7 +118,8 @@ impl ClientDef {
             "clientVersion": self.client_version,
             "hl": "en", "timeZone": "UTC", "utcOffsetMinutes": 0,
         });
-        let m = c.as_object_mut().unwrap();
+        // Infallible: `c` is the object literal built just above.
+        let m = c.as_object_mut().expect("json! object literal");
         for (k, v) in [
             ("userAgent", &self.user_agent),
             ("deviceMake", &self.device_make),
