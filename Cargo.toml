@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/mica-core", "crates/mica-yt", "crates/mica-store", "crates/mica-media", "crates/mica-app", "xtask"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +11,8 @@ license = "GPL-3.0-or-later"
 [profile.release]
 lto = "fat"
 codegen-units = 1
-opt-level = "s"
-panic = "abort"
+opt-level = "z"
+# Unwind (not abort) so objc2::exception::catch can turn Objective-C exceptions at the
+# FFI boundary into errors instead of crashing Mica (technical plan §17, decided 2026-12-06).
+panic = "unwind"
 strip = true

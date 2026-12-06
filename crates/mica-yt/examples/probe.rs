@@ -1,4 +1,4 @@
-//! `cargo run -p mica-yt --example probe -- [--cap 1080] [--check] <video id>...`
+//! `cargo run -p mica-yt --example probe -- [--cap 1080] [--fps60] [--check] <video id>...`
 //! Prints the chosen route, the HLS master host (never the full URL), and the variants left
 //! after `hls::filter`. `--check` also fetches the best variant's media playlist and its
 //! first segment (Range 0-1023) to prove the URLs are playable without deciphering.
@@ -9,12 +9,14 @@ use mica_yt::{Extractor, hls};
 async fn main() {
     let mut cap = 1080;
     let mut check = false;
+    let mut fps60 = false;
     let mut ids = vec![];
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--cap" => cap = args.next().and_then(|v| v.parse().ok()).unwrap_or(1080),
             "--check" => check = true,
+            "--fps60" => fps60 = true,
             _ => ids.push(a),
         }
     }
@@ -36,29 +38,29 @@ async fn main() {
                 continue;
             }
         };
-        let host = p.hls_master_url.split('/').nth(2).unwrap_or("?");
+        let mica_yt::Master::Remote { url, text: master } = &p.master;
+        let host = url.split('/').nth(2).unwrap_or("?");
         println!(
             "   route={} master_host={host} expires_in={:?}s captions={}",
             p.route,
             p.expires_in_seconds,
             p.captions.len()
         );
-        let master = match ex.fetch_master(&p.hls_master_url).await {
-            Ok(m) => m,
-            Err(e) => {
-                println!("   master fetch FAIL {e:?}");
-                continue;
-            }
+        let all = hls::variants(master).len();
+        let c = hls::Cap {
+            max_fps: if fps60 { None } else { Some(30) },
+            ..hls::Cap::new(cap)
         };
-        let all = hls::variants(&master).len();
-        let filtered = match hls::filter(
-            &master,
-            hls::Cap {
-                max_height: cap,
-                keep_subtitles: false,
-            },
-        ) {
-            Ok(f) => f,
+        let filtered = match hls::filter(master, c) {
+            Ok(f) => {
+                if f.dropped_keys + f.dropped_unsafe > 0 {
+                    println!(
+                        "   warning: dropped {} key/session lines, {} unsafe lines",
+                        f.dropped_keys, f.dropped_unsafe
+                    );
+                }
+                f.text
+            }
             Err(e) => {
                 println!("   filter FAIL {e:?} ({all} variants in master)");
                 continue;
@@ -104,7 +106,7 @@ async fn main() {
                     .send()
                     .await
                 {
-                    Ok(r) => format!("segment HTTP {}", r.status().as_u16()),
+                    Ok(r) => format!("segment HTTP {} ({:?})", r.status().as_u16(), r.version()),
                     Err(e) => format!("segment error {e}"),
                 },
                 None => "no segment".to_string(),

@@ -1,15 +1,47 @@
 //! HLS master playlist filtering for AVPlayer (technical plan §6/§7).
+//!
+//! The master comes from the network, so it is treated as hostile: every URI must be
+//! https on `*.googlevideo.com`, malformed attribute lists and control characters drop
+//! the tag, and key/session tags are removed (YouTube HLS is not encrypted).
 
 use crate::error::YtError;
-use crate::innertube::Format;
+use crate::innertube::{Format, media_url_allowed};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Cap {
-    /// Keep variants whose RESOLUTION height is at most this.
+    /// Keep variants whose short side (min of width, height) is at most this, so portrait
+    /// videos are capped the same way as landscape ones.
     pub max_height: u32,
+    /// Keep variants at most this frame rate. `None` keeps 60 fps (only when the user
+    /// picks it: 1080p60 costs more decoder memory than the gate allows by default).
+    pub max_fps: Option<u32>,
     /// Keep SUBTITLES media groups (WebVTT) referenced by kept variants.
     pub keep_subtitles: bool,
+    /// Produce a master whose only variant is the AAC audio rendition.
+    pub audio_only: bool,
+}
+
+impl Cap {
+    /// `max_height`, at most 30 fps, no subtitles, video.
+    pub fn new(max_height: u32) -> Cap {
+        Cap {
+            max_height,
+            max_fps: Some(30),
+            keep_subtitles: false,
+            audio_only: false,
+        }
+    }
+}
+
+/// The filtered master and what was removed from it (for a warning log).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filtered {
+    pub text: String,
+    /// `EXT-X-KEY`, `EXT-X-SESSION-KEY` and `EXT-X-SESSION-DATA` lines removed.
+    pub dropped_keys: usize,
+    /// Lines removed for untrusted URIs, control characters or bad syntax.
+    pub dropped_unsafe: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,23 +54,59 @@ pub struct Variant {
     pub audio_group: Option<String>,
 }
 
-/// Split `KEY=value,KEY="quoted, value"` into pairs.
-fn attrs(s: &str) -> Vec<(&str, &str)> {
+type Attrs<'a> = Vec<(&'a str, &'a str)>;
+
+/// Any C0/C1 control character (including tab, CR, LF, ESC, DEL).
+fn clean(l: &str) -> bool {
+    !l.chars().any(char::is_control)
+}
+
+/// Strictly split `KEY=value,KEY="quoted, value"` into pairs (quotes removed). `None` for
+/// duplicate keys, unbalanced or stray quotes, empty items, bad key names or control
+/// characters.
+fn attrs(s: &str) -> Option<Attrs<'_>> {
+    if !clean(s) {
+        return None;
+    }
+    let mut out: Attrs = vec![];
+    for part in split_top(s)? {
+        let (k, v) = part.split_once('=')?;
+        if k.is_empty()
+            || !k
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return None;
+        }
+        let v = match v.strip_prefix('"') {
+            Some(q) => q.strip_suffix('"').filter(|i| !i.contains('"'))?,
+            None if v.contains('"') => return None,
+            None => v,
+        };
+        if out.iter().any(|(x, _)| *x == k) {
+            return None;
+        }
+        out.push((k, v));
+    }
+    Some(out)
+}
+
+/// Split on commas outside quotes; `None` if a quote is left open.
+fn split_top(s: &str) -> Option<Vec<&str>> {
     let mut out = vec![];
     let (mut start, mut quoted) = (0, false);
-    let b = s.as_bytes();
-    for i in 0..=b.len() {
-        if i < b.len() && b[i] == b'"' {
-            quoted = !quoted;
-        }
-        if i == b.len() || (b[i] == b',' && !quoted) {
-            if let Some((k, v)) = s[start..i].split_once('=') {
-                out.push((k, v.trim_matches('"')));
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                out.push(&s[start..i]);
+                start = i + 1;
             }
-            start = i + 1;
+            _ => {}
         }
     }
-    out
+    out.push(&s[start..]);
+    (!quoted).then_some(out)
 }
 
 fn get<'a>(a: &[(&'a str, &'a str)], k: &str) -> Option<&'a str> {
@@ -57,114 +125,307 @@ fn variant_of(a: &[(&str, &str)]) -> Option<Variant> {
     })
 }
 
-/// All `EXT-X-STREAM-INF` variants of a master, in order.
+/// Non-blank lines; `\n`, `\r\n` and bare `\r` all end a line.
+fn lines(m: &str) -> impl Iterator<Item = &str> {
+    m.split(['\r', '\n']).filter(|l| !l.trim().is_empty())
+}
+
+/// All well-formed `EXT-X-STREAM-INF` variants of a master, in order.
 pub fn variants(master: &str) -> Vec<Variant> {
-    master
-        .lines()
+    lines(master)
         .filter_map(|l| l.strip_prefix("#EXT-X-STREAM-INF:"))
-        .filter_map(|l| variant_of(&attrs(l)))
+        .filter_map(|l| variant_of(&attrs(l)?))
         .collect()
 }
 
 fn keep(v: &Variant, cap: Cap) -> bool {
-    v.height <= cap.max_height && v.codecs.split(',').any(|c| c.trim().starts_with("avc1"))
+    v.width.min(v.height) <= cap.max_height
+        && cap
+            .max_fps
+            .is_none_or(|m| v.fps.is_none_or(|f| f <= m as f32 + 0.01))
+        && v.codecs.split(',').any(|c| c.trim().starts_with("avc1"))
 }
 
-/// Keep only H.264 (`avc1`) variants up to `cap.max_height`, drop VP9/AV1/HEVC and their
-/// I-frame playlists, keep only the audio (and optionally subtitle) groups still referenced.
-/// Everything else (URIs, ordering, other tags) is passed through untouched.
-pub fn filter(master: &str, cap: Cap) -> Result<String, YtError> {
-    let lines: Vec<&str> = master.lines().collect();
-    // Pass 1: which groups do the kept variants reference?
+/// A URI attribute (if any) must be a trusted media URL.
+fn uri_attr_ok(a: &[(&str, &str)]) -> bool {
+    get(a, "URI").is_none_or(media_url_allowed)
+}
+
+/// Master-playlist tags that never carry a URI and may pass through unchanged.
+const SAFE_TAGS: &[&str] = &[
+    "#EXTM3U",
+    "#EXT-X-VERSION",
+    "#EXT-X-INDEPENDENT-SEGMENTS",
+    "#EXT-X-START",
+];
+
+enum Entry<'a> {
+    Variant {
+        line: &'a str,
+        attrs: Option<Attrs<'a>>,
+        uri: Option<&'a str>,
+    },
+    Media {
+        line: &'a str,
+        attrs: Option<Attrs<'a>>,
+    },
+    IFrame {
+        line: &'a str,
+        attrs: Option<Attrs<'a>>,
+    },
+    Other(&'a str),
+}
+
+impl<'a> Entry<'a> {
+    /// A variant with good syntax and a trusted URI, before the cap is applied.
+    fn variant(&self) -> Option<(Variant, &Attrs<'a>, &'a str)> {
+        match self {
+            Entry::Variant {
+                attrs: Some(a),
+                uri: Some(u),
+                ..
+            } if clean(u) && media_url_allowed(u) => Some((variant_of(a)?, a, *u)),
+            _ => None,
+        }
+    }
+}
+
+const KEY_TAGS: [&str; 3] = ["#EXT-X-KEY:", "#EXT-X-SESSION-KEY:", "#EXT-X-SESSION-DATA:"];
+
+/// Keep only H.264 (`avc1`) variants within `cap`, drop VP9/AV1/HEVC and their I-frame
+/// playlists, keep only the audio (and optionally subtitle) groups still referenced, drop
+/// anything with an untrusted URI or broken syntax. Other tags pass through untouched.
+/// With `cap.audio_only`, the result has a single variant: the AAC audio rendition.
+pub fn filter(master: &str, cap: Cap) -> Result<Filtered, YtError> {
+    let (mut dropped_keys, mut dropped_unsafe) = (0, 0);
+    let ls: Vec<&str> = lines(master).collect();
+    let mut entries = vec![];
+    let mut i = 0;
+    while i < ls.len() {
+        let l = ls[i];
+        i += 1;
+        if !clean(l) {
+            dropped_unsafe += 1;
+        } else if let Some(rest) = l.strip_prefix("#EXT-X-STREAM-INF:") {
+            // The URI is the next line that is not a comment; a tag first means none.
+            let mut uri = None;
+            while let Some(n) = ls.get(i) {
+                if n.starts_with('#') && !n.starts_with("#EXT") {
+                    i += 1;
+                    continue;
+                }
+                if !n.starts_with('#') {
+                    uri = Some(*n);
+                    i += 1;
+                }
+                break;
+            }
+            entries.push(Entry::Variant {
+                line: l,
+                attrs: attrs(rest),
+                uri,
+            });
+        } else if KEY_TAGS.iter().any(|t| l.starts_with(t)) {
+            dropped_keys += 1;
+        } else if let Some(rest) = l.strip_prefix("#EXT-X-MEDIA:") {
+            entries.push(Entry::Media {
+                line: l,
+                attrs: attrs(rest),
+            });
+        } else if let Some(rest) = l.strip_prefix("#EXT-X-I-FRAME-STREAM-INF:") {
+            entries.push(Entry::IFrame {
+                line: l,
+                attrs: attrs(rest),
+            });
+        } else if let Some(rest) = l.strip_prefix("#EXT-X-MAP:") {
+            if attrs(rest).is_some_and(|a| get(&a, "URI").is_some() && uri_attr_ok(&a)) {
+                entries.push(Entry::Other(l));
+            } else {
+                dropped_unsafe += 1;
+            }
+        } else if SAFE_TAGS
+            .iter()
+            .any(|t| l == *t || l.starts_with(&format!("{t}:")))
+        {
+            // Only tags known to carry no URI pass through. Anything else (content steering,
+            // EXT-X-DEFINE imports, future URI-bearing tags) could make AVPlayer contact a
+            // host outside the allowlist, so it is dropped.
+            entries.push(Entry::Other(l));
+        } else if l.starts_with("#EXT") {
+            dropped_unsafe += 1;
+        } else if !l.starts_with('#') {
+            // A URI with no STREAM-INF before it.
+            dropped_unsafe += 1;
+        }
+        // Plain comments are dropped silently.
+    }
+
+    // Renditions with good syntax and a trusted (or no) URI, by (TYPE, GROUP-ID).
+    let mut groups: HashSet<(&str, &str)> = HashSet::new();
+    for e in &entries {
+        if let Entry::Media { attrs: Some(a), .. } = e
+            && uri_attr_ok(a)
+            && let (Some(t), Some(g)) = (get(a, "TYPE"), get(a, "GROUP-ID"))
+        {
+            groups.insert((t, g));
+        }
+    }
+    let audio_ok = |a: &Attrs| get(a, "AUDIO").is_none_or(|g| groups.contains(&("AUDIO", g)));
+
+    if cap.audio_only {
+        return audio_only(&entries, &groups, dropped_keys, dropped_unsafe);
+    }
+
+    // Which variants stay, and which groups do they reference?
     let (mut audio, mut subs) = (HashSet::new(), HashSet::new());
     let mut kept = 0;
-    for l in &lines {
-        if let Some(rest) = l.strip_prefix("#EXT-X-STREAM-INF:") {
-            let a = attrs(rest);
-            if variant_of(&a).is_some_and(|v| keep(&v, cap)) {
-                kept += 1;
-                if let Some(g) = get(&a, "AUDIO") {
-                    audio.insert(g.to_string());
-                }
-                if let Some(g) = get(&a, "SUBTITLES") {
-                    subs.insert(g.to_string());
-                }
+    for e in &entries {
+        if let Some((v, a, _)) = e.variant()
+            && keep(&v, cap)
+            && audio_ok(a)
+        {
+            kept += 1;
+            if let Some(g) = get(a, "AUDIO") {
+                audio.insert(g);
+            }
+            if let Some(g) = get(a, "SUBTITLES").filter(|g| groups.contains(&("SUBTITLES", g))) {
+                subs.insert(g);
             }
         }
     }
     if kept == 0 {
         return Err(YtError::NoPlayableFormat);
     }
-    // Pass 2: emit.
+
     let mut out = String::with_capacity(master.len());
-    let mut i = 0;
-    while i < lines.len() {
-        let l = lines[i];
-        i += 1;
-        if let Some(rest) = l.strip_prefix("#EXT-X-STREAM-INF:") {
-            let uri = lines.get(i).copied().unwrap_or("");
-            i += 1;
-            let a = attrs(rest);
-            if variant_of(&a).is_some_and(|v| keep(&v, cap)) {
-                if cap.keep_subtitles {
-                    out.push_str(l);
-                } else {
-                    out.push_str(&strip_attr(l, "SUBTITLES"));
+    let mut push = |l: &str| {
+        out.push_str(l);
+        out.push('\n');
+    };
+    for e in &entries {
+        match e {
+            Entry::Variant { line, .. } => match e.variant() {
+                Some((v, a, uri)) if keep(&v, cap) && audio_ok(a) => {
+                    let sub_ok = get(a, "SUBTITLES").is_some_and(|g| subs.contains(g));
+                    if cap.keep_subtitles && sub_ok {
+                        push(line);
+                    } else {
+                        push(&strip_attr(line, "SUBTITLES"));
+                    }
+                    push(uri);
                 }
-                out.push('\n');
-                out.push_str(uri);
-                out.push('\n');
+                _ => dropped_unsafe += usize::from(e.variant().is_none()),
+            },
+            Entry::Media { line, attrs } => {
+                let ok = attrs.as_ref().is_some_and(|a| {
+                    let g = get(a, "GROUP-ID").unwrap_or("");
+                    uri_attr_ok(a)
+                        && match get(a, "TYPE") {
+                            Some("AUDIO") => audio.contains(g),
+                            Some("SUBTITLES") => cap.keep_subtitles && subs.contains(g),
+                            _ => true,
+                        }
+                });
+                if ok {
+                    push(line);
+                }
             }
-        } else if let Some(rest) = l.strip_prefix("#EXT-X-MEDIA:") {
-            let a = attrs(rest);
-            let g = get(&a, "GROUP-ID").unwrap_or("");
-            let ok = match get(&a, "TYPE") {
-                Some("AUDIO") => audio.contains(g),
-                Some("SUBTITLES") => cap.keep_subtitles && subs.contains(g),
-                _ => true,
-            };
-            if ok {
-                out.push_str(l);
-                out.push('\n');
+            Entry::IFrame { line, attrs } => {
+                let ok = attrs.as_ref().is_some_and(|a| {
+                    get(a, "URI").is_some()
+                        && uri_attr_ok(a)
+                        && variant_of(a).is_some_and(|v| keep(&v, cap))
+                });
+                if ok {
+                    push(line);
+                }
             }
-        } else if let Some(rest) = l.strip_prefix("#EXT-X-I-FRAME-STREAM-INF:") {
-            if variant_of(&attrs(rest)).is_some_and(|v| keep(&v, cap)) {
-                out.push_str(l);
-                out.push('\n');
-            }
-        } else {
-            out.push_str(l);
-            out.push('\n');
+            Entry::Other(l) => push(l),
         }
     }
-    Ok(out)
+    Ok(Filtered {
+        text: out,
+        dropped_keys,
+        dropped_unsafe,
+    })
+}
+
+/// Master with one variant: the AAC rendition of a trusted audio group. AAC-LC
+/// (`mp4a.40.2`) is preferred over HE-AAC.
+fn audio_only<'a>(
+    entries: &[Entry<'a>],
+    groups: &HashSet<(&str, &str)>,
+    dropped_keys: usize,
+    dropped_unsafe: usize,
+) -> Result<Filtered, YtError> {
+    // Group -> its AAC codec, learned from the variants that reference it.
+    let mut best: Option<(&'a str, &'a str)> = None;
+    for e in entries {
+        let Some((v, a, _)) = e.variant() else {
+            continue;
+        };
+        let (Some(g), Some(c)) = (
+            get(a, "AUDIO").filter(|g| groups.contains(&("AUDIO", g))),
+            get(a, "CODECS").and_then(|s| {
+                s.split(',')
+                    .map(str::trim)
+                    .find(|c| c.starts_with("mp4a.40.") && !v.codecs.is_empty())
+            }),
+        ) else {
+            continue;
+        };
+        if best.is_none_or(|(_, bc)| bc != "mp4a.40.2" && c == "mp4a.40.2") {
+            best = Some((g, c));
+        }
+    }
+    let (group, codec) = best.ok_or(YtError::NoPlayableFormat)?;
+    let uri = entries
+        .iter()
+        .find_map(|e| match e {
+            Entry::Media { attrs: Some(a), .. }
+                if get(a, "TYPE") == Some("AUDIO") && get(a, "GROUP-ID") == Some(group) =>
+            {
+                get(a, "URI").filter(|u| media_url_allowed(u))
+            }
+            _ => None,
+        })
+        .ok_or(YtError::NoPlayableFormat)?;
+    // shortcut: fixed peak bandwidth per AAC profile (YouTube LC ≤ 128 kbps, HE ≤ 48 kbps);
+    // read it from the media playlist if AVPlayer ever picks badly.
+    let bandwidth = if codec == "mp4a.40.2" {
+        192_000
+    } else {
+        64_000
+    };
+    let mut text = String::from("#EXTM3U\n");
+    for e in entries {
+        if let Entry::Other(l) = e
+            && *l != "#EXTM3U"
+            && !l.starts_with("#EXT-X-MAP")
+        {
+            text.push_str(l);
+            text.push('\n');
+        }
+    }
+    text.push_str(&format!(
+        "#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},CODECS=\"{codec}\"\n{uri}\n"
+    ));
+    Ok(Filtered {
+        text,
+        dropped_keys,
+        dropped_unsafe,
+    })
 }
 
 /// Remove `,KEY="..."` / `,KEY=value` from a tag line.
 fn strip_attr(line: &str, key: &str) -> String {
     let (head, rest) = line.split_once(':').unwrap_or((line, ""));
     let kept: Vec<&str> = split_top(rest)
+        .unwrap_or_default()
         .into_iter()
         .filter(|p| p.split_once('=').is_none_or(|(k, _)| k != key))
         .collect();
     format!("{head}:{}", kept.join(","))
-}
-
-fn split_top(s: &str) -> Vec<&str> {
-    let mut out = vec![];
-    let (mut start, mut quoted) = (0, false);
-    for (i, c) in s.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            ',' if !quoted => {
-                out.push(&s[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(&s[start..]);
-    out
 }
 
 /// Synthesize a local HLS master and media playlists from DASH-style adaptive formats
@@ -179,4 +440,19 @@ fn split_top(s: &str) -> Vec<&str> {
 /// android_vr covers, so this only matters if visionos stops working.
 pub fn synthesize(_video: &Format, _audio: &Format) -> Result<String, YtError> {
     Err(YtError::Unimplemented("hls::synthesize"))
+}
+
+#[cfg(test)]
+mod tag_allowlist_tests {
+    use super::*;
+
+    #[test]
+    fn uri_bearing_unknown_tags_are_dropped() {
+        let m = "#EXTM3U\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-CONTENT-STEERING:SERVER-URI=\"https://evil.example/s\"\n#EXT-X-DEFINE:IMPORT=\"x\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.4D401E,mp4a.40.2\",RESOLUTION=640x360,FRAME-RATE=30\nhttps://rr1---sn-x.googlevideo.com/v.m3u8\n";
+        let f = filter(m, Cap::new(1080)).unwrap();
+        assert!(!f.text.contains("CONTENT-STEERING"));
+        assert!(!f.text.contains("EXT-X-DEFINE"));
+        assert!(f.text.contains("#EXT-X-INDEPENDENT-SEGMENTS"));
+        assert!(f.text.contains("googlevideo.com/v.m3u8"));
+    }
 }
