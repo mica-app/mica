@@ -1,0 +1,65 @@
+{
+ "playabilityStatus": {
+  "status": "LIVE_STREAM_OFFLINE",
+  "reason": "This live event will begin in 32 hours.",
+  "playableInEmbed": true,
+  "liveStreamability": {
+   "liveStreamabilityRenderer": {
+    "videoId": "WjpCS-a6ar0",
+    "offlineSlate": {
+     "liveStreamOfflineSlateRenderer": {
+      "scheduledStartTime": "1796688000",
+      "mainText": {
+       "runs": [
+        {
+         "text": "Live in "
+        },
+        {
+         "text": "32 hours"
+        }
+       ]
+      },
+      "subtitleText": {
+       "runs": [
+        {
+         "text": "December 8 at 12:00 AM"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://i.ytimg.com/vi/WjpCS-a6ar0/mqdefault.jpg?v=6b0b0651",
+         "width": 320,
+         "height": 180
+        },
+        {
+         "url": "https://i.ytimg.com/vi/WjpCS-a6ar0/hq720.jpg?v=6b0b0651",
+         "width": 1280,
+         "height": 720
+        }
+       ]
+      },
+      "offlineSlateStyle": "OFFLINE_SLATE_STYLE_ABSTRACT",
+      "collapseBehavior": {
+       "isCollapsible": true,
+       "expandButton": {
+        "buttonRenderer": {
+         "isDisabled": false,
+         "trackingParams": "CAEQ8FsiEwjSp5S_kb-YAxVe6HMBHY0JCnE=",
+         "accessibilityData": {
+          "accessibilityData": {
+           "label": "See more details about the upcoming video."
+          }
+         }
+        }
+       },
+       "autoCollapseDelayMs": "15000"
+      }
+     }
+    },
+    "pollDelayMs": "15000"
+   }
+  }
+ }
+}

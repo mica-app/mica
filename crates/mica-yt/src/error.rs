@@ -1,0 +1,129 @@
+//! `YtError` taxonomy (technical plan §6) and the mapping from `playabilityStatus`.
+
+use crate::innertube::Playability;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum YtError {
+    #[error("offline")]
+    Offline,
+    #[error("timeout")]
+    Timeout,
+    #[error("network: {0}")]
+    Network(String),
+    #[error("rate limited (HTTP 429)")]
+    RateLimited,
+    #[error("http status {0}")]
+    Http(u16),
+    #[error("bot check: {0}")]
+    BotCheck(String),
+    #[error("stream forbidden (HTTP 403)")]
+    StreamForbidden,
+    #[error("no playable format")]
+    NoPlayableFormat,
+    #[error("age restricted")]
+    AgeRestricted,
+    #[error("private video")]
+    Private,
+    #[error("removed or unavailable: {0}")]
+    Removed(String),
+    #[error("members only")]
+    MembersOnly,
+    #[error("not available in this region")]
+    GeoBlocked,
+    #[error("live event not started: {0}")]
+    LiveUpcoming(String),
+    #[error("premiere not started: {0}")]
+    Premiere(String),
+    /// UNPLAYABLE "This video is not available" for this client (e.g. made-for-kids on
+    /// visionos/android_vr); the next route may still work.
+    #[error("not available for this client: {0}")]
+    ClientUnavailable(String),
+    /// "The page needs to be reloaded": the client context was rejected.
+    #[error("client context rejected")]
+    ClientRejected,
+    #[error("unrecognised playability status {0}: {1}")]
+    Unknown(String, String),
+    #[error("parse: {0}")]
+    Parse(String),
+    #[error("not implemented: {0}")]
+    Unimplemented(&'static str),
+}
+
+impl YtError {
+    /// Whether trying the next route in the chain can help.
+    pub fn try_next_route(&self) -> bool {
+        matches!(
+            self,
+            YtError::BotCheck(_)
+                | YtError::StreamForbidden
+                | YtError::NoPlayableFormat
+                | YtError::ClientUnavailable(_)
+                | YtError::ClientRejected
+                | YtError::Parse(_)
+                | YtError::Unimplemented(_)
+                | YtError::Unknown(..)
+        )
+    }
+
+    /// Map a non-OK playability status to an error. Returns `None` for `OK`.
+    pub fn from_playability(p: &Playability) -> Option<YtError> {
+        let reason = p.reason.clone().unwrap_or_default();
+        let all = format!("{} {}", reason, p.subreason.clone().unwrap_or_default()).to_lowercase();
+        let has = |s: &str| all.contains(s);
+        Some(match p.status.as_str() {
+            "OK" => return None,
+            "LOGIN_REQUIRED" => {
+                if has("not a bot") {
+                    YtError::BotCheck(reason)
+                } else if has("age") {
+                    YtError::AgeRestricted
+                } else if has("member") {
+                    YtError::MembersOnly
+                } else {
+                    // "Please sign in" is what private videos return when logged out.
+                    YtError::Private
+                }
+            }
+            "AGE_CHECK_REQUIRED" | "CONTENT_CHECK_REQUIRED" => YtError::AgeRestricted,
+            "LIVE_STREAM_OFFLINE" => {
+                if has("premiere") {
+                    YtError::Premiere(reason)
+                } else {
+                    YtError::LiveUpcoming(reason)
+                }
+            }
+            "UNPLAYABLE" | "ERROR" => {
+                if has("member") {
+                    YtError::MembersOnly
+                } else if has("removed") || has("violating") {
+                    YtError::Removed(reason)
+                } else if has("available in your country") || has("in your region") {
+                    YtError::GeoBlocked
+                } else if has("reloaded") {
+                    YtError::ClientRejected
+                } else if has("private") {
+                    YtError::Private
+                } else if has("age") && has("restrict") {
+                    YtError::AgeRestricted
+                } else if p.status == "UNPLAYABLE" && has("not available") {
+                    YtError::ClientUnavailable(reason)
+                } else {
+                    YtError::Removed(reason)
+                }
+            }
+            other => YtError::Unknown(other.to_string(), reason),
+        })
+    }
+
+    pub(crate) fn from_reqwest(e: reqwest::Error) -> YtError {
+        if e.is_timeout() {
+            YtError::Timeout
+        } else if e.is_connect() {
+            YtError::Offline
+        } else if e.is_decode() {
+            YtError::Parse(e.to_string())
+        } else {
+            YtError::Network(e.to_string())
+        }
+    }
+}
