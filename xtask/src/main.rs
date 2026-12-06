@@ -6,9 +6,16 @@ use std::process::{Command, exit};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         ["gate", "ram"] => exit(gate_ram()),
-        ["measure", rest @ ..] => exit(measure::cli(&rest.iter().map(|s| s.to_string()).collect::<Vec<_>>())),
+        ["measure", rest @ ..] => exit(measure::cli(
+            &rest.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )),
         _ => {
             eprintln!("xtask: '{}' not implemented yet", args.join(" "));
             exit(2);
@@ -29,11 +36,23 @@ fn run(cmd: &mut Command) -> String {
 /// Needs yt-dlp and network. shortcut: measures the spike player, not the Mica app; switch to the app
 /// binary once Watch exists (Phase 2).
 fn gate_ram() -> i32 {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
     let work = root.join("target/gate-ram");
     std::fs::create_dir_all(work.join("thumbs")).unwrap();
     run(Command::new("cargo")
-        .args(["build", "--release", "-j", "4", "-p", "mica-media", "--example", "spike_player"])
+        .args([
+            "build",
+            "--release",
+            "-j",
+            "4",
+            "-p",
+            "mica-media",
+            "--example",
+            "spike_player",
+        ])
         .current_dir(&root));
 
     let video = std::env::var("MICA_GATE_VIDEO").unwrap_or_else(|_| "kJQP7kiw5Fk".into());
@@ -50,7 +69,10 @@ fn gate_ram() -> i32 {
     };
     let url = &json[start..start + json[start..].find('"').unwrap()];
     let master = work.join("master.m3u8");
-    run(Command::new("curl").args(["-sf", "-o"]).arg(&master).arg(url));
+    run(Command::new("curl")
+        .args(["-sf", "-o"])
+        .arg(&master)
+        .arg(url));
     fetch_thumbs(&work.join("thumbs"));
 
     let buf = std::env::var("MICA_GATE_BUFFER").unwrap_or_else(|_| "3".into());
@@ -77,7 +99,10 @@ fn gate_ram() -> i32 {
         println!("{}", m.line(label));
         let total = m.total();
         let ok = total <= budget;
-        print!("{}  {label}: {total} MB (budget {budget})", if ok { "pass" } else { "FAIL" });
+        print!(
+            "{}  {label}: {total} MB (budget {budget})",
+            if ok { "pass" } else { "FAIL" }
+        );
         failed |= !ok;
         if label == "idle" {
             idle = total;
@@ -103,7 +128,12 @@ fn fetch_thumbs(dir: &Path) {
     if std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0) >= 24 {
         return;
     }
-    let ids = run(Command::new("yt-dlp").args(["--flat-playlist", "--print", "id", "ytsearch40:music video"]));
+    let ids = run(Command::new("yt-dlp").args([
+        "--flat-playlist",
+        "--print",
+        "id",
+        "ytsearch40:music video",
+    ]));
     let mut n = 0;
     for id in ids.lines() {
         let ok = Command::new("curl")

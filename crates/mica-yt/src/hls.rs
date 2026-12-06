@@ -470,7 +470,10 @@ mod tag_allowlist_tests {
         let m = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,CODECS=\"avc1.4D4015,mp4a.40.2\",RESOLUTION=426x240,FRAME-RATE=24\nhttps://rr1---sn-x.googlevideo.com/240.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=4600000,CODECS=\"avc1.640028,mp4a.40.2\",RESOLUTION=1920x1080,FRAME-RATE=24\nhttps://rr1---sn-x.googlevideo.com/1080.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"avc1.4D401F,mp4a.40.2\",RESOLUTION=1280x720,FRAME-RATE=24\nhttps://rr1---sn-x.googlevideo.com/720.m3u8\n";
         let t = filter(m, Cap::new(1080)).unwrap().text;
         let pos = |s: &str| t.find(s).unwrap();
-        assert!(pos("1080.m3u8") < pos("720.m3u8") && pos("720.m3u8") < pos("240.m3u8"), "{t}");
+        assert!(
+            pos("1080.m3u8") < pos("720.m3u8") && pos("720.m3u8") < pos("240.m3u8"),
+            "{t}"
+        );
         let t = filter(m, Cap::new(720)).unwrap().text;
         assert!(!t.contains("1080.m3u8") && t.find("720.m3u8") < t.find("240.m3u8"));
     }

@@ -12,7 +12,10 @@ use std::process::Command;
 use std::time::Duration;
 
 unsafe extern "C" {
-    fn responsibility_spawnattrs_setdisclaim(attrs: *mut libc::posix_spawnattr_t, disclaim: c_int) -> c_int;
+    fn responsibility_spawnattrs_setdisclaim(
+        attrs: *mut libc::posix_spawnattr_t,
+        disclaim: c_int,
+    ) -> c_int;
     fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
 }
 
@@ -51,7 +54,11 @@ impl Measurement {
 }
 
 fn footprint_mb(pid: i32) -> Option<u32> {
-    let out = Command::new("footprint").args(["-f", "bytes"]).arg(pid.to_string()).output().ok()?;
+    let out = Command::new("footprint")
+        .args(["-f", "bytes"])
+        .arg(pid.to_string())
+        .output()
+        .ok()?;
     let s = String::from_utf8_lossy(&out.stdout);
     let rest = s.split("Footprint:").nth(1)?;
     let bytes: u64 = rest.split_whitespace().next()?.parse().ok()?;
@@ -62,7 +69,12 @@ fn decoder_pids() -> Vec<i32> {
     Command::new("pgrep")
         .args(["-f", "VTDecoderXPCService"])
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -70,10 +82,14 @@ fn decoder_pids() -> Vec<i32> {
 fn spawn_disclaimed(bin: &Path, args: &[String], log: &Path) -> i32 {
     let cstr = |s: &str| CString::new(s).expect("no NUL in argument");
     let path = cstr(bin.to_str().unwrap());
-    let argv_c: Vec<CString> = std::iter::once(path.clone()).chain(args.iter().map(|a| cstr(a))).collect();
+    let argv_c: Vec<CString> = std::iter::once(path.clone())
+        .chain(args.iter().map(|a| cstr(a)))
+        .collect();
     let mut argv: Vec<*mut c_char> = argv_c.iter().map(|c| c.as_ptr() as *mut c_char).collect();
     argv.push(std::ptr::null_mut());
-    let env_c: Vec<CString> = std::env::vars().map(|(k, v)| cstr(&format!("{k}={v}"))).collect();
+    let env_c: Vec<CString> = std::env::vars()
+        .map(|(k, v)| cstr(&format!("{k}={v}")))
+        .collect();
     let mut envp: Vec<*mut c_char> = env_c.iter().map(|c| c.as_ptr() as *mut c_char).collect();
     envp.push(std::ptr::null_mut());
     let log_c = cstr(log.to_str().unwrap());
@@ -81,16 +97,35 @@ fn spawn_disclaimed(bin: &Path, args: &[String], log: &Path) -> i32 {
         let mut attr: libc::posix_spawnattr_t = std::ptr::null_mut();
         let mut fa: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
         assert_eq!(libc::posix_spawnattr_init(&mut attr), 0);
-        assert_eq!(responsibility_spawnattrs_setdisclaim(&mut attr, 1), 0, "disclaim");
+        assert_eq!(
+            responsibility_spawnattrs_setdisclaim(&mut attr, 1),
+            0,
+            "disclaim"
+        );
         assert_eq!(libc::posix_spawn_file_actions_init(&mut fa), 0);
         let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC;
-        assert_eq!(libc::posix_spawn_file_actions_addopen(&mut fa, 1, log_c.as_ptr(), flags, 0o600), 0);
+        assert_eq!(
+            libc::posix_spawn_file_actions_addopen(&mut fa, 1, log_c.as_ptr(), flags, 0o600),
+            0
+        );
         assert_eq!(libc::posix_spawn_file_actions_adddup2(&mut fa, 1, 2), 0);
         let mut pid = 0;
-        let rc = libc::posix_spawn(&mut pid, path.as_ptr(), &fa, &attr, argv.as_ptr(), envp.as_ptr());
+        let rc = libc::posix_spawn(
+            &mut pid,
+            path.as_ptr(),
+            &fa,
+            &attr,
+            argv.as_ptr(),
+            envp.as_ptr(),
+        );
         libc::posix_spawn_file_actions_destroy(&mut fa);
         libc::posix_spawnattr_destroy(&mut attr);
-        assert_eq!(rc, 0, "posix_spawn {bin:?}: {}", std::io::Error::from_raw_os_error(rc));
+        assert_eq!(
+            rc,
+            0,
+            "posix_spawn {bin:?}: {}",
+            std::io::Error::from_raw_os_error(rc)
+        );
         pid
     }
 }
@@ -118,7 +153,9 @@ pub fn measure(bin: &Path, args: &[String], log: &Path) -> Measurement {
         if !idle && text.contains("\nhome:") && watching < 4 {
             continue; // Home is up; Watch has not started yet
         }
-        let Some(app) = footprint_mb(pid) else { continue };
+        let Some(app) = footprint_mb(pid) else {
+            continue;
+        };
         let mut dec = 0;
         let mut alive = 0;
         for d in decoder_pids() {
@@ -139,7 +176,11 @@ pub fn measure(bin: &Path, args: &[String], log: &Path) -> Measurement {
         (m.last_app, m.last_decoder, m.decoders_alive) = (app, dec, alive);
     }
     let text = std::fs::read_to_string(log).unwrap_or_default();
-    m.status = text.lines().rfind(|l| l.starts_with("t=") || l.starts_with("error")).unwrap_or("").to_string();
+    m.status = text
+        .lines()
+        .rfind(|l| l.starts_with("t=") || l.starts_with("error"))
+        .unwrap_or("")
+        .to_string();
     m.log = log.display().to_string();
     m
 }
@@ -147,7 +188,9 @@ pub fn measure(bin: &Path, args: &[String], log: &Path) -> Measurement {
 /// `cargo xtask measure <label> <bin> <src> <seconds> <maxHeight> <buffer> [mode]`; env is passed on.
 pub fn cli(args: &[String]) -> i32 {
     let [label, bin, rest @ ..] = args else {
-        eprintln!("usage: cargo xtask measure <label> <bin> <src> <seconds> <maxHeight> <buffer> [video|audio|idle|spike2]");
+        eprintln!(
+            "usage: cargo xtask measure <label> <bin> <src> <seconds> <maxHeight> <buffer> [video|audio|idle|spike2]"
+        );
         return 2;
     };
     let dir = std::env::temp_dir().join(format!("mica-measure.{}.{label}", std::process::id()));

@@ -478,7 +478,9 @@ fn start_playback(
     let raw = std::fs::read_to_string(master_path).expect("read master");
     let mut cap = Cap::new(if max_h > 0.0 { max_h as u32 } else { u32::MAX });
     cap.audio_only = audio;
-    let master = hls::filter(&raw, cap).expect("no H.264 variants left after filtering").text;
+    let master = hls::filter(&raw, cap)
+        .expect("no H.264 variants left after filtering")
+        .text;
     if let Ok(out) = std::env::var("MICA_DUMP_MASTER") {
         std::fs::write(out, &master).expect("dump master"); // for running the Swift baseline on the same playlist
     }
@@ -576,7 +578,7 @@ fn status_line(t: u32) {
 
 /// Measured: with a 3 s forward buffer AVPlayer often stops fetching after the first 3.17 s segment and
 /// waits forever (timeControlStatus = waiting, reason "minimize stalls", position 3.0, 0.1 s buffered):
-/// 1 of 10 gate runs, then 10 of 10 short runs an hour later; not seen with 5 s. A seek to the current
+/// 1 of 22 measurement runs, then about 22 of 25 short runs an hour later; not seen with 5 s. A seek to the current
 /// time does not help; playImmediatelyAtRate (or raising the buffer) does, so after 3 s stuck, do that.
 fn stall_watchdog() {
     STATE.with_borrow_mut(|s| unsafe {
