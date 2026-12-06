@@ -22,3 +22,21 @@ objc2-core-media = { version = "0.3", default-features = false, features = [
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue", "NSObject", "NSLocale", "NSEnumerator",
 ] }
+
+# Only for examples/spike_player.rs (spikes 1 and 2); the library does not use these yet.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+dispatch2 = "0.3"
+mica-yt = { path = "../mica-yt" }
+objc2-app-kit = { version = "0.3", features = ["objc2-quartz-core", "objc2-core-graphics"] }
+objc2-av-foundation = { version = "0.3", features = ["block2", "dispatch2", "objc2-core-media", "objc2-media-toolbox", "objc2-quartz-core", "objc2-core-graphics"] }
+objc2-av-kit = { version = "0.3", features = ["objc2-av-foundation", "objc2-app-kit"] }
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-foundation = "0.3"
+objc2-image-io = { version = "0.3", features = ["objc2-core-graphics"] }
+objc2-io-surface = "0.3"
+objc2-media-player = { version = "0.3", features = ["block2"] }
+objc2-media-toolbox = "0.3"
+objc2-quartz-core = { version = "0.3", features = ["objc2-core-graphics"] }

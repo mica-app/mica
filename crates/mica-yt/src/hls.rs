@@ -302,17 +302,21 @@ pub fn filter(master: &str, cap: Cap) -> Result<Filtered, YtError> {
         out.push_str(l);
         out.push('\n');
     };
+    // (bandwidth, STREAM-INF line, URI), emitted after the other tags, highest bandwidth first:
+    // AVPlayer starts on the first listed variant, YouTube lists 240p first, and with a 2 s
+    // forward buffer AVPlayer took ~25 s to climb to 1080p (spike 1).
+    let mut kept_variants: Vec<(u64, String, &str)> = vec![];
     for e in &entries {
         match e {
             Entry::Variant { line, .. } => match e.variant() {
                 Some((v, a, uri)) if keep(&v, cap) && audio_ok(a) => {
                     let sub_ok = get(a, "SUBTITLES").is_some_and(|g| subs.contains(g));
-                    if cap.keep_subtitles && sub_ok {
-                        push(line);
+                    let line = if cap.keep_subtitles && sub_ok {
+                        line.to_string()
                     } else {
-                        push(&strip_attr(line, "SUBTITLES"));
-                    }
-                    push(uri);
+                        strip_attr(line, "SUBTITLES")
+                    };
+                    kept_variants.push((v.bandwidth, line, uri));
                 }
                 _ => dropped_unsafe += usize::from(e.variant().is_none()),
             },
@@ -342,6 +346,11 @@ pub fn filter(master: &str, cap: Cap) -> Result<Filtered, YtError> {
             }
             Entry::Other(l) => push(l),
         }
+    }
+    kept_variants.sort_by_key(|v| std::cmp::Reverse(v.0));
+    for (_, line, uri) in &kept_variants {
+        push(line);
+        push(uri);
     }
     Ok(Filtered {
         text: out,
@@ -454,5 +463,15 @@ mod tag_allowlist_tests {
         assert!(!f.text.contains("EXT-X-DEFINE"));
         assert!(f.text.contains("#EXT-X-INDEPENDENT-SEGMENTS"));
         assert!(f.text.contains("googlevideo.com/v.m3u8"));
+    }
+
+    #[test]
+    fn best_variant_listed_first() {
+        let m = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,CODECS=\"avc1.4D4015,mp4a.40.2\",RESOLUTION=426x240,FRAME-RATE=24\nhttps://rr1---sn-x.googlevideo.com/240.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=4600000,CODECS=\"avc1.640028,mp4a.40.2\",RESOLUTION=1920x1080,FRAME-RATE=24\nhttps://rr1---sn-x.googlevideo.com/1080.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"avc1.4D401F,mp4a.40.2\",RESOLUTION=1280x720,FRAME-RATE=24\nhttps://rr1---sn-x.googlevideo.com/720.m3u8\n";
+        let t = filter(m, Cap::new(1080)).unwrap().text;
+        let pos = |s: &str| t.find(s).unwrap();
+        assert!(pos("1080.m3u8") < pos("720.m3u8") && pos("720.m3u8") < pos("240.m3u8"), "{t}");
+        let t = filter(m, Cap::new(720)).unwrap().text;
+        assert!(!t.contains("1080.m3u8") && t.find("720.m3u8") < t.find("240.m3u8"));
     }
 }
