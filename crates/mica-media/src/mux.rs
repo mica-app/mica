@@ -180,7 +180,12 @@ fn text_sample(
     start: f64,
     dur: f64,
 ) -> Result<CFRetained<CMSampleBuffer>> {
-    let t = text.as_bytes();
+    // tx3g samples carry a 16-bit length: clamp to 65535 bytes on a char boundary.
+    let mut cut = text.len().min(u16::MAX as usize);
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let t = &text.as_bytes()[..cut];
     let mut payload = Vec::with_capacity(t.len() + 2);
     payload.extend_from_slice(&(t.len() as u16).to_be_bytes());
     payload.extend_from_slice(t);
@@ -302,8 +307,9 @@ fn pipe(path: &Path, media: &AVMediaType, writer: &AVAssetWriter) -> Result<Pipe
         reader.addOutput(&output);
         let hint = track.formatDescriptions().firstObject();
         let hint: Option<CFRetained<CMFormatDescription>> = hint.map(|o| {
-            let p = Retained::into_raw(o) as *mut CMFormatDescription;
-            // formatDescriptions are CF objects bridged as id; retain through CF.
+            // formatDescriptions are CF objects bridged as id: take a CF retain of the same
+            // object and let `o` release its own reference when it drops (no leak).
+            let p = Retained::as_ptr(&o) as *mut CMFormatDescription;
             CFRetained::retain(NonNull::new(p).unwrap())
         });
         let input =
@@ -333,9 +339,25 @@ fn pipe(path: &Path, media: &AVMediaType, writer: &AVAssetWriter) -> Result<Pipe
 
 impl Mux {
     /// Join `video` (optional: None = audio only, writes .m4a) and `audio` into `meta.output`.
+    /// Writes to a temporary file next to `meta.output` and renames it into place only on
+    /// success, so a failed join never leaves a half-written file or destroys an existing one.
     pub fn join(video: Option<&Path>, audio: &Path, meta: &Meta) -> Result<PathBuf> {
-        let _ = std::fs::remove_file(&meta.output);
-        autoreleasepool(|_| Self::join_inner(video, audio, meta))
+        let mut tmp_name = meta.output.file_name().unwrap_or_default().to_os_string();
+        tmp_name.push(".mica-part");
+        let tmp = meta.output.with_file_name(tmp_name);
+        let _ = std::fs::remove_file(&tmp);
+        let mut m = meta.clone();
+        m.output = tmp.clone();
+        match autoreleasepool(|_| Self::join_inner(video, audio, &m)) {
+            Ok(_) => {
+                std::fs::rename(&tmp, &meta.output).map_err(|e| Error(format!("rename: {e}")))?;
+                Ok(meta.output.clone())
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
     }
 
     fn join_inner(video: Option<&Path>, audio: &Path, meta: &Meta) -> Result<PathBuf> {
@@ -397,9 +419,16 @@ impl Mux {
                     &input,
                     AVTrackAssociationTypeChapterList,
                 );
+                let mut chapters: Vec<&Chapter> = meta
+                    .chapters
+                    .iter()
+                    .filter(|c| c.start >= 0.0 && c.start < total)
+                    .collect();
+                chapters.sort_by(|a, b| a.start.total_cmp(&b.start));
+                chapters.dedup_by(|b, a| (b.start - a.start).abs() < 0.001);
                 let mut samples = Vec::new();
-                for (i, c) in meta.chapters.iter().enumerate() {
-                    let end = meta.chapters.get(i + 1).map_or(total, |n| n.start);
+                for (i, c) in chapters.iter().enumerate() {
+                    let end = chapters.get(i + 1).map_or(total, |n| n.start);
                     samples.push(text_sample(
                         &fd,
                         &c.title,
@@ -422,18 +451,22 @@ impl Mux {
                 }
                 writer.addInput(&input);
                 let mut samples = Vec::new();
+                // Samples must be in time order without overlap: YouTube's rolling captions
+                // overlap, so each cue starts no earlier than the previous one ended.
+                let mut cues = meta.subtitles.clone();
+                cues.sort_by(|a, b| a.start.total_cmp(&b.start));
                 let mut t = 0.0;
-                for c in &meta.subtitles {
-                    if c.start > t {
-                        samples.push(text_sample(&fd, "", t, c.start - t)?);
+                for c in &cues {
+                    let start = c.start.max(t);
+                    let end = c.end.min(total);
+                    if end - start < 0.001 {
+                        continue;
                     }
-                    samples.push(text_sample(
-                        &fd,
-                        &c.text,
-                        c.start,
-                        (c.end - c.start).max(0.001),
-                    )?);
-                    t = c.end;
+                    if start > t {
+                        samples.push(text_sample(&fd, "", t, start - t)?);
+                    }
+                    samples.push(text_sample(&fd, &c.text, start, end - start)?);
+                    t = end;
                 }
                 aux.push((input, samples));
             }
@@ -604,6 +637,14 @@ pub fn write_srt(cues: &[Cue], path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_text_is_clamped() {
+        let fd = tx3g_fd(kCMMediaType_Subtitle).unwrap();
+        let long = "é".repeat(40_000); // 80 000 bytes
+        let sb = text_sample(&fd, &long, 0.0, 1.0).unwrap();
+        assert!(unsafe { sb.total_sample_size() } <= 65_537);
+    }
+
     #[test]
     fn vtt_roundtrip() {
         let c = parse_vtt(
