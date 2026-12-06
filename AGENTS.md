@@ -16,7 +16,7 @@ A free, GPL-3.0, native macOS YouTube client in Rust (AppKit through objc2, AVPl
 4. **Every limitation you find is an open bug.** Report it; never hand over a build with a known flaw.
 5. **Colours:** never red, pink, rose, magenta, salmon, peach, purple or indigo. Inter (400/600), sentence case, no monospace in the UI.
 6. **Models:** Sonnet for bulk work, Opus for design-heavy work. Never Fable unless the user asks.
-7. **Review:** run CodeRabbit (`cr review`) on your change and fix or answer every finding.
+7. **Review:** the orchestrator (Claude) reviews every change itself before merging. Do not use CodeRabbit (owner decision, 2026-12-06).
 8. Work in your own git worktree and branch; the orchestrator merges to `main`.
 
 ## Commands
