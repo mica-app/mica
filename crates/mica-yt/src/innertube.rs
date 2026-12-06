@@ -573,6 +573,8 @@ pub struct SearchItem {
     pub length: Option<String>,
     /// "1.2M views" or "7,679 watching".
     pub views: Option<String>,
+    /// "3 days ago"; `None` for live streams.
+    pub published: Option<String>,
     pub thumbnail: Option<String>,
     /// A LIVE badge or LIVE time-status overlay is present.
     pub live: bool,
@@ -615,6 +617,7 @@ pub fn parse_search(v: &Value) -> Vec<SearchItem> {
                         live: is_live(r),
                         length: text(&r["lengthText"]),
                         views: text(&r["viewCountText"]),
+                        published: text(&r["publishedTimeText"]),
                         thumbnail: r["thumbnail"]["thumbnails"]
                             .as_array()
                             .and_then(|a| a.last())
@@ -638,6 +641,9 @@ pub fn parse_search(v: &Value) -> Vec<SearchItem> {
 const JSON_CAP: usize = 2 * 1024 * 1024;
 /// HLS master and media playlists.
 const PLAYLIST_CAP: usize = 1024 * 1024;
+const IMAGE_CAP: usize = 1024 * 1024;
+/// WEB `browse` / `next` / `search` bodies: a watch page's `next` is often 1.5–2.5 MB.
+const FEED_CAP: usize = 4 * 1024 * 1024;
 
 /// Hosts Mica may talk to (technical plan §3/§11). The app sandbox cannot filter by host,
 /// so this is the only enforcement.
@@ -786,6 +792,26 @@ impl Innertube {
         String::from_utf8(body).map_err(|_| YtError::Parse("playlist: utf8".into()))
     }
 
+    /// GET of a thumbnail (≤ 1 MB) from `i.ytimg.com` only.
+    pub async fn get_image(&self, url: &str) -> Result<Vec<u8>, YtError> {
+        let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
+        if !(host_allowed(&u) && u.host_str() == Some("i.ytimg.com")) {
+            return Err(YtError::UntrustedUrl);
+        }
+        let resp = self
+            .http
+            .get(u)
+            .send()
+            .await
+            .map_err(YtError::from_reqwest)?;
+        match resp.status().as_u16() {
+            200..=299 => {}
+            429 => return Err(YtError::RateLimited),
+            s => return Err(YtError::Http(s)),
+        }
+        read_capped(resp, IMAGE_CAP).await
+    }
+
     pub fn client(&self, key: &str) -> Option<&ClientDef> {
         self.clients.iter().find(|c| c.key == key)
     }
@@ -842,7 +868,18 @@ impl Innertube {
         ep: &str,
         key: &str,
         visitor: Option<&str>,
+        body: Value,
+    ) -> Result<Vec<u8>, YtError> {
+        self.call_capped(ep, key, visitor, body, JSON_CAP).await
+    }
+
+    async fn call_capped(
+        &self,
+        ep: &str,
+        key: &str,
+        visitor: Option<&str>,
         mut body: Value,
+        cap: usize,
     ) -> Result<Vec<u8>, YtError> {
         let c = self
             .client(key)
@@ -868,7 +905,7 @@ impl Innertube {
             // 403 here rejects the client (retryable), it is not a stream 403.
             s => return Err(YtError::Http(s)),
         }
-        read_capped(resp, JSON_CAP).await
+        read_capped(resp, cap).await
     }
 
     async fn player_once(
@@ -911,6 +948,30 @@ impl Innertube {
             return self.player_once(video_id, client, now.as_deref()).await;
         }
         Ok(pr)
+    }
+
+    /// POST `browse`, `next` or `search` through the plain WEB client (no PO token needed
+    /// for these) and return the parsed body. Learns the visitor id like `player` does.
+    pub async fn web_json(&self, ep: &str, body: Value) -> Result<Value, YtError> {
+        self.feed_json("web", ep, body).await
+    }
+
+    /// Like [`web_json`](Self::web_json) with another client from the table.
+    pub async fn feed_json(&self, client: &str, ep: &str, body: Value) -> Result<Value, YtError> {
+        if !matches!(ep, "browse" | "next" | "search") {
+            return Err(YtError::InvalidInput("endpoint"));
+        }
+        let visitor = self.visitor_data();
+        let raw = self
+            .call_capped(ep, client, visitor.as_deref(), body, FEED_CAP)
+            .await?;
+        let v: Value = serde_json::from_slice(&raw)
+            .map_err(|e| YtError::Parse(format!("{ep} response: {}", category(&e))))?;
+        self.learn_visitor(
+            visitor.as_deref(),
+            v["responseContext"]["visitorData"].as_str(),
+        );
+        Ok(v)
     }
 
     /// Search through the plain WEB client (no PO token needed, verified 2026-12-06; the
@@ -980,5 +1041,20 @@ mod tests {
         assert!(!ok("https://www.youtube.com:444/"));
         assert!(media_url_allowed("https://manifest.googlevideo.com/x"));
         assert!(!media_url_allowed("https://www.youtube.com/x"));
+    }
+
+    #[tokio::test]
+    async fn get_image_only_fetches_ytimg() {
+        let yt = Innertube::new().unwrap();
+        for u in [
+            "https://www.youtube.com/vi/x/mqdefault.jpg",
+            "https://rr1---sn-abc.googlevideo.com/x.jpg",
+            "http://i.ytimg.com/vi/x/mqdefault.jpg",
+        ] {
+            assert!(
+                matches!(yt.get_image(u).await, Err(YtError::UntrustedUrl)),
+                "{u}"
+            );
+        }
     }
 }
