@@ -661,6 +661,7 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 | RAM gates raised | Idle 40 MB, 1080p30 100 MB, 720p30 65 MB, audio only 30 MB (from 35/90/45/25; 720p measured 51–53 MB) | §1 |
 | Website | A static download site (what Mica does, screenshots, the intro film, download, install and first-open steps, FAQ) on GitHub Pages; built near 1.0 (owner: later), ships with 1.0. Not a browser version of the client | §15 |
 | Platforms | Mac only for 1.0. Windows later, after Mac 1.0: shares mica-yt, mica-store and the download logic; needs its own interface and video player | §2 |
+| Build order | A working web version comes first (crate `mica-web`: a local 127.0.0.1 helper on mica-yt serving the prototype UI wired to live YouTube; plays HLS in the browser). The Mac app then copies its screens and behaviour. The AppKit shell is paused on its branch (2026-12-06) | §2, §19 |
 
 `DESIGN.md` and the prototype still show the cut items: the mini-player row in the player menu, saved setups in Customize, auto-PiP in Settings, the yt-dlp row in Advanced, the boost slider on streams, and Settings as an in-content screen instead of its own window. They need a matching update in a separate change.
 
