@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "radial-halo",
+        "value": "*",
+        "files": [
+          "design/welcome.html"
+        ],
+        "createdAt": "2026-12-06T12:30:36.586Z",
+        "reason": "Radial gradients draw the mock video still (a lens) inside a pretend player, not a page background glow; judged by Claude from the source"
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-06T14:54:11.462Z",
+        "reason": "Brand commitment in PRODUCT.md: Inter variable is the user's saved type preference"
+      }
+    ]
+  }
+}

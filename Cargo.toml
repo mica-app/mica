@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/mica-core", "crates/mica-yt", "crates/mica-store", "crates/mica-media", "crates/mica-app", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mica-app/mica"
+rust-version = "1.85"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+panic = "abort"
+strip = true

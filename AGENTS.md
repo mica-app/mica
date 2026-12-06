@@ -1,0 +1,24 @@
+# Mica — instructions for every agent
+
+**Antigravity and any other design reviewer: you are read-only.** Look at the prototype, screenshots and DESIGN.md and leave comments. Never edit code, commit, push or run builds.
+
+## What Mica is
+A free, GPL-3.0, native macOS YouTube client in Rust (AppKit through objc2, AVPlayer playback) that uses a fraction of a browser's memory. Read these before working:
+- `PRODUCT.md` — product truth, users, brand rules.
+- `DESIGN.md` — the design system; `design/mica.html` is the clickable prototype and the source of truth for layout.
+- `docs/technical-plan.md` — architecture, crates, gates, Phase 1 spikes, decisions.
+- Shared memory: Linear doc "Repo: Video client (lowram-video)" (team Ashclaude). Read it first; report anything important back to the orchestrator.
+
+## Hard rules
+1. **No Claude credit.** No `Co-Authored-By` lines and no "Generated with Claude" text in commits or PR descriptions. Plain commit messages only.
+2. **Test windows never steal focus or pop up.** Use `NSApplicationActivationPolicyAccessory`, never activate, keep test windows behind the desktop or off-screen.
+3. **Memory gates are release gates** (technical plan §1): idle ≤ 35 MB (Home with first screen of thumbnails, 60 s after launch, 1440×900), playing 1080p30 ≤ 90 MB including the app's own `VTDecoderXPCService`, 720p30 ≤ 45 MB, audio only ≤ 25 MB. Measure with `spikes/measure_hls.sh` / `xtask gate ram` (count only decoder processes spawned during the run, one `footprint` call per pid).
+4. **Every limitation you find is an open bug.** Report it; never hand over a build with a known flaw.
+5. **Colours:** never red, pink, rose, magenta, salmon, peach, purple or indigo. Inter (400/600), sentence case, no monospace in the UI.
+6. **Models:** Sonnet for bulk work, Opus for design-heavy work. Never Fable unless the user asks.
+7. **Review:** run CodeRabbit (`cr review`) on your change and fix or answer every finding.
+8. Work in your own git worktree and branch; the orchestrator merges to `main`.
+
+## Commands
+- Build: `cargo build` · Test: `cargo test` · Lint: `cargo clippy --all-targets -- -D warnings` · Format: `cargo fmt --all`
+- Release gates (as they land): `cargo xtask gate ram|size|start|contrast`

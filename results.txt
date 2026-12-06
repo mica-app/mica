@@ -1,0 +1,17 @@
+clip      mode         app  decoder   total  playback
+1080p60   avplayer    17 MB    70 MB   87 MB  t=20.3 frames=0
+1080p60   layer       20 MB   103 MB  123 MB  t=20.9 frames=1419
+1080p60   vt-bgra     17 MB   208 MB  225 MB  t=19.0 frames=1198
+1080p60   vt-nv12     16 MB    70 MB   86 MB  t=19.0 frames=1204
+720p60    avplayer    16 MB    36 MB   52 MB  t=20.3 frames=0
+720p60    layer       17 MB    35 MB   52 MB  t=20.9 frames=1426
+720p60    vt-bgra     16 MB    77 MB   93 MB  t=19.0 frames=1198
+720p60    vt-nv12     16 MB    35 MB   51 MB  t=19.0 frames=1202
+720p30    avplayer    16 MB    25 MB   41 MB  t=20.3 frames=0
+720p30    layer       16 MB    30 MB   46 MB  t=20.9 frames=698
+720p30    vt-bgra     17 MB    81 MB   98 MB  t=19.0 frames=602
+720p30    vt-nv12     15 MB    65 MB   80 MB  t=19.0 frames=598
+480p30    avplayer    16 MB    14 MB   30 MB  t=20.1 frames=0
+480p30    layer       15 MB    14 MB   29 MB  t=20.9 frames=708
+480p30    vt-bgra     14 MB    45 MB   59 MB  t=19.0 frames=601
+480p30    vt-nv12     15 MB    26 MB   41 MB  t=19.0 frames=600

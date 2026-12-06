@@ -1,0 +1,654 @@
+# Mica: technical plan
+
+Engineering blueprint for Mica 1.0, a free GPL-3.0 native macOS YouTube client. Written 2026-12-06 from `PRODUCT.md`, `DESIGN.md`, the RAM measurements in this folder (`lowplay.swift`, `measure.sh`, `results.txt`) and the product plan. Where this file and `DESIGN.md` disagree on anything visual, `DESIGN.md` wins. Facts marked **(unverified)** were not confirmed against a source or a test on this date and are the first thing a spike should check.
+
+## Review changes (2026-12-06)
+
+An independent review found errors in the first draft. The owner then settled every open decision the same day. This version reflects both.
+
+**Corrections**
+
+- **Volume boost:** Apple says an audio mix "is not supported for use with media served using HTTP Live Streaming". Boost therefore works on downloaded and offline files only (§7).
+- **Picture in Picture:** the automatic-from-inline PiP API does not exist on macOS (§7).
+- **Speed:** 0.25–2× is guaranteed. Up to 4× works only when `canPlayFastForward` is true (§7).
+- **Extraction:** rustypipe's last real code change was 2025-06-18; the 2026-08-03 commit only changed a licence id. Mica owns its Innertube client from day one, forking rustypipe where useful, as a named track (§6, §14, §16).
+- **RAM arithmetic:** the decoder alone took 70 MB at 1080p60, which leaves about 20 MB for the app. Spike 1 now measures a full-screen Retina window with Home in the back stack, and entering Watch evicts the image cache and releases back-stack controllers (§1, §9, §14).
+- **Thumbnails:** no 16-bit decode. The plan uses 16:9 sources and decodes at about 1.5× display size, measured in spike 1 (§9).
+- **Memory meter:** it shows Mica's own footprint only, and its copy says so (§9).
+- **yt-dlp fallback:** cut. A sandboxed app likely cannot run a downloaded executable. Route 3 (`tv`/`web_embedded`) moves to 1.x. 1.0 ships routes 1 and 2 (§6).
+- **Sparkle signing:** never use `codesign --deep`; re-sign the XPC services, Autoupdate and Updater.app individually (§13).
+- **Fuzzing:** cut to 4 targets (§11).
+- **New sections:** crash handling (§17), localisation (§18), legal (§19), owner decisions (§20). The plan also adds welcome-film tests (§12), data migration and container continuity (§5), and more detail on accessibility for custom views (§4).
+
+**Owner decisions (2026-12-06)**, recorded in §20:
+
+1. Default quality is **1080p30** and the 90 MB playing gate stays. 1080p60 stays selectable in the quality menu and is measured but not gated.
+2. **No Apple Developer account, ever.** Mica uses one permanent self-signed certificate for the life of the app, and there is no path to switch to a Developer ID later. The download page explains the first-open approval (§13).
+3. **Welcome film stays in 1.0.** Its memory is transient and released afterwards, and it is tested (§12).
+4. **Cut from 1.0:** mini player, saved setups, and automatic PiP. The manual PiP button stays.
+5. **Volume boost** works on downloaded and offline files only, and is hidden for streams.
+6. **Speed:** 0.25–2× guaranteed, up to 4× only when `canPlayFastForward` is true.
+7. **Kept as planned:** accent icon variants and DeArrow. 4K download muxing is kept as **best effort**.
+8. **Commits and PRs carry no Claude credit:** no `Co-Authored-By` lines and no "Generated with Claude" lines (§16).
+9. **Idle gate:** Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded, window 1440 × 900 (§1).
+10. **Settings is a separate window**, like System Settings: 8 panes with coloured icon tiles, a search field that filters every setting, 900 × 660 by default with the size remembered, opened with ⌘, (§4).
+
+---
+
+## 1. Goals and gates
+
+Mica 1.0 ships on **2027-01-19** for Apple Silicon Macs on macOS 14 or later, with no account. Every gate below is checked automatically and blocks a release.
+
+| Gate | Budget | How it is measured |
+| --- | --- | --- |
+| RAM idle | about 35 MB | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
+| RAM playing 1080p30 (default quality) | ≤ 90 MB | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
+| RAM playing 1080p60 | Measured and reported, **not gated** | Same method; selectable in the quality menu |
+| RAM playing 720p30 | ≤ 45 MB | Same method |
+| RAM audio only | ≤ 25 MB | Same method (no decoder process should spawn) |
+| Download size | `.dmg` ≤ 15 MB | Bytes of the signed `.dmg` |
+| Cold start | < 0.5 s | Process start to first committed frame of Home with a warm database |
+| Contrast | ≥ 4.5 : 1 | `ink` and `mute` on `bg` and `soft`, all six palettes, from `design/tokens.json` |
+| Code health | 0 warnings | `cargo fmt --check`, `clippy -D warnings`, tests, `cargo deny`, `cargo audit` |
+
+Baseline from 2026-12-06 (Apple M4, local H.264 files, `measure.sh`): AVPlayer used 87 MB at 1080p60 (17 MB app + 70 MB decoder), 52 MB at 720p60, 41 MB at 720p30, 30 MB at 480p30. These numbers are optimistic for the real app:
+
+- `lowplay` was a bare 480 × 270 window, with no UI, no back stack and no thumbnails.
+- A local file has no network buffer.
+
+At 1080p60 the decoder alone is 70 MB, which leaves about **20 MB** for the whole app. The app's own share has to cover its baseline, a 6–11 MB HLS buffer, the Watch page UI and whatever Home left behind. That only fits if entering Watch evicts the image cache and releases back-stack controllers (§9), and even then it is unproven.
+
+**Decided (owner, 2026-12-06):** the default quality is **1080p30** (HLS itag 270 or similar, **unverified** in the master), and the ≤ 90 MB playing gate applies to it. 1080p60 stays selectable in the quality menu, and the harness measures and reports it, but no gate applies. The 720p30 and audio-only gates are unchanged. Spike 1 still has to show that 1080p30 fits, because the 2026-12-06 run did not measure 1080p30.
+
+---
+
+## 2. Workspace and crate layout
+
+Six crates. Every crate except `mica-app` and `mica-media` builds and tests without AppKit.
+
+```
+mica/
+  Cargo.toml            workspace, shared deps, [profile.release] lto="fat", codegen-units=1, opt-level="s", panic="abort", strip=true
+  design/tokens.json    generated from DESIGN.md in Phase 1, the single source for colours, type and space
+  crates/
+    mica-core/          runtime, HTTP, rate limits, commands, settings, add-ons, downloads queue
+    mica-yt/            own Innertube client, extraction trait, rules, HLS rewrite, deobfuscation
+    mica-store/         SQLite schema, migrations, queries, export and import
+    mica-media/         AVFoundation, AVKit, MediaPlayer glue (player, PiP, Now Playing, muxing)
+    mica-app/           the binary: AppKit UI, view controllers, theming, menus, ⌘K
+  xtask/                bundle, sign, dmg, appcast, gates (ram, size, start, contrast)
+  fixtures/             recorded YouTube and add-on responses, import samples
+  fuzz/                 cargo-fuzz targets
+```
+
+| Crate | Job | Public interface (sketch) | Main dependencies |
+| --- | --- | --- | --- |
+| `mica-core` | Owns the tokio runtime, the one `reqwest` client, token buckets, the command registry, typed settings, SponsorBlock / RYD / DeArrow / RSS clients, the download queue | `Core::start(paths) -> Core`; `core.spawn(fut)`; `Http::get(req, Bucket)`; `CommandId`, `Command { id, title, default_keys, menu, available: fn(&UiState) -> bool }`; `Settings::get::<T>() / set()`; `Addons::segments(video) / votes(video) / branding(video)`; `Downloads::enqueue(item) / pause / resume / events()` | tokio (rt-multi-thread, time, sync, fs), reqwest (rustls-tls-native-roots, gzip, brotli, stream), serde, serde_json, quick-xml, sha2, ed25519-dalek, thiserror, tracing |
+| `mica-yt` | Everything that talks to YouTube, through Mica's own Innertube client (modules forked from rustypipe where useful, GPL-3.0 to GPL-3.0) | `trait Extractor` (below); `innertube::Client`; `Rules::load(signed_bytes)`; `hls::filter(master, Cap) -> String`; `hls::synthesize(dash_formats) -> String`; `deobf` (player JS); `YtError` taxonomy | rquickjs (current 0.15, MIT), regex, mica-core; no rustypipe crate dependency |
+| `mica-store` | One SQLite file in the app container | `Store::open(path)`; `Store::writer()` actor; typed queries per table; `export_v1(&mut Write)`, `import(reader, Format)` | rusqlite (bundled), serde |
+| `mica-media` | Everything that touches AVFoundation, AVKit, MediaPlayer, ImageIO, VideoToolbox | `Player::new(view) / load(PlayItem) / set_cap(Cap) / boundary(times, cb) / release()`; `Pip`; `NowPlaying::update(meta)`; `Mux::join(video, audio, Meta) -> Result<Path>`; `Thumb::decode(bytes, px) -> CGImage` | objc2, objc2-foundation, objc2-av-foundation, objc2-av-kit, objc2-media-player, objc2-core-media, objc2-image-io, objc2-quartz-core, block2, dispatch2 |
+| `mica-app` | Window, screens, theming, menus, accessibility | `main()` only; internally `AppDelegate`, `Router`, one view controller per screen | objc2-app-kit, mica-media, mica-core, mica-store, mica-yt |
+| `xtask` | Developer and CI commands | `cargo xtask bundle / dmg / sign / appcast / gate ram|size|start|contrast` | std, serde_json |
+
+Why not more crates: the add-on clients, settings and command registry are each a few hundred lines and share the HTTP client and runtime, so they live as modules in `mica-core`. Why `mica-media` is separate from `mica-app`: the Phase 1 playback spike can be tested headless and swapped without touching UI code.
+
+```rust
+// mica-yt
+#[async_trait]   // or native async fn in trait (Rust ≥ 1.75)
+pub trait Extractor: Send + Sync {
+    async fn player(&self, id: &VideoId, want: Want) -> Result<Playable, YtError>; // HLS master or synthesized HLS, captions, chapters, expiry
+    async fn video(&self, id: &VideoId) -> Result<VideoPage, YtError>;            // details, description, Up next
+    async fn comments(&self, id: &VideoId, sort: Sort, page: Option<Cursor>) -> Result<Page<Comment>, YtError>;
+    async fn transcript(&self, id: &VideoId, lang: &str) -> Result<Vec<Cue>, YtError>;
+    async fn search(&self, q: &str, f: Filters, page: Option<Cursor>) -> Result<Page<Item>, YtError>;
+    async fn suggest(&self, q: &str) -> Result<Vec<String>, YtError>;
+    async fn channel(&self, id: &ChannelId, tab: ChannelTab, page: Option<Cursor>) -> Result<ChannelPage, YtError>;
+    async fn playlist(&self, id: &PlaylistId, page: Option<Cursor>) -> Result<Page<Item>, YtError>;
+    async fn trending(&self, cat: Explore) -> Result<Vec<Item>, YtError>;
+    async fn download_formats(&self, id: &VideoId) -> Result<Vec<Format>, YtError>; // DASH, for downloads
+}
+pub struct Chain { links: Vec<Box<dyn Extractor>> } // implements Extractor: tries links in order per §6
+```
+
+---
+
+## 3. Process and threading model
+
+| Thread or process | What runs there | Notes |
+| --- | --- | --- |
+| Main thread | `NSApplication` run loop, every AppKit and AVKit call, `AVPlayer` control, Core Animation | Never blocks; no `block_on` anywhere on it |
+| tokio runtime | `rt-multi-thread`, `worker_threads = 2`, `max_blocking_threads = 2`, `thread_stack_size = 256 KiB` | All network, extraction, RSS, add-ons, downloads, rule checks |
+| SQLite writer | One dedicated thread owning the write connection (WAL), fed by an mpsc channel | Reads use one read connection on the blocking pool |
+| Image decode | `spawn_blocking` (2 threads max) | ImageIO decode at display size, see §9 |
+| `VTDecoderXPCService` | Spawned by macOS when AVPlayer decodes video | Counts toward the RAM gate; should exit when the player is released |
+| Sparkle installer | Sparkle's own XPC launcher during an update only | Not resident |
+
+**Results to the UI.** Async work returns to the main thread through `dispatch2`'s main queue (`DispatchQueue::main().exec_async`), which wakes the AppKit run loop without polling. Each screen holds a `generation: u64`; results carry the generation they were requested with and are dropped if the screen has moved on. Long-lived streams (download progress, memory meter, feed refresh) go through one `tokio::sync::watch` per topic that the main thread samples at most 4 times a second, so a fast producer cannot flood the run loop.
+
+**QuickJS decision: in-process.** rustypipe runs YouTube's player code with `rquickjs` in-process (its `Cargo.toml` depends on `rquickjs = 0.9`), and Mica's forked deobfuscation module does the same on the current rquickjs. The primary playback route (`web_safari` HLS, §6) does not need signature or `n` deobfuscation (unverified for every video; spike 3 checks), so QuickJS runs only for route 2 and downloads, and only when the player script version changes. Rules: one runtime at a time, memory limit 16 MB, 2 s interrupt timeout, no host functions exposed, runtime dropped immediately after the deobfuscation functions are extracted, results cached by player version. QuickJS is an interpreter, so no JIT entitlement is needed. A sandboxed XPC helper would cost a second process (several MB resident) and an XPC bundle for little gain while the app itself is sandboxed; revisit only if spike 3 shows the transient peak breaks the idle gate or a QuickJS CVE appears.
+
+**Memory implications.** Two tokio workers plus two blocking threads keep thread stacks touched to well under 1 MB. One `reqwest::Client` (one connection pool, HTTP/2 to googlevideo) for everything. No global caches without a byte cap; every cache is listed in §9.
+
+---
+
+## 4. UI architecture in AppKit
+
+### Window and layout
+
+- One `NSWindow` (`titled | closable | miniaturizable | resizable | fullSizeContentView`, `titlebarAppearsTransparent`), frame autosaved. Minimum 720 × 480.
+- Content is an `NSSplitViewController`: a sidebar item (`NSSplitViewItem::sidebarWithViewController`, 240 wide, collapsible to a 72 px rail by swapping to a rail view controller) and a content item hosting the `Router`. Hamburger = `toggleSidebar:`.
+- Sidebar: `NSOutlineView` with `NSTableViewStyle::SourceList`-equivalent styling drawn from tokens (we draw the `soft` active fill ourselves to match `DESIGN.md`). Groups: main (Home, Shorts, Subscriptions with dot), You (History, Playlists, Watch later with total time, Downloads with count), Subscriptions list (avatar, name, dot, "Show N more"), Explore (Trending, Music, Gaming, News), Settings, Help. Footer view: privacy line and memory meter. Sidebar contents are user-editable (sidebar editor), stored in settings.
+- Top bar: an `NSToolbar` (unified style). Items: sidebar toggle, mark + "Mica", `NSSearchToolbarItem` centred via `centeredItemIdentifiers` (macOS 13+), Downloads, Customize. Search suggestions in a child `NSPanel` with a table, filled from `Extractor::suggest` plus local search history.
+
+### Navigation
+
+`Router` keeps a stack of `Route` values (enum: `Home`, `Shorts(Option<VideoId>)`, `Subscriptions`, `Explore(Cat)`, `Search(q, Filters)`, `Channel(id, tab)`, `Watch(id, t)`, `History`, `Playlists`, `Playlist(id)`, `WatchLater`, `Downloads`, `Help`; Settings is not a route, it has its own window) with back and forward lists. Only the current view controller and the one behind it stay alive; older entries keep the route plus scroll offset and are rebuilt on Back. This bounds memory regardless of history depth. Back/forward: ⌘[ / ⌘], mouse buttons 4/5, two-finger swipe (`NSEvent` swipe tracking).
+
+### Lists and grids
+
+- Grids (Home, Subscriptions, Search, Channel, Explore, Watch later, Playlist): `NSCollectionView` with `NSCollectionViewCompositionalLayout`, one section per row type (Continue row, 3 × 3 grid, Shorts row, rest of grid), `cols` from the "videos per row" setting and window width (≥ 860: setting; ≥ 520: 2; else 1, matching the prototype). Cells are reused (`makeItemWithIdentifier`); a cell releases its image in `prepareForReuse`. Prefetch one row ahead via `NSCollectionViewPrefetching`.
+- Lists (Up next, History, Downloads, comments, transcript, settings rows, ⌘K results): view-based `NSTableView` with reuse; comments and transcript load in pages.
+- Video card: a custom `NSView` with layer-backed thumbnail (`CALayer.contents` = decoded `CGImage`), duration badge, progress bar, hover "+" and ⋮ (tracking areas), all text in `NSTextField` labels so VoiceOver reads them natively.
+
+### Screens (one view controller each)
+
+| Screen / surface | Controller | Notes |
+| --- | --- | --- |
+| Home | `HomeVC` | Chip bar (sticky, horizontal `NSScrollView`), Continue row (only if half-watched videos exist), 3 × 3 grid, Shorts row (hidden by "Show fewer Shorts"), rest of grid; home sections configurable |
+| Shorts page and player | `ShortsVC` | 9:16 player, action column, previous/next; reuses the one `Player` |
+| Subscriptions | `SubscriptionsVC` | Grid from local feed table; "all caught up" state |
+| Explore (Trending, Music, Gaming, News) | `ExploreVC` | Same grid controller with a category |
+| Search results | `SearchVC` | Filter chips (All, Videos, Channels, Playlists, Unwatched, durations, This week) |
+| Channel | `ChannelVC` | Banner, Display title, Subscribe, tabs Home / Videos / Shorts / Live / Playlists / About, "Download all new", RSS link |
+| Watch (normal, theatre, full screen) | `WatchVC` | Player, title, channel row, action pills, description with chapter cards, comments with sort, Up next; theatre hides sidebar and Up next |
+| Transcript panel | `TranscriptVC` | Side panel inside Watch; click a cue to seek |
+| History | `HistoryVC` | Day headings, 320 px side panel (search, pause history, clear) |
+| Playlists and a playlist | `PlaylistsVC`, `PlaylistVC` | Local playlists plus saved YouTube playlists |
+| Watch later | `PlaylistVC` with the Watch later list | Total time in header |
+| Downloads | `DownloadsVC` | Table of items with progress, pause, resume, reveal in Finder, storage use |
+| Settings window (8 panes) | `SettingsWindowController` + one `PaneVC` per pane: General, Playback, Downloads, Add-ons, Privacy, Appearance, Shortcuts, Advanced | Separate window, described below; opened with ⌘,, the sidebar's Settings item and Mica → Settings… |
+| Help and error log | `HelpVC` | Replay welcome film, shortcuts list, local error log viewer and "copy for bug report" |
+| Customize drawer | `CustomizeVC` | Right-side drawer: theme, accent, icon, density, videos per row (saved setups cut from 1.0) |
+| Video menu | `NSMenu` built from commands | Add to queue, Watch later, Download, Copy link, Not interested, Hide this channel |
+| ⌘K command bar | `CommandBarPanel` (`NSPanel`, non-activating) | Searches commands, sidebar destinations, subscriptions, history |
+| Block / error state | `BlockView` | Shared view: one line, Retry, "Try another way", "Show log" |
+| Welcome film and setup | `WelcomeWindowController` | Full-window Core Animation scenes, import, defaults, "make it yours"; stills under Reduce Motion |
+| About | Standard about panel | Credits include SponsorBlock, RYD, DeArrow attribution and licences |
+
+### Settings window
+
+Settings is a **separate window**, modelled on System Settings, not a screen in the main window (owner decision 2026-12-06; this overrides the prototype's in-content Settings, so `DESIGN.md` and `mica.html` need the same change).
+
+- **Window:** one `NSWindow` owned by `SettingsWindowController` and created lazily on first open. It has a unified toolbar showing the current pane's title. The default size is 900 × 660, with a minimum of 720 × 520, and size and position are remembered via `setFrameAutosaveName`. The window keeps the same size when switching panes and never resizes to fit a pane. Opening it again brings the existing window forward. Closing it destroys its view controllers, so it costs no memory when closed.
+- **Layout:** `NSSplitViewController` with a sidebar of 220 pt and a content area of up to 720 pt (the `DESIGN.md` values), scrolling in an `NSScrollView`.
+- **Sidebar:** search field at the top (`NSSearchField`), then a source-list `NSTableView` of the 8 panes. Each row shows a **coloured icon tile**: a rounded square of 22 pt, radius 6, a white SF Symbol, and a fixed per-pane colour taken from the allowed palette (no red, pink or purple, per `DESIGN.md`). Pane colours are added to `tokens.json` and checked for contrast against the white glyph.
+- **Search across all panes:** every setting row is declared once in a static `SettingSpec` table (pane, title, description, keywords, control kind, settings key), and the panes are built from that table. Typing in the search field replaces the pane list with matches from all panes, grouped by pane and highlighted. Choosing a match opens its pane, scrolls the row into view and flashes it in the accent colour; the flash is skipped under Reduce Motion. The same table feeds ⌘K, so "Open Settings: Sponsor skip" works there as well.
+- **Entry points:** ⌘, (Mica menu → Settings…), the Settings item in the main sidebar, the Customize drawer's "More settings", and deep links from block screens and add-on prompts (`SettingsWindowController::show(pane, row)`).
+- **Accessibility:** the sidebar is a table whose rows have their own labels, so a tile is not announced as "image". Search results announce their count. Escape clears the search field first, then a second Escape closes nothing (standard window behaviour); ⌘W closes the window.
+
+### Theming from tokens
+
+`design/tokens.json` (colours per theme and mode, accents, type scale, spacing, radii) is read by `mica-app/build.rs`, which generates `tokens.rs` with `const` palettes and type styles and fails the build if any required pair is below 4.5 : 1 (WCAG relative-luminance formula). At runtime:
+
+- Colours are dynamic `NSColor`s (`colorWithName:dynamicProvider:`) that read the current palette, so switching theme or accent updates every view on the next draw without rebuilding the tree. Layers that hold `CGColor`s re-resolve in `updateLayer` / `viewDidChangeEffectiveAppearance`.
+- Light and dark: "Follow system" leaves `NSApp.appearance = nil`; a fixed choice sets `NSAppearance(named: .darkAqua / .aqua)` before the first window is shown (no flash).
+- Fonts: Inter variable (`opsz` axis via `NSFontDescriptor` variation attribute) and Atkinson Hyperlegible bundled as `.ttf`, registered with `CTFontManagerRegisterFontsForURL` at launch; "System" uses `NSFont.systemFont`. Text size multiplies every style; Dynamic size from system follows `NSFont.preferredFont` scaling.
+- Reduce Motion and Reduce Transparency read from `NSWorkspace.accessibilityDisplayShouldReduce*` and observed for changes.
+
+### Accessibility
+
+Standard AppKit controls wherever possible, so roles come for free. Custom views implement `NSAccessibility` explicitly:
+
+- **Collection items:** each card is one element (role `cell` inside a `grid` / collection container) with label "title, channel, length, watched N%". It reports `accessibilityRowIndexRange` / `accessibilityColumnIndexRange` so VoiceOver announces "row 2, column 3". Custom actions: open, add to Watch later, show menu.
+- **Scrubber:** role `slider`, with value "3:12 of 14:05, chapter Setup, sponsor segment" (sponsor segments named in the value). Increment and decrement move by 5 s.
+- **Chips and toggle:** chips are radio buttons in a radio group, and the toggle is a switch (`checkBox` subrole `switch`).
+- **Rotor:** custom rotors on Watch (chapters, comments) and on grid screens (sections: Continue, videos, Shorts) through `accessibilityCustomRotors`.
+- **Announcements:** toasts (sponsor skipped, download finished), block screens and the memory meter's threshold warning post `NSAccessibilityAnnouncementRequestedNotification` at medium priority. Block screens also move keyboard focus to their Retry button.
+- **Focus trap:** the welcome film, the Customize drawer, the ⌘K bar and the video menu keep Tab inside themselves while open. Escape closes or skips them and returns focus to the control that opened them. Focus ring: accent, 2 px, offset 2 drawn via `focusRingMaskBounds`/`drawFocusRingMask`. Full keyboard loop: Tab order set per screen, arrow keys move within grids (`NSCollectionView` selection), Return opens. Captions use `AVPlayerItem` legible media selection, which follows system caption styles. 200 % text: layouts use Auto Layout with no fixed heights on text; the self-test renders every screen at 200 % and fails on clipped labels (checks `intrinsicContentSize` against frame).
+
+### Commands, menus and shortcuts
+
+Every action is a `Command` in `mica-core`'s registry (id, title, menu path, default keys, availability). From that one list:
+
+1. The menu bar is generated at launch (Mica, File, Edit, View, Playback, Go, Window, Help). Every menu item targets `AppDelegate.performCommand:` with the command id in `tag`; `validateMenuItem:` asks the registry with the current `UiState`.
+2. Modified shortcuts are the menu items' `keyEquivalent` and modifier mask, so rebinding = updating the menu item and saving to settings. Conflicts are rejected in the Shortcuts pane.
+3. Bare-key shortcuts (Space, J/K/L, arrows, F, T, M, Q, comma/period for frame step, [ ] for A–B) are handled in `WatchVC`/`HomeVC` `keyDown:` through the same registry, and only when no text field is first responder.
+4. ⌘K lists every available command with its shortcut, plus destinations and content matches.
+
+A CI test asserts that every command has a menu entry and at least one way to reach it by keyboard.
+
+---
+
+## 5. Data model
+
+One SQLite database at `~/Library/Containers/<bundle id>/Data/Library/Application Support/Mica/mica.sqlite`, WAL mode, `foreign_keys=ON`, `user_version` = schema version. Every table that a user owns has `updated_at` (unix ms) and `deleted` (tombstone) so 1.1 CloudKit sync can merge without a schema change. IDs are YouTube's own IDs where they exist, UUIDv7 text otherwise.
+
+| Table | Key columns | Indexes / notes |
+| --- | --- | --- |
+| `channel` | `id` PK, `title`, `handle`, `avatar_url`, `subscribers`, `fetched_at` | Cache; refreshed on visit |
+| `subscription` | `channel_id` PK → channel, `added_at`, `source` (takeout/freetube/newpipe/manual), `notify` bool, `last_rss_at`, `next_rss_at`, `etag`, `last_modified`, `fail_count`, `updated_at`, `deleted` | `idx_sub_next(next_rss_at)` |
+| `video` | `id` PK, `channel_id`, `title`, `duration_s`, `published_at`, `views`, `is_short`, `is_live`, `thumb_url`, `fetched_at` | `idx_video_channel_pub(channel_id, published_at DESC)`; cache, pruned when unreferenced and older than 30 days |
+| `feed_item` | `video_id` PK, `channel_id`, `published_at`, `seen` bool | `idx_feed_pub(published_at DESC)`; drives Subscriptions and "all caught up" |
+| `progress` | `video_id` PK, `position_s`, `duration_s`, `finished` bool, `updated_at`, `deleted` | `idx_progress_recent(updated_at DESC) WHERE finished=0` for Continue row |
+| `history` | `id` PK, `video_id`, `watched_at`, `seconds_watched` | `idx_history_time(watched_at DESC)`; FTS5 `history_fts(title, channel)` for history search |
+| `playlist` | `id` PK, `kind` (local/saved_remote/watch_later), `title`, `remote_id`, `created_at`, `updated_at`, `deleted` | Watch later is one row with `kind=watch_later` |
+| `playlist_item` | (`playlist_id`, `video_id`) PK, `position` REAL, `added_at`, `updated_at`, `deleted` | `idx_pl_pos(playlist_id, position)`; fractional position avoids renumbering and merges well |
+| `queue_item` | `position` REAL PK, `video_id`, `added_at` | Session queue, persisted for restore |
+| `download` | `id` PK, `video_id`, `playlist_id` NULL, `state` (queued/fetching/joining/done/failed/paused), `quality`, `audio_only`, `bytes_total`, `bytes_done`, `part_paths` JSON, `file_bookmark` BLOB, `error`, `created_at`, `finished_at` | `idx_dl_state(state)` |
+| `setting` | `key` PK, `value` JSON, `updated_at` | Typed by `mica-core::Settings` |
+| `shortcut` | `command_id` PK, `keys`, `updated_at` | Only rebinds; defaults live in code |
+| `blocked_channel` | `channel_id` PK, `title`, `added_at`, `updated_at`, `deleted` | "Hide this channel" |
+| `hidden_video` | `video_id` PK, `reason` (not_interested), `added_at`, `updated_at`, `deleted` | |
+| `search_history` | `query` PK, `last_used_at`, `count` | Capped at 200 rows; can be paused in Privacy |
+| `addon_cache` | (`source`, `key`) PK, `value` JSON, `fetched_at`, `expires_at` | SponsorBlock segments, RYD votes, DeArrow branding |
+| `http_cache` | `url_hash` PK, `body` BLOB, `etag`, `expires_at` | Small JSON responses only, capped at 20 MB total |
+| `error_log` | `id` PK, `at`, `kind`, `route`, `video_id`, `detail` | Ring of 500 rows; shown in Help, never sent |
+
+**Migrations.** Plain SQL files `migrations/NNNN_name.sql` embedded with `include_str!`, applied in a transaction in order, bumping `user_version`. Each migration has a test that opens a fixture database at the previous version and checks the result. Before migrating, the file is copied to `mica.sqlite.bak-vN` (kept for one version).
+
+- **Downgrade policy:** an older Mica that finds a newer `user_version` does not touch the file. It says "This data is from a newer Mica" and offers to quit or to open the newest backup it can read. Migrations are additive within a minor version (add tables and columns, never drop or rename), so 1.0.x builds can read 1.0.y data. Destructive changes wait for a major or minor version and keep the backup.
+- **Container continuity:** the sandbox container is keyed to the bundle id and checked against the app's code-signing designated requirement. If the signing identity changed, macOS may refuse the old container or Keychain items (**unverified** in detail). So the bundle id (proposed `app.mica.Mica`) and the one permanent self-signed certificate never change (§13). The only rescue if the key is ever lost is `mica-export`, which is why Settings → Advanced offers "Export everything" and the app writes an automatic weekly export to the container's Application Support, keeping 2 copies.
+- **Settings and caches:** settings live only in SQLite, never in `NSUserDefaults` beyond the window frame. Caches under `Library/Caches/Mica` can be deleted at any time without data loss.
+
+**Export and import.** Format `mica-export` version 1: one JSON file, `{ "format": "mica-export", "version": 1, "exported_at": ..., "app_version": ..., "subscriptions": [...], "playlists": [{..., "items": [...]}], "watch_later": [...], "history": [...], "progress": [...], "blocked_channels": [...], "hidden_videos": [...], "settings": {...}, "shortcuts": {...} }`. Every record carries `updated_at` and `deleted` so the same records serve CloudKit sync later. The schema is documented in `docs/export-format.md` with a JSON Schema file, and importing a newer version than the app knows is refused with a plain message. Importers: Google Takeout `subscriptions.csv`, FreeTube subscriptions/playlists/history exports, NewPipe subscriptions JSON (exact current formats to be pinned with fixtures from each app, **unverified** today), and `mica-export` itself. Every importer is a pure function `bytes -> ImportPlan` shown to the user as counts before anything is written.
+
+---
+
+## 6. YouTube extraction and reliability
+
+### Routes and fallback order
+
+AVPlayer cannot play YouTube's split DASH formats, so every playback route must end in HLS that AVPlayer can load.
+
+| Order | Route | Why | Token needs (yt-dlp PO Token Guide) |
+| --- | --- | --- | --- |
+| 1 | `web_safari` player request → HLS master (`hlsManifestUrl`), filtered to H.264 + AAC | Native HLS up to 1080p60 (itags 231/311/312 seen 2026-12-06) | The guide says `web_safari` HLS formats currently need no GVS PO token |
+| 2 | `android_vr` player request → DASH H.264 + AAC formats → **synthesized HLS** (local master and media playlists using `EXT-X-MAP` + `EXT-X-BYTERANGE` from each format's `sidx`) | Works when HLS is missing or blocked; same files used for downloads | Listed as needing no PO token; "made for kids" videos unavailable |
+1.0 ships routes 1 and 2 only. `web_embedded` (embeddable videos only) is a 1.x candidate. `tv` is not usable without cookies, because the guide says its formats are DRM'd without them, so it waits for 1.1's optional account. The client order and which routes are on come from the signed rules, so a route can be added or switched off without an app update when its code is already in the app.
+
+**Owning the Innertube client.** rustypipe (GPL-3.0) was the planned dependency, but its last release is 0.11.4 (2025-04-23). Its last real code change was 2025-06-18; the 2026-08-03 commit only changed a licence identifier, and CI fails on it. It also does not document HLS manifests.
+
+Mica therefore owns `mica-yt::innertube` from day one:
+
+- Request building, client contexts and response mapping for exactly the endpoints in the `Extractor` trait, forked from rustypipe module by module where its code still matches YouTube. GPL-3.0 to GPL-3.0, with attribution kept in file headers.
+- The player requests for routes 1 and 2.
+- The deobfuscation module, forked from rustypipe and moved to the current rquickjs.
+
+This is the **extraction track**: started in Phase 1 (spike 3, player and search), finished in Phase 2 alongside the browse track (channel, playlist, comments, trending, suggestions, transcripts). Fixes worth sharing go back to rustypipe as patches.
+
+**PO tokens and SABR.** Per the yt-dlp guide, web clients (`web`, `mweb`, `web_safari` for non-HLS, `tv_simply`) need GVS PO tokens generated by BotGuard, many are bound to the video ID, and `web` now serves only SABR formats. Mica 1.0 does not ship BotGuard (rustypipe needs a separate `rustypipe-botguard` binary for it, which would mean shipping and running a second executable). Instead it relies on the token-free routes above and detects when they stop working (daily canary). SABR is a YouTube-proprietary streaming protocol AVPlayer cannot speak; any route that only returns SABR formats is treated as unavailable. If YouTube removes both token-free routes, the plan is: (a) a rules update to another token-free client if one exists, then (b) a 1.x decision to generate BotGuard tokens in-process with QuickJS, under the same sandbox and memory rules. Until then the block screen says plainly that this video can't play right now and offers "Open in browser".
+
+### Rate limiting (token buckets, starting values, tuned by the canary)
+
+| Bucket | Capacity | Refill | Applies to |
+| --- | --- | --- | --- |
+| `innertube` | 8 | 2 / s | All Innertube calls (browse, search, player) |
+| `player` | 4 | 1 / 3 s | Player requests (subset of above, counted in both) |
+| `rss` | 4 | 1 / 2 s | Subscription feed refresh |
+| `media` | 6 concurrent | n/a | googlevideo segment and range requests (concurrency cap, not rate) |
+| `images` | 6 concurrent | n/a | i.ytimg.com / yt3.ggpht.com |
+| `addons` | 4 | 1 / s | SponsorBlock, RYD, DeArrow combined |
+
+On HTTP 429 or a bot-check response the bucket empties and the host backs off exponentially (30 s, 1 min, 2 min … 30 min cap, ±20 % jitter); the UI shows the block state, not a spinner.
+
+### Caching TTLs
+
+| Data | TTL | Store |
+| --- | --- | --- |
+| Player response / stream URLs | Until the URL's `expire` minus 30 min (typically about 5.5 h) | Memory, 50 entries |
+| Video details, Up next | 1 h | Memory LRU 100 entries; `video` table for cards |
+| Channel page | 1 h | Memory, then `channel` table |
+| Search results, suggestions | 10 min, 1 min | Memory |
+| Comments | 10 min | Memory, current video only |
+| Trending / Explore | 30 min | `http_cache` |
+| RSS feed per channel | Adaptive 30 min to 12 h (see below), ETag / Last-Modified honoured | `subscription` + `feed_item` |
+| SponsorBlock segments | 6 h (24 h for videos older than a week) | `addon_cache` |
+| RYD votes | 6 h | `addon_cache` |
+| DeArrow branding | 24 h | `addon_cache` |
+| Player JS deobfuscation result | Until the player version changes | `http_cache` |
+| Thumbnails | 7 days, 300 MB cap on disk | `Caches/Mica/thumbs/` |
+
+### Subscription refresh (RSS first)
+
+Each subscription is fetched from `https://www.youtube.com/feeds/videos.xml?channel_id=<id>` with Mica's own `quick-xml` parser and the `rss` bucket. `next_rss_at` adapts: channels that posted in the last day are checked every 30 min while the app runs, quieter channels back off up to 12 h; 3 consecutive failures double the interval. Refresh happens on launch (only overdue channels), every 15 min while the app is active, and on demand; 300 subscriptions at 1 request per 2 s takes about 10 min and is spread out, never a burst. RSS gives the latest 15 videos per channel and no Shorts/live flag; a channel's Innertube page is fetched only when the user opens it or a new item needs duration and Shorts detection (batched, `innertube` bucket). "All caught up" = no unseen `feed_item` newer than the last visit.
+
+### Error taxonomy → UI
+
+| `YtError` | Typical signal | UI state | Auto action |
+| --- | --- | --- | --- |
+| `Offline` | No route / DNS failure | "You're offline. Downloads still play." + Retry | Retry when `NWPathMonitor` reports online |
+| `Timeout` | Request > 15 s | "YouTube is slow to answer." + Retry | One retry |
+| `RateLimited` | 429 | "YouTube asked Mica to slow down. Trying again in N min." | Backoff per bucket |
+| `BotCheck` | "Sign in to confirm you're not a bot" / `LOGIN_REQUIRED` | Block screen: Retry, Try another way, Show log | Next route in the chain |
+| `StreamForbidden` | 403 on segments | Same block screen | Next route; invalidate cached player response |
+| `NoPlayableFormat` | Only SABR / DRM / VP9-only | "This video can't play in Mica yet." + Open in browser | Next route |
+| `AgeRestricted` | playability status | "Needs a signed-in YouTube account (coming in 1.1)." + Open in browser | None in 1.0 (`web_embedded` route in 1.x) |
+| `Private`, `Removed`, `MembersOnly` | playability status | Plain sentence, no retry | None |
+| `GeoBlocked` | playability status | "Not available in your region." | None |
+| `LiveUpcoming`, `Premiere` | playability status | Countdown with "Remind me" (local notification) | Poll at start time |
+| `ParseChanged` | Unexpected JSON shape | "YouTube changed something. Mica is checking for a fix." | Check for rule update now; log |
+| `PlayerJs` | Deobfuscation failed / QuickJS timeout | Same as `ParseChanged` | Next route |
+
+Every error is written to `error_log` (kind, route, video id, no personal data) and the block screen's "Show log" opens Help at that row.
+
+### Signed rule updates (data only)
+
+`rules.json` holds client names and versions, Innertube API keys and context fields, the player route order, regex patterns used to find deobfuscation functions in the player script, and canary results. It contains no code. Release flow: CI builds `rules.json`, signs it with an Ed25519 key kept offline (`minisign`-compatible signature), and attaches `rules.json` + `rules.json.sig` to a GitHub Release in `mica-app/rules`. The app checks at launch and every 6 h (If-None-Match), verifies the signature with the public key compiled into the binary, rejects a lower `serial` than the current one, validates against the schema (regexes compiled with size limits), and keeps the last good file. A bundled copy ships in the app as the floor.
+
+### yt-dlp fallback: cut from 1.0
+
+A sandboxed app very likely cannot run an executable it downloaded itself. Files a sandboxed app writes get the quarantine attribute, and Gatekeeper and the sandbox block launching them (**unverified** in detail, but not worth a spike given the schedule). Weakening the sandbox to allow it is not acceptable. 1.0 therefore has no yt-dlp. The prototype's Advanced row "Use yt-dlp as a last resort" is removed from the native Settings, and `DESIGN.md`/the prototype need the same change. "Try another way" on the block screen means route 2 and a rules refresh. This is a technical change, not a user-facing feature cut, because the user-facing promise ("try other ways automatically") stays.
+
+### Daily canary
+
+A scheduled GitHub Actions job (macOS runner, 06:00 UTC) runs `mica-yt`'s live test set against 20 pinned videos (normal, 1080p60, Shorts, live, age-restricted, music, kids, premiere) through each route, checks HLS master contains itags 311/312, fetches 3 segments, and runs RSS for 5 channels. A failure opens an issue with the route, client and response excerpt, and the result feeds the next rules release.
+
+---
+
+## 7. Playback
+
+### HLS selection
+
+1. Fetch the master playlist (route 1) or synthesize one (routes 2–4).
+2. Filter: keep only `CODECS` with `avc1` and `mp4a`, and drop variants above the user's cap or the smart-quality cap. The default cap is 1080 lines at ≤ 30 fps (`FRAME-RATE` attribute), so 60 fps variants are present only when the user picks 1080p60 or 720p60 in the quality menu.
+3. Serve the filtered master through an `AVAssetResourceLoaderDelegate` on a custom scheme (`mica-hls://<id>/master.m3u8`). Media playlist and segment URIs inside stay absolute `https://` so AVFoundation fetches them itself. Synthesized media playlists are also served by the delegate. **Unverified:** that AVPlayer fetches absolute HTTPS media playlists listed in a resource-loader master without routing them back to the delegate (spike 1).
+4. Manual quality = a master with one variant, swapped in with `replaceCurrentItem` at the current time.
+
+### AVPlayer configuration
+
+| Setting | Value | Reason |
+| --- | --- | --- |
+| `AVPlayerItem.preferredForwardBufferDuration` | 10 s video, 60 s audio only | Buffered segments live in our process. 1080p60 HLS at ~5–9 Mbps is 6–11 MB per 10 s; the default can grow much larger |
+| `preferredMaximumResolution` | Window's backing pixel size, capped at 1920 × 1080 | Smart quality: a small window never fetches 1080p |
+| `preferredPeakBitRate` | 0 (none) on AC; 2.5 Mbps on battery or Low Power Mode if smart quality is on | Battery read via IOKit power sources; Low Power Mode via `NSProcessInfo.isLowPowerModeEnabled` |
+| `automaticallyWaitsToMinimizeStalling` | true | |
+| `AVPlayerLayer` | Attached to a plain layer-backed `NSView` (not `AVPlayerView`) | Lighter, custom controls per `DESIGN.md`; `AVPlayerView` only if spike 2 shows PiP needs it |
+| `audioTimePitchAlgorithm` | `.timeDomain` for ≤ 2×, `.spectral` above | Speech stays clear at speed |
+
+**Audio only:** a master with only the audio rendition (or the `mp4a` stream as its own media playlist), so no video track and no `VTDecoderXPCService` is started. The player view shows the thumbnail (decoded at display size) instead.
+
+### Features on top of AVPlayer
+
+| Feature | How | Cost |
+| --- | --- | --- |
+| Sponsor skip | SponsorBlock hash-prefix API (`GET /api/skipSegments/<first 4–5 hex of SHA-256(id)>`, privacy-preserving). `addBoundaryTimeObserver` at each segment start → `seek(to: end, toleranceBefore: .zero, toleranceAfter: .zero)` and the toast with Undo. Boundary observers do not fire when a seek lands inside a segment, so a seek-completion check also runs. Segments drawn green on the scrubber and named in chapter tooltips | One HTTP call per video, negligible RAM |
+| Chapters | Parsed from player/description data; scrubber marks and hover label; chapter cards in description | None |
+| A–B loop | Boundary observer at B → seek to A with zero tolerance | None |
+| Speed | `player.rate` and `defaultRate` (macOS 13+). `DESIGN.md` specifies a 0.25–4× slider. Apple: every ready item plays at 1.0–2.0 even when `canPlayFastForward` is false, and rates above 2.0 need `canPlayFastForward` to be true. Slow rates (below 1.0) depend on `canPlaySlowForward` (expected true for HLS, **unverified**). So **0.25–2× is guaranteed**. 2–4× is best effort: the slider's upper part is enabled only when `canPlayFastForward` is true, and otherwise it stops at 2× with the tooltip "This video plays up to 2× in Mica". YouTube HLS has no I-frame playlists as far as seen (**unverified**), so expect 2× to be the cap for streams. Downloaded files are local and should allow up to 4× | None |
+| Frame step | `AVPlayerItem.step(byCount:)` when `canStepForward/Backward`; otherwise seek by one frame duration with zero tolerance while paused | Each step may refetch a segment on HLS |
+| Volume boost (100–200 % in `DESIGN.md`) | `AVPlayer.volume` caps at 1.0, so boost needs an `MTAudioProcessingTap` in an `AVAudioMix` (vDSP gain + soft limiter). Apple's `AVPlayerItem.audioMix` docs: an audio mix "can only be used with file-based media and is not supported for use with media served using HTTP Live Streaming". So boost **cannot work on streamed video**, and no other AVPlayer-level way to amplify HLS was found. The only other path is decoding audio ourselves (own segment fetch + `AVSampleBufferAudioRenderer` synchronised with video), which is a second playback engine and is not recommended for 1.0. **Decided (owner):** boost works on downloaded and offline files, which are file-based, so the tap applies. For streams the boost slider is hidden from the player menu. The Playback setting's description says "Works on downloaded videos" | Tap: under 1 MB, well under 1 % CPU (estimate) |
+| PiP | `AVPictureInPictureController(playerLayer:)` on the same `AVPlayerLayer` (macOS 10.15+), started from the PiP button. **Auto-PiP:** `canStartPictureInPictureAutomaticallyFromInline` exists only on iOS, Mac Catalyst and visionOS, not macOS. **Decided (owner):** automatic PiP is cut from 1.0. PiP starts from the PiP button, the player menu, a shortcut and ⌘K | No second decoder |
+| Now Playing and media keys | `MPNowPlayingInfoCenter` (title, channel, artwork, duration, elapsed, rate) and `MPRemoteCommandCenter` (play, pause, toggle, next, previous, change position, skip ±10 s) via `objc2-media-player` | Small |
+| AirPlay | `AVRoutePickerView` in the controls, `allowsExternalPlayback = true`. A resource-loader master cannot be fetched by an Apple TV, so when an AirPlay route is active the item is rebuilt from the original `https` master (unfiltered) — **unverified**, spike 2 | None |
+| Captions | HLS subtitle renditions if present; otherwise YouTube timed text converted to WebVTT and injected as a subtitle rendition through the resource loader | Small |
+| Sleep timer | tokio timer → pause on main thread, fade volume over the last 10 s | None |
+| Continue watching | Periodic time observer every 5 s writes `progress` (batched) | None |
+
+### Releasing memory
+
+Leaving Watch (no mini player in 1.0, so playback stops unless PiP is open): remove time observers, `replaceCurrentItem(nil)`, remove the `AVPlayerLayer`, drop the `AVPlayer`, drop decoded preview frames. The RAM harness checks that the decoder process exits and app footprint returns within 5 MB of the idle figure within 10 s. Scrub preview frames come from YouTube storyboard images (one sprite sheet decoded at display size), never a second decoder.
+
+---
+
+## 8. Downloads
+
+- **Formats:** DASH from route 2 (`android_vr`): H.264 video (itag 137 for 1080p, 299 for 1080p60, lower as chosen) plus AAC audio (itag 140); audio-only = 140 alone into `.m4a`. 4K exists on YouTube only as VP9 or AV1; 4K muxing is **best effort** (owner decision): offered when `AVAssetWriter` can pass AV1 (or VP9) into an MP4 on macOS 14, which spike 4 and the downloads track test. If it cannot, the 4K options stay hidden and the quality menu says "up to 1080p".
+- **Fetching:** `reqwest` range requests in 10 MB chunks (`Range` header; YouTube throttles large unranged reads), written to `<name>.video.part` / `.audio.part`, offset stored in `download.bytes_done` after each chunk, so pause, quit and resume continue where they stopped. URLs expire; on 403 the format list is refreshed and the download resumes at the same offset. Concurrency: 2 downloads (1 on battery), within the `media` cap.
+- **Joining:** `AVAssetReader` (passthrough, `outputSettings = nil`) on both parts → `AVAssetWriter` (`.mp4` or `.m4a`) with passthrough inputs. No ffmpeg. Metadata via `AVMetadataItem`: title, artist (channel), description, creation date, artwork (thumbnail JPEG), URL in comment.
+- **Chapters:** `AVAssetWriter` text track with chapter titles associated to the video track with `.chapterList` — supported for QuickTime-family files; for `.mp4` **unverified** (spike 4). If not supported, write chapters to `.m4v`/`.m4a` instead of `.mp4`, or as a sidecar `.chapters.txt`.
+- **Subtitles:** a `tx3g` subtitle track embedded if spike 4 shows the writer accepts it for MP4; always also write a sidecar `.srt` next to the file (converted from YouTube timed text), because players differ in what they read.
+- **What AVFoundation cannot do here:** no Opus or VP9-in-WebM handling, no re-encode in passthrough, no arbitrary metadata atoms beyond `AVMetadataItem` keys. Everything else is out of scope.
+- **Playlists:** "Download playlist" and channel "Download all new" enqueue every item as its own `download` row with `playlist_id`; the Downloads screen groups them; one failing item does not stop the rest.
+- **Storage limit:** user setting (default none). When the next download would exceed it, the queue pauses with "Storage limit reached" and a button to raise the limit or remove watched downloads.
+- **Folder access:** default is `~/Downloads/Mica` (entitlement `files.downloads.read-write`). A different folder is picked with `NSOpenPanel`; its security-scoped bookmark (`.withSecurityScope`) is stored in settings and each download stores a bookmark to its file. Access is wrapped in `startAccessingSecurityScopedResource` / `stop…` for the duration of writes. Stale bookmarks prompt the user to pick the folder again.
+
+---
+
+## 9. Images and memory strategy
+
+- **Fetch the smallest thumbnail that fills the cell:** `mqdefault` (320 × 180), `hqdefault` (480 × 360), `sddefault` (640 × 480), `maxresdefault` (1280 × 720), chosen from cell size × backing scale.
+- **Decode at display size:** `CGImageSourceCreateThumbnailAtIndex` with `kCGImageSourceThumbnailMaxPixelSize` = cell pixel width, `kCGImageSourceCreateThumbnailFromImageAlways`, `kCGImageSourceShouldCacheImmediately` on the blocking pool. The compressed bytes are dropped after decode (disk cache keeps them).
+- **Use 16:9 sources only.** `hqdefault` (480 × 360) and `sddefault` (640 × 480) are 4:3 with the video letterboxed inside, so they waste a quarter of their pixels. Use `mqdefault` (320 × 180, 16:9) or `maxresdefault` (1280 × 720, 16:9, not always present; on 404 fall back to `sddefault` and crop the bars at decode). Shorts use the `oardefault`/`oar2` 9:16 frames where present (**unverified** naming) or a centre crop.
+- **Cost and size choice:** a 3-across card at 1440 × 900 is about 370 pt wide; at full Retina that is 740 × 416 px = 1.2 MB as 32-bit BGRA. 16-bit output is not an option: ImageIO decodes to 8-bit-per-component formats, and Core Animation may convert other formats back to 32-bit when compositing. Instead, decode at **about 1.5× the point size** (555 × 312 px ≈ 0.7 MB) and let Core Animation scale up. Spike 1 compares sharpness and bytes for 1×, 1.5× and 2×.
+- **Mitigations, in order:** (1) the 1.5× decode; (2) Continue and Shorts thumbnails decoded at their smaller cell size; (3) only visible cells plus one prefetched row hold images; (4) decoded-image LRU capped at **12 MB** (hard cap, evicts least-recently displayed first); (5) on entering Watch, the LRU is emptied and back-stack controllers are released (only their route and scroll offset are kept), so Home costs nothing while video plays. Returning to Home re-decodes from the disk cache, which takes about 5 ms per image on the blocking pool.
+- **Reuse:** `prepareForReuse` clears `layer.contents`; images are owned by the LRU, not the cells.
+- **Per-screen budget (app footprint, excluding decoder):**
+
+| Screen | Budget | Main cost |
+| --- | --- | --- |
+| Home / Subscriptions / Search idle | 35 MB | Visible thumbnails (≤ 12 MB cap; about 10 MB for a full Retina Home at 1.5×) |
+| Watch, playing 1080p30 (default) | 90 MB total with decoder (gated); 1080p60 measured, not gated | Decoder (70 MB at 1080p60, lower at 30 fps, to be measured); HLS buffer 6–11 MB; Up next thumbnails at 168 pt wide; image cache emptied on entry |
+| Watch, audio only | 25 MB | Buffer, one artwork image |
+| History, Downloads | 30 MB | Text and small thumbnails |
+| Settings window open (on top of idle) | +5 MB | Text, 8 icon tiles; freed when closed |
+| Welcome film | 60 MB, released fully on finish | Core Animation layers, 1 MB music decoded in a streamed `AVAudioPlayer` |
+
+- **Memory meter:** reads the app's own `phys_footprint` via `task_info(TASK_VM_INFO)` once a second while visible, the same number `footprint` reports. The sandbox very likely blocks reading another process's footprint, so the meter **shows Mica's own footprint only**. Its tooltip, accessibility label and the Stats panel say so: "Mica app memory, not including the system video decoder". The decoder is counted only by the gate harness. The meter is a text label updated at 1 Hz, with no graph.
+
+---
+
+## 10. Add-ons, customization and settings storage
+
+- **Add-ons** live in `mica-core::addons`, each opt-in where it shares data:
+
+| Add-on | Endpoint | Default | Data sent |
+| --- | --- | --- | --- |
+| Sponsor skip | `sponsor.ajay.app/api/skipSegments/<hash prefix>` | On | 4–5 hex chars of SHA-256(video id) |
+| Return YouTube Dislike | `returnyoutubedislikeapi.com/votes?videoId=` (**endpoint shape unverified**, docs page did not render) | Off (opt-in) | Video id |
+| DeArrow titles and thumbnails | `sponsor.ajay.app/api/branding/<hash prefix>` and its thumbnail server (**unverified**) | Off (opt-in) | Hash prefix |
+| Transcripts | YouTube timed text via `mica-yt` | On | Nothing extra |
+
+SponsorBlock data is CC BY-NC-SA 4.0: Mica is free and non-commercial, shows attribution in the Add-ons pane and About, and does not redistribute the database. RYD and DeArrow get the same credit line.
+
+- **Settings** are typed structs in `mica-core::settings`, persisted as JSON values per key in `setting`, cached in memory, change events through a `watch` channel so views update live.
+- **Customization surfaces:** theme (Cinema, Paper, Classic Mac × light/dark/system), accent (6), font (Inter, System, Atkinson Hyperlegible), text size, density, videos per row, sidebar editor, home sections and order, Shorts row, memory meter, rebindable shortcuts, app icon.
+- **App icon at runtime:** `NSApp.setApplicationIconImage(NSImage)` with the chosen design, set on every launch from settings before the first window. The Dock shows it while Mica runs; when Mica is not running the Dock and Finder show the bundle's default icon. We do not write to the bundle (that breaks the code signature and Sparkle's update check) and we do not ship a Dock tile plug-in (it runs inside the Dock process and complicates sandboxing for little gain). Icon images are bundled as one `.icns`-free set of PNGs at 512 and 1024 to keep size down.
+
+---
+
+## 11. Security and privacy
+
+**Entitlements (App Sandbox + hardened runtime):**
+
+| Entitlement | Why |
+| --- | --- |
+| `com.apple.security.app-sandbox` | Required |
+| `com.apple.security.network.client` | YouTube, add-ons, updates |
+| `com.apple.security.files.user-selected.read-write` | Chosen download folder, import/export files |
+| `com.apple.security.files.bookmarks.app-scope` | Remember the download folder |
+| `com.apple.security.files.downloads.read-write` | Default `~/Downloads/Mica` |
+| `com.apple.security.temporary-exception.mach-lookup.global-name` = `<bundle id>-spks`, `<bundle id>-spki` | Sparkle installer in a sandboxed app (Sparkle docs), plus `SUEnableInstallerLauncherService = YES` in Info.plist; `SUEnableDownloaderService` not needed because we have `network.client` |
+
+Not requested: camera, microphone, contacts, location, Apple Events, JIT (`cs.allow-jit`), unsigned executable memory, library validation exceptions. 1.1 adds iCloud (CloudKit) and Keychain access groups.
+
+**Network destinations (complete list):** `www.youtube.com`, `youtubei.googleapis.com` (Innertube), `*.googlevideo.com` (media), `i.ytimg.com`, `yt3.ggpht.com` (images), `sponsor.ajay.app` (+ DeArrow thumbnail host if enabled), `returnyoutubedislikeapi.com` (if enabled), `github.com` and `objects.githubusercontent.com` (appcast, rules). Listed in the Privacy pane and README. A user proxy setting (HTTP/SOCKS5) applies to all of them.
+
+**No telemetry.** No analytics, crash reporting or usage pings. Crashes are written to the local error log; "Copy for bug report" puts a redacted text block on the clipboard for the user to paste.
+
+**Update signing:** Sparkle 2 verifies each update with EdDSA (Ed25519) signatures plus Apple code signing; the private key lives only in the release machine's Keychain and a sealed offline backup. **Rule signing:** separate Ed25519 key (§6), so a leaked rules key cannot ship code.
+
+**Dependency policy:** `cargo deny` (licences allowlist compatible with GPL-3.0: MIT, Apache-2.0, BSD, Zlib, ISC, MPL-2.0, GPL-3.0, Unicode, OFL for fonts; bans duplicate major versions where avoidable; sources only crates.io), `cargo audit` on every PR and nightly, `Cargo.lock` committed, new dependencies need a line in `docs/dependencies.md` saying why. Mica depends on rquickjs directly (0.15, 2026-11-27) rather than on rustypipe, which pins 0.9.
+
+**Fuzzing (`cargo fuzz`, 10 min per target nightly), four targets:** (1) rules file parse + signature check, (2) HLS master/media playlist parser and filter, (3) DASH `sidx` parser and HLS synthesizer, (4) importers (Takeout, FreeTube, NewPipe, `mica-export`). Other parsers are covered by unit tests and recorded fixtures.
+
+---
+
+## 12. Testing and CI
+
+| Layer | Tooling | Scope |
+| --- | --- | --- |
+| Unit | `cargo test` | Every pure module: parsers, rate limiter (with `tokio::time::pause`), settings, command registry, migrations, importers |
+| Recorded responses | `fixtures/yt/<date>/<client>/<case>.json`, replayed through a fake transport in `mica-yt` | Every `YtError` variant has at least one fixture; re-recorded by `cargo xtask record` when the canary fails |
+| Live (opt-in) | `cargo test -p mica-yt --features live` | Used by the daily canary only |
+| UI | In-process `--self-test` harness (as in Onyx): launches the app with `NSApplicationActivationPolicy::Accessory`, windows offscreen, drives screens through the command registry and walks the `NSAccessibility` tree to assert labels, roles, focus order and no clipped text at 200 % | Every screen in §4 at 3 sizes and 6 palettes |
+| Visual | Self-test writes PNGs of each screen; compared against `design/screens/*.png` by a human (and Antigravity, read-only) at phase ends, not pixel-diffed | |
+| RAM gate | `cargo xtask gate ram` (below) | §1 budgets |
+| Size / start / contrast | `xtask gate size` (dmg bytes), `gate start` (10 cold launches with `open -g -j`, median of process start → first frame logged by the app), `gate contrast` (from tokens) | §1 |
+
+**RAM gate harness.** Reuses the `measure.sh` method: record the `VTDecoderXPCService` PIDs that exist before the run, launch the app with `--gate-play <fixture> --seconds 60` (Accessory policy, offscreen window), and once a second sum the app's footprint and the footprint of each **newly spawned** decoder PID, calling `footprint` **once per PID**. One `footprint` call with several PIDs mis-reports the total (bug found 2026-12-06), so never batch. Peak per scenario is compared to the budget. Scenarios: 1080p60 / 720p30 / audio only on a local HLS fixture (deterministic, served by a localhost test server), the same on live YouTube (nightly), idle Home, and leave-watch-page release.
+
+**CI (GitHub Actions, `macos-15` arm64 runners).** On every PR: fmt, clippy, tests, deny, audit, contrast, size, self-test, start time (as a warning on hosted runners, whose timings vary). Hosted macOS runners are virtual machines and hardware video decode there may differ from a real Mac (**unverified**), so the RAM gate that blocks merges runs on a self-hosted runner on the user's M4 (or locally via `cargo xtask gate ram` before merge while no runner exists), with the hosted run as a smoke check. Nightly: fuzz, live canary, live RAM.
+
+**Welcome film tests.** The self-test launches with `--force-first-launch` (a temporary container path, so real data is untouched) and checks five things:
+
+1. Every scene appears in order and the film ends at setup.
+2. Skip (button and Escape) jumps straight to setup at any point.
+3. With Reduce Motion simulated (`--reduce-motion`), stills with captions appear, no animation runs and no audio plays.
+4. With audio muted in settings or the system muted, no `AVAudioPlayer` is created.
+5. The RAM gate records the peak during the film (≤ 60 MB) and the footprint 10 s after setup closes (back to the idle budget). This proves the layers and music are released.
+
+The film window follows the focus-trap rule in §4.
+
+**Test windows never steal focus.** Every test launch uses `open -g -j` or `--self-test` with the Accessory activation policy, windows positioned offscreen, no `activateIgnoringOtherApps`, no `makeKeyAndOrderFront`. This rule goes in every agent brief.
+
+---
+
+## 13. Build, signing, release
+
+- **Bundle:** `cargo build --release` (arm64 only), then `cargo xtask bundle` assembles `Mica.app` (`Contents/MacOS/mica`, `Info.plist` with `LSMinimumSystemVersion 14.0`, `NSPrincipalClass NSApplication`, fonts, icon PNGs, welcome music, `Sparkle.framework` with its XPC services). No Xcode project.
+- **Size budget (≤ 15 MB dmg, compressed UDZO/ULFO):** binary ~8–10 MB stripped with LTO and `opt-level="s"` (estimate), Sparkle ~3 MB uncompressed, Inter variable ~0.8 MB, Atkinson Hyperlegible ~0.2 MB, music ~1 MB, icons ~1 MB. Over budget → first cut is icon PNG sizes, then font subsetting.
+- **Signing (owner decision 2026-12-06: Mica will never use an Apple Developer account):** one permanent self-signed code-signing certificate ("Mica Release") for the life of the app. There is no notarisation and no path to switch to Developer ID. Every release carries the same designated requirement, which Sparkle, the sandbox container and (in 1.1) Keychain rely on, so the certificate is effectively Mica's identity:
+  - Create it once with a 30-year validity (an RSA-3072 or P-256 key) and record its SHA-1 hash in `docs/signing.md`.
+  - Back up the key encrypted to two offline places alongside the Sparkle EdDSA key and the rules key. **Losing it would orphan every installed copy.** Users would have to reinstall manually and would lose sandbox-container continuity, with `mica-export` as the only rescue.
+  - Never generate a second identity, not even for betas: betas use the same certificate on a separate appcast.
+  - Self-signed certificates cannot use Apple's timestamp service in the normal way, so sign with `--timestamp=none` (**unverified**; test in Phase 1). Validity then depends on the certificate's own dates, which is why it gets 30 years.
+- **codesign order:** sign inside-out with `codesign --force --options runtime --timestamp=none` and **never `--deep`** (Sparkle's sandboxing guide):
+  1. `Sparkle.framework/Versions/B/XPCServices/Installer.xpc`
+  2. `Downloader.xpc`, if present (not needed, since we have `network.client`)
+  3. `Sparkle.framework/Versions/B/Autoupdate`
+  4. `Sparkle.framework/Versions/B/Updater.app`
+  5. `Sparkle.framework`
+  6. `Mica.app` with `--entitlements Mica.entitlements`
+
+  `xtask sign` then verifies with `codesign --verify --strict --deep` (verify only) and records `spctl --assess` (expected to report "rejected", since Mica is never notarised).
+- **First-open approval:** Gatekeeper blocks the first launch of an un-notarised app. On current macOS the user must click Open in the warning, then go to System Settings → Privacy & Security → "Open Anyway" and confirm; right-click → Open no longer bypasses it on macOS 15 and later (**unverified** for 14 vs 15+ differences). The in-app welcome film runs only after this step, so the explanation lives before it:
+  - The download page / GitHub README welcome section has numbered steps with screenshots, plus a sentence on why: Mica is free and not notarised by Apple, and the source is public.
+  - The `.dmg` window shows a "Read me first" file and its background art shows the same three steps.
+  - The welcome film's first setup screen says the approval was a one-time step and that updates install without it again (Sparkle replaces the app in place under the same signature; **unverified** whether Gatekeeper re-prompts after a Sparkle update of an un-notarised app, tested in Phase 3).
+
+  Sparkle updates are verified by EdDSA plus the unchanged self-signed signature.
+- **Updates:** Sparkle 2 appcast `appcast.xml` hosted on GitHub Releases in `github.com/mica-app/mica` (feed URL in Info.plist), each item signed with `sign_update` (EdDSA). Release notes from the changelog. Channels: stable and beta (separate appcast).
+- **Homebrew cask:** not planned. Homebrew has been tightening rules on casks that fail Gatekeeper (**unverified** current policy), and Mica will never be notarised. A user-maintained tap is possible but is not part of the plan.
+
+---
+
+## 14. Phase 1 spikes (Dec 14–20), in order
+
+| # | Spike | Pass | Fail → |
+| --- | --- | --- | --- |
+| 1 | **HLS playback within budget.** Rust binary with objc2 in a **full-screen window on a Retina display with a populated Home in the back stack**. It plays a real YouTube `web_safari` HLS master, filtered to H.264 via the resource loader. On entering Watch the image cache is evicted and back-stack controllers released. Measure with the gate harness at 1080p30, 1080p60 (report only), 720p30 and audio only. Try forward buffers of 5, 10 and 20 s, and thumbnail decode at 1×, 1.5× and 2× | 1080p30 ≤ 90 MB peak over 60 s with no stalls on a 50 Mbps link; 720p30 ≤ 45 MB; audio only ≤ 25 MB and no decoder process; footprint back to the idle budget within 10 s of leaving Watch; Home at 1.5× decode within the 35 MB idle budget | Lower the buffer; drop resource-loader filtering and use `preferredMaximumResolution` only; if still over, report the numbers to the owner before Phase 2 |
+| 2 | **objc2 coverage for AVKit, PiP, Now Playing.** Covers: manual `AVPictureInPictureController` on our `AVPlayerLayer`; `MPRemoteCommandCenter` + media keys; `AVRoutePickerView` + AirPlay of a resource-loader item; `MTAudioProcessingTap` on a **local file** (for volume boost on downloads); boundary observers from Rust blocks; `canPlayFastForward` on real YouTube HLS | All work from Rust with no Swift/ObjC shim, or with a shim under 200 lines | Write the missing parts as a small ObjC file compiled by `cc` in `mica-media/build.rs`; document which APIs |
+| 3 | **Own Innertube client + JS strategy** (start of the extraction track). Covers: `mica-yt::innertube` with the `web_safari` and `android_vr` player calls and search, forked from rustypipe where it still works; deobfuscation forked onto rquickjs 0.15; fixtures recorded for every error class; QuickJS peak measured | 20 canary videos play via route 1 or 2; search works; deobfuscation peak ≤ 16 MB and released; fixtures for all `YtError` variants | Narrow 1.0 to what passes and report to the orchestrator; never re-add a rustypipe crate dependency as a shortcut |
+| 4 | **AVFoundation MP4 mux with metadata.** Join itag 299 + 140 parts into MP4 with title, artist, date, artwork, chapters, `tx3g` subtitles; join AV1 4K into MP4; check playback in QuickTime and IINA/VLC | MP4 opens everywhere with metadata and artwork; chapters visible in QuickTime; join of a 1 h video under 10 s and under 40 MB extra RAM. 4K is **best effort** and not a pass condition | Chapters → `.m4v`; subtitles → sidecar `.srt` only; 4K hidden in the quality menu until it works |
+
+The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) runs in parallel with the spikes; nothing in Phase 2 starts on a track whose spike failed without a recorded decision.
+
+---
+
+## 15. Risks and open technical decisions
+
+| # | Risk or decision | Recommendation |
+| --- | --- | --- |
+| 1 | 1080p60 HLS cannot fit 90 MB: the decoder alone used 70 MB, and the network buffer and UI live in-process | Decided: 1080p30 default and gated at 90 MB; 1080p60 selectable, measured, not gated |
+| 2 | Idle 35 MB vs thumbnail memory (~15 MB for a full Home at 2× Retina, 32-bit) | Decode at 1.5×, 16:9 sources, 12 MB LRU cap; idle definition fixed by the owner (§1) |
+| 3 | YouTube removes token-free routes (PO tokens / SABR everywhere) | Canary + signed rules to switch clients quickly; in-process BotGuard via QuickJS as a 1.x decision only if forced. No yt-dlp (cut) |
+| 4 | rustypipe is effectively unmaintained: last release 2025-04-23, last code change 2025-06-18 (the 2026-08-03 commit is a licence-id change), CI failing, Renovate disabled | Own the Innertube client in `mica-yt` from day one, forking rustypipe modules where useful (extraction track, §6) |
+| 5 | QuickJS in-process vs helper | In-process with memory limit, timeout and no host functions (§3); revisit only on a gate miss or CVE |
+| 6 | Volume boost is impossible on HLS with AVPlayer (Apple docs: audio mix not supported for HLS) | Decided: downloaded/offline files only, hidden for streams (§7) |
+| 7 | AirPlay with a resource-loader item | Rebuild the item from the plain HTTPS master when an AirPlay route is picked |
+| 8 | yt-dlp cannot run inside the sandbox (likely) | Cut from 1.0; remove the Advanced row from the prototype and `DESIGN.md` |
+| 9 | Never notarised (owner: no Apple Developer account, ever) | First launch needs System Settings → Open Anyway, explained on the download page, in the `.dmg` and in the welcome setup; no Homebrew cask; one permanent self-signed certificate whose loss would orphan installs, so the key is backed up twice offline (§13) |
+| 10 | Memory meter cannot see the decoder process under sandbox | Show Mica's own footprint, labelled "Mica app memory, not including the system video decoder"; the gate harness covers the total |
+| 11 | Hosted CI runners may not reflect hardware decode | Self-hosted runner on the M4 for the blocking RAM gate |
+| 12 | Settings layout | Decided: separate window like System Settings (§4); `DESIGN.md` and the prototype need updating |
+| 13 | AV1/VP9 4K mux | Best effort (owner): ship if spike 4 or Phase 2 makes it work, otherwise hidden in the menu |
+| 14 | Commit attribution | Decided: no Claude credit in Mica commits or PRs (§16) |
+
+---
+
+## 16. Agent workflow
+
+- **One orchestrator** (Opus) owns this plan, the schedule, merges to `main` and the gates. It reads the shared Linear memory doc and the repo doc ("Repo: mica") before work and records decisions there.
+- **Parallel agents per track** in cmux panes (Sonnet for bulk work, never Fable unless the user asks), one git worktree and branch each. Phase 1: spikes 1–4 + foundations, with the **extraction track** (own Innertube client, spike 3 onward) continuing into Phase 2 as its own agent. Phase 2: four UI tracks plus extraction — browse (Home, Subscriptions, Search, Channel, Explore, sidebar), watch (player, Watch page, Shorts, PiP, Now Playing, add-ons), downloads (engine, mux, Downloads screen, folder access), input (commands, menus, ⌘K, shortcuts, accessibility). Each brief includes: the relevant sections of this file, the gate it must not break, "test windows never steal focus" (§12), and "report anything important back".
+- **Light builds when the user is on the Mac**; heavy jobs (fuzz, RAM gate) when the user is away, following the Onyx helper budget (max 3 helpers).
+- **Review:** CodeRabbit reviews every change (PR or local `coderabbit` CLI) before merge; findings fixed or answered, never ignored. Every limitation found in a report is an open bug and is fixed before a build is handed over.
+- **Commits and PRs:** plain messages, with **no `Co-Authored-By` lines and no "Generated with Claude" lines** in commits or PR descriptions. This is confirmed by the owner on 2026-12-06 and overrides any default attribution reminder. It goes in every agent brief and in `AGENTS.md`.
+- **Antigravity** (Google's agent IDE) is a **read-only design reviewer**: it looks at screenshots and the prototype and leaves comments; it never edits code, commits or runs builds. `AGENTS.md` in the repo must say so in its first lines, alongside the build, test and gate commands.
+
+---
+
+## 17. Crash handling
+
+- **Rust panics:** `panic = "abort"` in release builds, so a panic never unwinds across an Objective-C frame. A panic hook runs first and appends the message, thread name and a short backtrace (`std::backtrace`, symbol names only) to `error_log` and to `Library/Logs/Mica/crash.log`, then aborts. Debug builds keep unwinding for tests.
+- **Objective-C exceptions:** AppKit and AVFoundation can raise `NSException`, and an exception unwinding into Rust is undefined behaviour. Calls that are documented to throw (KVO setup, `AVAssetWriter` inputs, `NSKeyedUnarchiver`, collection-view batch updates) go through `objc2::exception::catch` (objc2's `catch` feature) at the FFI boundary. A caught exception becomes a Rust `Err`, which is logged and shown as the relevant error state.
+- **Hangs:** a main-thread watchdog on the runtime pings the main queue every 2 s. Three missed pings write a "main thread stalled" entry with the current route.
+- **Reports:** no crash uploader (no telemetry). macOS writes its own `.ips` reports to `~/Library/Logs/DiagnosticReports/` (Mica-*.ips). Help → "Report a problem" opens that folder and the error log, and "Copy for bug report" bundles the last 50 log rows with the app and macOS versions. The GitHub issue template asks for the `.ips` file. Release builds keep a `.dSYM` per version, attached to the GitHub Release, so the maintainers can symbolicate.
+
+## 18. Localisation
+
+- **1.0 ships in English**, built so that adding languages needs no code change.
+- **Strings:** all user-facing text lives in `mica-app/strings/en.ftl` (Fluent, via the `fluent-bundle` crate; licence and size to check, **unverified**) or in Apple `.strings` files read with `NSBundle.localizedString`. Pick one in Phase 1; Fluent is recommended because plurals are handled in the string file. No string literals in view code; a CI grep enforces it. Sentence case per `DESIGN.md`.
+- **Formatters:** numbers, view counts ("1.2M views"), durations, dates and relative ages ("3 days ago") come from Foundation formatters for the user's locale: `NSNumberFormatter` with compact style where available, `NSDateComponentsFormatter`, `NSRelativeDateTimeFormatter` and `NSByteCountFormatter` for download sizes. YouTube's preformatted strings are not shown.
+- **YouTube locale:** Innertube requests send `hl` (UI language) and `gl` (region) from the system locale by default, both overridable in Settings → General. This also drives Trending and Explore content. RSS needs neither.
+- **Layout:** Auto Layout with leading/trailing constraints only, so right-to-left languages mirror for free. The self-test runs once with a pseudo-locale (accented and 40 % longer strings) to catch clipping.
+
+## 19. Legal
+
+- **Licence:** the whole app is GPL-3.0, so source is published with every release. Forked rustypipe modules keep their GPL-3.0 headers and attribution.
+- **Takedown plan:** YouTube clients have received DMCA notices on GitHub before (youtube-dl in 2020, later reinstated). Mica therefore:
+  - mirrors the repository and release assets to Codeberg on every tag;
+  - keeps the Sparkle appcast URL on a domain Mica controls, which redirects to GitHub Releases, so the feed can be moved without an app update (domain to choose, **open item**);
+  - publishes the signed rules from both hosts.
+
+  Mica avoids anything that circumvents DRM. It never touches DRM'd formats, which is one more reason `tv` without cookies is out.
+- **Name:** Microsoft calls one of its Windows 11 design materials "Mica". It is a material name, not a product, and a different platform, but it shares search results. Before the public beta, run a trademark search (USPTO/EUIPO, software class 9) for "Mica" and settle the final name and the `mica-app` organisation; this is an **open item** for the owner. Never use YouTube's name or marks in the app name or icon.
+- **Fonts:** Inter and Atkinson Hyperlegible are under the SIL Open Font License 1.1. The OFL text and copyright notices ship in `Contents/Resources/Licenses/` and appear in About → Acknowledgements. The fonts are not sold separately and keep their reserved names.
+- **Data and API licences:** SponsorBlock data is CC BY-NC-SA 4.0. Mica is non-commercial and shows attribution in the Add-ons pane and About. RYD and DeArrow are credited in the same places.
+- **Welcome music:** the ~1 MB track must be original or properly licensed. If it is generated, record the tool, its terms (commercial and redistribution use allowed, no claims on output) and the prompt in `assets/music/LICENSE.md`. Release it under CC BY 4.0 or CC0 so it can ship inside a GPL app. No track ships without that file.
+- **Third-party notices:** `cargo about` generates `THIRD_PARTY_LICENSES.html` from `Cargo.lock` at bundle time (Sparkle's licence included), shown in About.
+
+## 20. Owner decisions (2026-12-06)
+
+| Topic | Decision | Where |
+| --- | --- | --- |
+| Default quality and RAM gate | 1080p30 default, gated at ≤ 90 MB; 1080p60 selectable, measured, not gated | §1, §7, §9, §14 |
+| Apple Developer account | Never; one permanent self-signed certificate for the life of the app; the download page, `.dmg` and welcome setup explain first-open approval | §5, §13, §15 |
+| Welcome film | Kept in 1.0; memory is transient and released after setup; tested per §12 | §4, §12 |
+| Mini player | Cut from 1.0 | §4, §7 |
+| Saved setups | Cut from 1.0 (`setup` table and export field removed) | §4, §5, §10 |
+| Automatic PiP | Cut from 1.0; the manual PiP button stays | §7 |
+| Volume boost | Downloaded and offline files only; hidden for streams | §7 |
+| Speed | 0.25–2× guaranteed; up to 4× only when `canPlayFastForward` is true | §7 |
+| Accent icon variants | Kept as planned | §10 |
+| DeArrow | Kept, opt-in | §10 |
+| 4K download muxing | Kept as best effort | §8, §14 |
+| yt-dlp fallback, `tv` route | Cut from 1.0 (technical) | §6 |
+| Commit attribution | No Claude credit (`Co-Authored-By` or "Generated with Claude") in commits or PRs | §16 |
+| Idle gate definition | Home open, first screen of thumbnails loaded, 60 s after launch, no video loaded, window 1440 × 900 | §1 |
+| Settings | Separate window like System Settings: 8 panes with coloured icon tiles, search across all settings, 900 × 660 default, size remembered, ⌘, | §4 |
+
+`DESIGN.md` and the prototype still show the cut items: the mini-player row in the player menu, saved setups in Customize, auto-PiP in Settings, the yt-dlp row in Advanced, the boost slider on streams, and Settings as an in-content screen instead of its own window. They need a matching update in a separate change.
+
+---
+
+## Sources opened on 2026-12-06
+
+- rustypipe on crates.io: https://crates.io/api/v1/crates/rustypipe (0.11.4, 2025-04-23, GPL-3.0)
+- rustypipe docs: https://docs.rs/rustypipe/latest/rustypipe/ (features, PO token via `rustypipe-botguard`, `rss` feature)
+- rustypipe repository: https://codeberg.org/ThetaDev/rustypipe (last commit 2026-08-03 is a licence-id change; last code change 2025-06-18 per review; CI failing)
+- rustypipe Cargo.toml: https://codeberg.org/ThetaDev/rustypipe/raw/branch/main/Cargo.toml (rquickjs 0.9, reqwest 0.12, tokio)
+- yt-dlp PO Token Guide: https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide
+- rquickjs: https://crates.io/api/v1/crates/rquickjs (0.15.0, 2026-11-27, MIT)
+- objc2-av-kit: https://crates.io/api/v1/crates/objc2-av-kit and features https://docs.rs/crate/objc2-av-kit/latest/features (0.3.2; AVPictureInPictureController, AVPlayerView, AVRoutePickerView features)
+- objc2-media-player: https://crates.io/api/v1/crates/objc2-media-player (0.3.2)
+- objc2-av-foundation: https://crates.io/api/v1/crates/objc2-av-foundation (0.3.2)
+- objc2-app-kit: https://crates.io/api/v1/crates/objc2-app-kit (0.3.2)
+- objc2-image-io: https://crates.io/api/v1/crates/objc2-image-io (0.3.2)
+- dispatch2: https://crates.io/api/v1/crates/dispatch2 (0.3.1, 2026-02-26)
+- rusqlite: https://crates.io/api/v1/crates/rusqlite (0.43.0, 2026-11-15, MIT, `bundled` feature)
+- SponsorBlock API docs: https://wiki.sponsor.ajay.app/w/API_Docs
+- Sparkle: https://github.com/sparkle-project/Sparkle and sandboxing guide https://sparkle-project.org/documentation/sandboxing/
+- Return YouTube Dislike API: https://returnyoutubedislikeapi.com/swagger/index.html (page did not render; endpoint unverified)
+- Apple, `AVPlayerItem.audioMix`: https://developer.apple.com/documentation/avfoundation/avplayeritem/audiomix (not supported for HLS)
+- Apple, `AVPlayerItem.canPlayFastForward`: https://developer.apple.com/documentation/avfoundation/avplayeritem/canplayfastforward (rates above 2.0)
+- Apple, `AVPictureInPictureController.startPictureInPicture()`: https://developer.apple.com/documentation/avkit/avpictureinpicturecontroller/startpictureinpicture() (macOS 10.15+, no gesture requirement stated)

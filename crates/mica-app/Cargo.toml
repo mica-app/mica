@@ -1,0 +1,15 @@
+[package]
+name = "mica-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mica"
+path = "src/main.rs"
+
+[dependencies]
+mica-core = { path = "../mica-core" }
+mica-yt = { path = "../mica-yt" }
+mica-store = { path = "../mica-store" }
+mica-media = { path = "../mica-media" }

@@ -1,0 +1,14 @@
+/target
+**/*.rs.bk
+.DS_Store
+# measurement media and binaries (local only)
+/clips/
+/lowplay
+/spikes/hls_check
+/spikes/*.m3u8
+/run.log
+.playwright-mcp/
+.impeccable/config.local.json
+.impeccable/mocks/
+.impeccable/questions/
+.impeccable/review/
