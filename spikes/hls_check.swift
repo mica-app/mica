@@ -7,7 +7,18 @@ import AVFoundation
 setvbuf(stdout, nil, _IONBF, 0)
 let a = CommandLine.arguments
 let src = a[1]
-let url = src.hasPrefix("http") ? URL(string: src)! : URL(fileURLWithPath: src)
+let isLocal = !src.hasPrefix("http")
+let url = isLocal ? URL(string: "mica-hls://local/master.m3u8")! : URL(string: src)!
+// Serves a local (filtered) master through a custom scheme so AVPlayer accepts it; variants stay https.
+final class Loader: NSObject, AVAssetResourceLoaderDelegate {
+    let data: Data
+    init(_ d: Data) { data = d }
+    func resourceLoader(_ r: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource req: AVAssetResourceLoadingRequest) -> Bool {
+        if let info = req.contentInformationRequest { info.contentType = "public.m3u-playlist"; info.contentLength = Int64(data.count); info.isByteRangeAccessSupported = false }
+        req.dataRequest?.respond(with: data); req.finishLoading(); return true
+    }
+}
+let loader = isLocal ? Loader(try! Data(contentsOf: URL(fileURLWithPath: src))) : nil
 let seconds = Double(a[2])!, maxH = Double(a[3])!, buf = Double(a[4])!
 let audioOnly = a.count > 5 && a[5] == "audio"
 
@@ -19,7 +30,9 @@ win.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 
 win.ignoresMouseEvents = true
 let view = NSView(frame: frame); view.wantsLayer = true; win.contentView = view
 
-let item = AVPlayerItem(url: url)
+let asset = AVURLAsset(url: url)
+if let l = loader { asset.resourceLoader.setDelegate(l, queue: DispatchQueue(label: "loader")) }
+let item = AVPlayerItem(asset: asset)
 item.preferredForwardBufferDuration = buf
 if maxH > 0 { item.preferredMaximumResolution = CGSize(width: maxH * 16 / 9, height: maxH) }
 let player = AVPlayer(playerItem: item)
