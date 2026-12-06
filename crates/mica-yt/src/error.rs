@@ -75,7 +75,9 @@ impl YtError {
             "LOGIN_REQUIRED" => {
                 if has("not a bot") {
                     YtError::BotCheck(reason)
-                } else if has("age") {
+                } else if has("reloaded") {
+                    YtError::ClientRejected
+                } else if age_restricted(&all) {
                     YtError::AgeRestricted
                 } else if has("member") {
                     YtError::MembersOnly
@@ -103,7 +105,7 @@ impl YtError {
                     YtError::ClientRejected
                 } else if has("private") {
                     YtError::Private
-                } else if has("age") && has("restrict") {
+                } else if age_restricted(&all) {
                     YtError::AgeRestricted
                 } else if p.status == "UNPLAYABLE" && has("not available") {
                     YtError::ClientUnavailable(reason)
@@ -115,7 +117,10 @@ impl YtError {
         })
     }
 
+    /// Converts a reqwest error without its URL: stream URLs carry signed parameters that
+    /// must never reach logs or error screens.
     pub(crate) fn from_reqwest(e: reqwest::Error) -> YtError {
+        let e = e.without_url();
         if e.is_timeout() {
             YtError::Timeout
         } else if e.is_connect() {
@@ -125,5 +130,52 @@ impl YtError {
         } else {
             YtError::Network(e.to_string())
         }
+    }
+}
+
+/// Matches YouTube's age-gate wording without catching words such as "page" or "usage".
+fn age_restricted(all: &str) -> bool {
+    [
+        "age-restricted",
+        "age restricted",
+        "confirm your age",
+        "age verification",
+        "inappropriate for some users",
+    ]
+    .iter()
+    .any(|p| all.contains(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::innertube::Playability;
+
+    fn p(status: &str, reason: &str) -> Playability {
+        Playability {
+            status: status.into(),
+            reason: Some(reason.into()),
+            subreason: None,
+        }
+    }
+
+    #[test]
+    fn page_reload_is_not_age_gate() {
+        assert_eq!(
+            YtError::from_playability(&p("LOGIN_REQUIRED", "The page needs to be reloaded.")),
+            Some(YtError::ClientRejected)
+        );
+        assert_eq!(
+            YtError::from_playability(&p("UNPLAYABLE", "The page needs to be reloaded.")),
+            Some(YtError::ClientRejected)
+        );
+    }
+
+    #[test]
+    fn real_age_gate_still_detected() {
+        assert_eq!(
+            YtError::from_playability(&p("LOGIN_REQUIRED", "Sign in to confirm your age")),
+            Some(YtError::AgeRestricted)
+        );
     }
 }

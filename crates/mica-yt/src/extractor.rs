@@ -32,6 +32,9 @@ impl Route {
 pub struct Playable {
     pub route: String,
     pub hls_master_url: String,
+    /// The master playlist, already fetched: a route only counts as working once its
+    /// master downloads, so a 403 on the playlist falls through to the next route.
+    pub master: String,
     pub expires_in_seconds: Option<u64>,
     pub captions: Vec<CaptionTrack>,
     pub details: Option<VideoDetails>,
@@ -127,8 +130,13 @@ impl Extractor {
                 return Err(YtError::Unimplemented("hls::synthesize"));
             }
         };
+        let master = self.yt.get_text(&url).await?;
+        if !master.trim_start().starts_with("#EXTM3U") {
+            return Err(YtError::Parse("master is not an HLS playlist".into()));
+        }
         Ok(Playable {
             route: r.client.clone(),
+            master,
             hls_master_url: url,
             expires_in_seconds: sd.expires_in_seconds,
             captions: pr.captions,

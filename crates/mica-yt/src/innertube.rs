@@ -479,12 +479,14 @@ impl Innertube {
             s => return Err(YtError::Http(s)),
         }
         let v: Value = resp.json().await.map_err(YtError::from_reqwest)?;
+        // Learn the visitor id once; never cache an empty value (it would be sent forever).
         let learned = v["responseContext"]["visitorData"]
             .as_str()
-            .filter(|_| visitor.is_none());
+            .filter(|_| visitor.is_none())
+            .map(|vd| percent_decode_str(vd).decode_utf8_lossy().trim().to_owned())
+            .filter(|vd| !vd.is_empty());
         if let Some(vd) = learned {
-            let vd = percent_decode_str(vd).decode_utf8_lossy().into_owned();
-            *self.visitor.lock().unwrap() = Some(vd);
+            self.visitor.lock().unwrap().get_or_insert(vd);
         }
         Ok(v)
     }
@@ -500,17 +502,29 @@ impl Innertube {
             "racyCheckOk": true,
         });
         let had_visitor = self.visitor_data().is_some();
-        let mut raw = self.call("player", client, body.clone()).await?;
-        let mut pr = PlayerResponse::parse(client, &raw)?;
-        if !had_visitor
-            && matches!(
+        let raw = self.call("player", client, body.clone()).await?;
+        let pr = PlayerResponse::parse(client, &raw)?;
+        if !matches!(
+            YtError::from_playability(&pr.playability),
+            Some(YtError::BotCheck(_))
+        ) {
+            return Ok(pr);
+        }
+        if had_visitor {
+            // A cached visitor id can go stale: drop it and learn a fresh one.
+            *self.visitor.lock().unwrap() = None;
+            let raw = self.call("player", client, body.clone()).await?;
+            let pr = PlayerResponse::parse(client, &raw)?;
+            if !matches!(
                 YtError::from_playability(&pr.playability),
                 Some(YtError::BotCheck(_))
-            )
-            && self.visitor_data().is_some()
-        {
-            raw = self.call("player", client, body).await?;
-            pr = PlayerResponse::parse(client, &raw)?;
+            ) {
+                return Ok(pr);
+            }
+        }
+        if self.visitor_data().is_some() {
+            let raw = self.call("player", client, body).await?;
+            return PlayerResponse::parse(client, &raw);
         }
         Ok(pr)
     }

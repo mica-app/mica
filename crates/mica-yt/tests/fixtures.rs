@@ -2,7 +2,6 @@
 //! Fixtures that could not be triggered are listed in docs/spikes/spike3.md.
 
 use mica_yt::error::YtError;
-use mica_yt::extractor::{Extractor, Route, RouteKind};
 use mica_yt::hls::{self, Cap};
 use mica_yt::innertube::{ClientDef, Innertube, PlayerResponse, parse_search};
 use serde_json::Value;
@@ -229,7 +228,12 @@ fn mock(ok_body: String, bot_body: String) -> (String, std::thread::JoinHandle<V
             let mut buf = vec![0u8; 16384];
             let mut n = 0;
             loop {
-                n += s.read(&mut buf[n..]).unwrap();
+                let got = s.read(&mut buf[n..]).unwrap();
+                if got == 0 || n + got >= buf.len() {
+                    n += got;
+                    break;
+                }
+                n += got;
                 let t = String::from_utf8_lossy(&buf[..n]).to_lowercase();
                 if let Some(i) = t.find("\r\n\r\n") {
                     let len: usize = t
@@ -267,15 +271,10 @@ async fn visitor_data_is_learned_decoded_and_player_retried() {
     let ok = fx("player_visionos_ok.json");
     let (base, server) = mock(ok, bot.to_string());
     let yt = Innertube::with(ClientDef::defaults(), base).unwrap();
-    let ex = Extractor {
-        yt,
-        routes: vec![Route {
-            client: "visionos".into(),
-            kind: RouteKind::Hls,
-        }],
-    };
-    let p = ex.player("aqz-KE-bpKQ").await.unwrap();
-    assert_eq!(p.route, "visionos");
-    assert!(p.hls_master_url.contains("googlevideo.com"));
+    // The Extractor would now also download the master; this test only covers the
+    // visitor-id learn-and-retry inside Innertube::player.
+    let pr = yt.player("aqz-KE-bpKQ", "visionos").await.unwrap().into_playable().unwrap();
+    let url = pr.streaming.unwrap().hls_manifest_url.unwrap();
+    assert!(url.contains("googlevideo.com"));
     assert_eq!(server.join().unwrap(), vec![false, true]);
 }
