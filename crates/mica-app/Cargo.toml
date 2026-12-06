@@ -13,3 +13,14 @@ mica-core = { path = "../mica-core" }
 mica-yt = { path = "../mica-yt" }
 mica-store = { path = "../mica-store" }
 mica-media = { path = "../mica-media" }
+# The app owns the one tokio runtime for now (plan §3 puts it in mica-core later).
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-quartz-core = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-image-io = "0.3"
