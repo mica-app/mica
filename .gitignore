@@ -13,3 +13,4 @@
 .impeccable/questions/
 .impeccable/review/
 /.claude/worktrees/
+**/.impeccable/hook.cache.json
