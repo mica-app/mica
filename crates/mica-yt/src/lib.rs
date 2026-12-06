@@ -1,1 +1,13 @@
-//! mica-yt — see docs/technical-plan.md §2.
+//! mica-yt: Mica's own Innertube client (technical plan §2, §6).
+//! Client definitions and request shapes follow yt-dlp's public YouTube extractor;
+//! rustypipe (GPL-3.0, https://codeberg.org/ThetaDev/rustypipe) is the reference for the
+//! response models, not a dependency.
+
+pub mod error;
+pub mod extractor;
+pub mod hls;
+pub mod innertube;
+
+pub use error::YtError;
+pub use extractor::{Extractor, Playable};
+pub use innertube::{ClientDef, Innertube, PlayerResponse, SearchItem};
