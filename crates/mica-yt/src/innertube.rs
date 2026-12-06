@@ -573,6 +573,8 @@ pub struct SearchItem {
     pub length: Option<String>,
     /// "1.2M views" or "7,679 watching".
     pub views: Option<String>,
+    /// "3 days ago"; `None` for live streams.
+    pub published: Option<String>,
     pub thumbnail: Option<String>,
     /// A LIVE badge or LIVE time-status overlay is present.
     pub live: bool,
@@ -615,6 +617,7 @@ pub fn parse_search(v: &Value) -> Vec<SearchItem> {
                         live: is_live(r),
                         length: text(&r["lengthText"]),
                         views: text(&r["viewCountText"]),
+                        published: text(&r["publishedTimeText"]),
                         thumbnail: r["thumbnail"]["thumbnails"]
                             .as_array()
                             .and_then(|a| a.last())
@@ -638,6 +641,7 @@ pub fn parse_search(v: &Value) -> Vec<SearchItem> {
 const JSON_CAP: usize = 2 * 1024 * 1024;
 /// HLS master and media playlists.
 const PLAYLIST_CAP: usize = 1024 * 1024;
+const IMAGE_CAP: usize = 1024 * 1024;
 
 /// Hosts Mica may talk to (technical plan §3/§11). The app sandbox cannot filter by host,
 /// so this is the only enforcement.
@@ -780,6 +784,26 @@ impl Innertube {
         }
         let body = read_capped(resp, PLAYLIST_CAP).await?;
         String::from_utf8(body).map_err(|_| YtError::Parse("playlist: utf8".into()))
+    }
+
+    /// GET of a thumbnail (≤ 1 MB) from `i.ytimg.com` only.
+    pub async fn get_image(&self, url: &str) -> Result<Vec<u8>, YtError> {
+        let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
+        if !(host_allowed(&u) && u.host_str() == Some("i.ytimg.com")) {
+            return Err(YtError::UntrustedUrl);
+        }
+        let resp = self
+            .http
+            .get(u)
+            .send()
+            .await
+            .map_err(YtError::from_reqwest)?;
+        match resp.status().as_u16() {
+            200..=299 => {}
+            429 => return Err(YtError::RateLimited),
+            s => return Err(YtError::Http(s)),
+        }
+        read_capped(resp, IMAGE_CAP).await
     }
 
     pub fn client(&self, key: &str) -> Option<&ClientDef> {
@@ -976,5 +1000,20 @@ mod tests {
         assert!(!ok("https://www.youtube.com:444/"));
         assert!(media_url_allowed("https://manifest.googlevideo.com/x"));
         assert!(!media_url_allowed("https://www.youtube.com/x"));
+    }
+
+    #[tokio::test]
+    async fn get_image_only_fetches_ytimg() {
+        let yt = Innertube::new().unwrap();
+        for u in [
+            "https://www.youtube.com/vi/x/mqdefault.jpg",
+            "https://rr1---sn-abc.googlevideo.com/x.jpg",
+            "http://i.ytimg.com/vi/x/mqdefault.jpg",
+        ] {
+            assert!(
+                matches!(yt.get_image(u).await, Err(YtError::UntrustedUrl)),
+                "{u}"
+            );
+        }
     }
 }
