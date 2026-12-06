@@ -1,0 +1,5225 @@
+{
+ "contents": {
+  "twoColumnSearchResultsRenderer": {
+   "primaryContents": {
+    "sectionListRenderer": {
+     "contents": [
+      {
+       "itemSectionRenderer": {
+        "contents": [
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "badges": [
+            {
+             "metadataBadgeRenderer": {
+              "label": "New",
+              "style": "BADGE_STYLE_TYPE_SIMPLE"
+             }
+            }
+           ],
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Exa gives your agents the largest index of public and private data. Get $50 in free API credits: https://exa.ai/"
+               },
+               {
+                "bold": true,
+                "text": "fireship"
+               },
+               {
+                "text": " Amazon just ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "5:47"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwoIwbu6rv-P3NUlugMLCNHKtMm35uz4sAG6AwsIqI3q5ODM1IeLAboDCwiJ55WHxNHc_4wBugMLCI_OivL_h7rUwQG6AwoIpZT90qP9io1DugMKCOe8sMXinejgSLoDCwiO6KvEg-vqrdQBugMLCMCEqe23j6PjrAG6AwsIkt_P_5_Bu7WTAboDCgi_wPnkicrirRa6AwoI0ofd2o-LhfZIugMLCN_i4fXmzsyO7AG6AwoI9JDczYKFxdxNugMLCO7-zJ6k2ObsygG6AwsIs-zVmZ2moqOcAboDCwiC6JuPmdKI3-4BugMKCI7Y19zjwNLxOvIDBQ0KD5s9",
+             "videoId": "jB7dhzsucMs"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "2 days ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "1.1M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/jB7dhzsucMs/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/jB7dhzsucMs/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "5:47"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "jB7dhzsucMs"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "jB7dhzsucMs"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "jB7dhzsucMs"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "jB7dhzsucMs",
+                   "videoIds": [
+                    "jB7dhzsucMs"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "I tried Amazon's new open-weight model... can it beat China?"
+             }
+            ]
+           },
+           "videoId": "jB7dhzsucMs",
+           "viewCountText": {
+            "simpleText": "1,149,665 views"
+           }
+          }
+         },
+         {
+          "channelRenderer": {
+           "channelId": "UCsBjURrPoezykLs9EqgamOA",
+           "descriptionSnippet": {
+            "runs": [
+             {
+              "text": "High-intensity ⚡ code tutorials and tech news to help you ship your app faster. New videos every week covering the topics every ..."
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "browseEndpoint": {
+             "browseId": "UCsBjURrPoezykLs9EqgamOA",
+             "canonicalBaseUrl": "/@Fireship"
+            }
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "subscribeButton": {
+            "buttonRenderer": {
+             "isDisabled": false,
+             "navigationEndpoint": {
+              "signInEndpoint": {
+               "continueAction": "QUlxb01IYS1DNVRRLWNoT1UwTGRWSEdoLXI4ZHxBQnJ0NjlsTmFPbVpxMjRYVUU2WVpQQTFGTmtlRHpqM3R5ODZ4M2VHcnN3OUJPN0p5LWRXYTljN3BjQVd1bHdvdEI4ek41dmlTelFtM2hlU1dIUmMwcjZvS3ZBSzBwRzY0cjR0SVFfMDNHUXdBYXI3emNIcW9vU2hFU00zM0FYRGtIcF9TNFd6MWo3dHI4cV9YVEYwYmctMFpYRkxvOW5jbUktTGJwVV9ZdkEtRzVzYjZpNmJ2Vm1HVnVJ",
+               "nextEndpoint": {
+                "searchEndpoint": {
+                 "query": "fireship"
+                }
+               }
+              }
+             },
+             "size": "SIZE_DEFAULT",
+             "style": "STYLE_DESTRUCTIVE",
+             "text": {
+              "runs": [
+               {
+                "text": "Subscribe"
+               }
+              ]
+             }
+            }
+           },
+           "subscriberCountText": {
+            "simpleText": "@Fireship"
+           },
+           "subscriptionButton": {
+            "subscribed": false
+           },
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 88,
+              "url": "//yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s88-c-k-c0x00ffffff-no-rj-mo",
+              "width": 88
+             },
+             {
+              "height": 176,
+              "url": "//yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s176-c-k-c0x00ffffff-no-rj-mo",
+              "width": 176
+             }
+            ]
+           },
+           "title": {
+            "simpleText": "Fireship"
+           },
+           "videoCountText": {
+            "simpleText": "4.35M subscribers"
+           }
+          }
+         },
+         {
+          "shelfRenderer": {
+           "content": {
+            "verticalListRenderer": {
+             "collapsedItemCount": 2,
+             "collapsedStateButtonText": {
+              "runs": [
+               {
+                "text": "+"
+               },
+               {
+                "text": "8"
+               },
+               {
+                "text": " more"
+               }
+              ]
+             },
+             "items": [
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "badges": [
+                 {
+                  "metadataBadgeRenderer": {
+                   "label": "New",
+                   "style": "BADGE_STYLE_TYPE_SIMPLE"
+                  }
+                 }
+                ],
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "See how much your codebases and other assets could be worth here: ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "5:17"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "_uakNjlJ718"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "3 days ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "1.8M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/_uakNjlJ718/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/_uakNjlJ718/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "5:17"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "_uakNjlJ718"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "_uakNjlJ718"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "_uakNjlJ718"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "_uakNjlJ718",
+                        "videoIds": [
+                         "_uakNjlJ718"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "Did AI just crack the 49 year old math that secures the internet?"
+                  }
+                 ]
+                },
+                "videoId": "_uakNjlJ718",
+                "viewCountText": {
+                 "simpleText": "1,872,878 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "badges": [
+                 {
+                  "metadataBadgeRenderer": {
+                   "label": "New",
+                   "style": "BADGE_STYLE_TYPE_SIMPLE"
+                  }
+                 }
+                ],
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Run GitHub Actions 2x faster and build with Codesmith for free: https://www.blacksmith.sh/ GTA VI launched as a console ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "6:08"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "Me_NU5PI8Vk"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "5 days ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "1.7M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/Me_NU5PI8Vk/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/Me_NU5PI8Vk/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "6:08"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "Me_NU5PI8Vk"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "Me_NU5PI8Vk"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "Me_NU5PI8Vk"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "Me_NU5PI8Vk",
+                        "videoIds": [
+                         "Me_NU5PI8Vk"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "The biggest launch in gaming history has one major flaw..."
+                  }
+                 ]
+                },
+                "videoId": "Me_NU5PI8Vk",
+                "viewCountText": {
+                 "simpleText": "1,707,761 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Get 67% off VPS hosting with Hostinger's Black Friday sale. Use code "
+                    },
+                    {
+                     "bold": true,
+                     "text": "FIRESHIP"
+                    },
+                    {
+                     "text": " for an extra discount ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "11:37"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "sPGzM3ktJVE"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "9 days ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "2.6M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/sPGzM3ktJVE/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/sPGzM3ktJVE/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "11:37"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "sPGzM3ktJVE"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "sPGzM3ktJVE"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "sPGzM3ktJVE"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "sPGzM3ktJVE",
+                        "videoIds": [
+                         "sPGzM3ktJVE"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "The wild world of tech in 2027..."
+                  }
+                 ]
+                },
+                "videoId": "sPGzM3ktJVE",
+                "viewCountText": {
+                 "simpleText": "2,670,672 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Start a free 14-day CodeRabbit Explain trial, no credit card required: https://coderabbit.link/"
+                    },
+                    {
+                     "bold": true,
+                     "text": "fireship"
+                    },
+                    {
+                     "text": "-012 A 41 day conversation with ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "5:30"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "Jatwf_XOncE"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "11 days ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "2.6M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/Jatwf_XOncE/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/Jatwf_XOncE/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "5:30"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "Jatwf_XOncE"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "Jatwf_XOncE"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "Jatwf_XOncE"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "Jatwf_XOncE",
+                        "videoIds": [
+                         "Jatwf_XOncE"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "17 million lines of AI slop just cracked a 167-year-old math problem..."
+                  }
+                 ]
+                },
+                "videoId": "Jatwf_XOncE",
+                "viewCountText": {
+                 "simpleText": "2,689,537 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Railway is the smoothest way to deploy software: https://railway.com/?referralCode="
+                    },
+                    {
+                     "bold": true,
+                     "text": "fireship"
+                    },
+                    {
+                     "text": " Google just dropped Gemini 4 Neon, ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "4:31"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "jP9yjEDlc4k"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "12 days ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "1.8M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/jP9yjEDlc4k/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/jP9yjEDlc4k/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "4:31"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "jP9yjEDlc4k"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "jP9yjEDlc4k"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "jP9yjEDlc4k"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "jP9yjEDlc4k",
+                        "videoIds": [
+                         "jP9yjEDlc4k"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "Opus just lost to the last company you'd expect..."
+                  }
+                 ]
+                },
+                "videoId": "jP9yjEDlc4k",
+                "viewCountText": {
+                 "simpleText": "1,846,496 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Paper gives your coding agent a design canvas built on real HTML and CSS."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "5:35"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "rMaMe32qQkA"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "2 weeks ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "1.2M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/rMaMe32qQkA/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/rMaMe32qQkA/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "5:35"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "rMaMe32qQkA"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "rMaMe32qQkA"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "rMaMe32qQkA"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "rMaMe32qQkA",
+                        "videoIds": [
+                         "rMaMe32qQkA"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "If you’ve deployed anything since 2015, I have bad news..."
+                  }
+                 ]
+                },
+                "videoId": "rMaMe32qQkA",
+                "viewCountText": {
+                 "simpleText": "1,250,158 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Use all your coding agents side by side in one IDE with JetBrains Air: https://jb.gg/JetBrainsAir-in-IDEs Solid 2.0 is the framework's ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "5:34"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "Qxor6jpfSiU"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "2 weeks ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "1.1M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/Qxor6jpfSiU/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/Qxor6jpfSiU/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "5:34"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "Qxor6jpfSiU"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "Qxor6jpfSiU"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "Qxor6jpfSiU"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "Qxor6jpfSiU",
+                        "videoIds": [
+                         "Qxor6jpfSiU"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "The only software that didn’t break this week..."
+                  }
+                 ]
+                },
+                "videoId": "Qxor6jpfSiU",
+                "viewCountText": {
+                 "simpleText": "1,128,475 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "OpenRouter gives you one API for every AI model that routes and governs every request, so your AI is better, faster, and cheaper."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "6:22"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "ytmawkPTP24"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "2 weeks ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "2.4M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/ytmawkPTP24/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/ytmawkPTP24/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "6:22"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "ytmawkPTP24"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "ytmawkPTP24"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "ytmawkPTP24"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "ytmawkPTP24",
+                        "videoIds": [
+                         "ytmawkPTP24"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "Why Microsoft couldn’t fix its own servers for 36 hours..."
+                  }
+                 ]
+                },
+                "videoId": "ytmawkPTP24",
+                "viewCountText": {
+                 "simpleText": "2,483,158 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Manufact is the easiest way to build and deploy your MCP. Get $100 in free credits: https://manufact.com/"
+                    },
+                    {
+                     "bold": true,
+                     "text": "fireship"
+                    },
+                    {
+                     "text": " Jensen Huang ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "5:36"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "SOwUWPtXQ9I"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "3 weeks ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "2.4M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/SOwUWPtXQ9I/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/SOwUWPtXQ9I/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "5:36"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "SOwUWPtXQ9I"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "SOwUWPtXQ9I"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "SOwUWPtXQ9I"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "SOwUWPtXQ9I",
+                        "videoIds": [
+                         "SOwUWPtXQ9I"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "Jensen Huang just pulled out of Nvidia..."
+                  }
+                 ]
+                },
+                "videoId": "SOwUWPtXQ9I",
+                "viewCountText": {
+                 "simpleText": "2,427,092 views"
+                }
+               }
+              },
+              {
+               "videoRenderer": {
+                "avatar": {
+                 "decoratedAvatarViewModel": {
+                  "a11yLabel": "Go to channel Fireship",
+                  "avatar": {
+                   "avatarViewModel": {
+                    "avatarImageSize": "AVATAR_SIZE_M",
+                    "image": {
+                     "sources": [
+                      {
+                       "height": 68,
+                       "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                       "width": 68
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                },
+                "channelThumbnailSupportedRenderers": {
+                 "channelThumbnailWithLinkRenderer": {
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                    "canonicalBaseUrl": "/@Fireship"
+                   }
+                  },
+                  "thumbnail": {
+                   "thumbnails": [
+                    {
+                     "height": 68,
+                     "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                     "width": 68
+                    }
+                   ]
+                  }
+                 }
+                },
+                "detailedMetadataSnippets": [
+                 {
+                  "maxOneLine": false,
+                  "snippetHoverText": {
+                   "runs": [
+                    {
+                     "text": "From the video description"
+                    }
+                   ]
+                  },
+                  "snippetText": {
+                   "runs": [
+                    {
+                     "text": "Mux is the video API that translates audio and answers questions about your video. Get $50 in free credits: ..."
+                    }
+                   ]
+                  }
+                 }
+                ],
+                "lengthText": {
+                 "simpleText": "5:34"
+                },
+                "longBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "navigationEndpoint": {
+                 "watchEndpoint": {
+                  "params": "8gMFDQoPmz0%3D",
+                  "videoId": "1FurWDiK9A4"
+                 }
+                },
+                "ownerText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "publishedTimeText": {
+                 "simpleText": "3 weeks ago"
+                },
+                "shortBylineText": {
+                 "runs": [
+                  {
+                   "navigationEndpoint": {
+                    "browseEndpoint": {
+                     "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                     "canonicalBaseUrl": "/@Fireship"
+                    }
+                   },
+                   "text": "Fireship"
+                  }
+                 ]
+                },
+                "shortViewCountText": {
+                 "simpleText": "1.7M views"
+                },
+                "showActionMenu": false,
+                "thumbnail": {
+                 "thumbnails": [
+                  {
+                   "height": 202,
+                   "url": "https://i.ytimg.com/vi/1FurWDiK9A4/hq720.jpg",
+                   "width": 360
+                  },
+                  {
+                   "height": 404,
+                   "url": "https://i.ytimg.com/vi/1FurWDiK9A4/hq720.jpg",
+                   "width": 720
+                  }
+                 ]
+                },
+                "thumbnailOverlays": [
+                 {
+                  "thumbnailOverlayTimeStatusRenderer": {
+                   "style": "DEFAULT",
+                   "text": {
+                    "simpleText": "5:34"
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "isToggled": false,
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "CHECK"
+                   },
+                   "toggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                       "removedVideoId": "1FurWDiK9A4"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "WATCH_LATER"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "playlistEditEndpoint": {
+                     "actions": [
+                      {
+                       "action": "ACTION_ADD_VIDEO",
+                       "addedVideoId": "1FurWDiK9A4"
+                      }
+                     ],
+                     "playlistId": "WL"
+                    }
+                   },
+                   "untoggledTooltip": "Watch later"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayToggleButtonRenderer": {
+                   "toggledAccessibility": {},
+                   "toggledIcon": {
+                    "iconType": "PLAYLIST_ADD_CHECK"
+                   },
+                   "toggledTooltip": "Added",
+                   "untoggledAccessibility": {},
+                   "untoggledIcon": {
+                    "iconType": "ADD_TO_QUEUE_TAIL"
+                   },
+                   "untoggledServiceEndpoint": {
+                    "signalServiceEndpoint": {
+                     "actions": [
+                      {
+                       "addToPlaylistCommand": {
+                        "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                        "onCreateListCommand": {
+                         "createPlaylistServiceEndpoint": {
+                          "params": "CAQ%3D",
+                          "videoIds": [
+                           "1FurWDiK9A4"
+                          ]
+                         }
+                        },
+                        "openMiniplayer": true,
+                        "videoId": "1FurWDiK9A4",
+                        "videoIds": [
+                         "1FurWDiK9A4"
+                        ]
+                       }
+                      }
+                     ],
+                     "signal": "CLIENT_SIGNAL"
+                    }
+                   },
+                   "untoggledTooltip": "Add to queue"
+                  }
+                 },
+                 {
+                  "thumbnailOverlayNowPlayingRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Now playing"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 {
+                  "thumbnailOverlayLoadingPreviewRenderer": {
+                   "text": {
+                    "runs": [
+                     {
+                      "text": "Keep hovering to play"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                ],
+                "title": {
+                 "runs": [
+                  {
+                   "text": "Did Anthropic just save its $1 trillion IPO?"
+                  }
+                 ]
+                },
+                "videoId": "1FurWDiK9A4",
+                "viewCountText": {
+                 "simpleText": "1,752,054 views"
+                }
+               }
+              }
+             ]
+            }
+           },
+           "title": {
+            "simpleText": "Latest from Fireship"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Start a free 14-day CodeRabbit Explain trial, no credit card required: https://coderabbit.link/"
+               },
+               {
+                "bold": true,
+                "text": "fireship"
+               },
+               {
+                "text": "-012 A 41 day conversation with ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "5:30"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCwjRyrTJt-bs-LABugMLCKiN6uTgzNSHiwG6AwsIieeVh8TR3P-MAboDCwiPzory_4e61MEBugMKCKWU_dKj_YqNQ7oDCgjnvLDF4p3o4Ei6AwsIjuirxIPr6q3UAboDCwjAhKntt4-j46wBugMLCJLfz_-fwbu1kwG6AwoIv8D55InK4q0WugMKCNKH3dqPi4X2SLoDCwjf4uH15s7MjuwBugMKCPSQ3M2ChcXcTboDCwju_syepNjm7MoBugMLCLPs1ZmdpqKjnAG6AwsIguibj5nSiN_uAboDCgiO2Nfc48DS8TryAwUNCg-bPQ%3D%3D",
+             "videoId": "Jatwf_XOncE"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "11 days ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "2.6M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/Jatwf_XOncE/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/Jatwf_XOncE/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "5:30"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "Jatwf_XOncE"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "Jatwf_XOncE"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "Jatwf_XOncE"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "Jatwf_XOncE",
+                   "videoIds": [
+                    "Jatwf_XOncE"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "17 million lines of AI slop just cracked a 167-year-old math problem..."
+             }
+            ]
+           },
+           "videoId": "Jatwf_XOncE",
+           "viewCountText": {
+            "simpleText": "2,689,537 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Get 67% off VPS hosting with Hostinger's Black Friday sale. Use code "
+               },
+               {
+                "bold": true,
+                "text": "FIRESHIP"
+               },
+               {
+                "text": " for an extra discount ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "11:37"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsIqI3q5ODM1IeLAboDCwiJ55WHxNHc_4wBugMLCI_OivL_h7rUwQG6AwoIpZT90qP9io1DugMKCOe8sMXinejgSLoDCwiO6KvEg-vqrdQBugMLCMCEqe23j6PjrAG6AwsIkt_P_5_Bu7WTAboDCgi_wPnkicrirRa6AwoI0ofd2o-LhfZIugMLCN_i4fXmzsyO7AG6AwoI9JDczYKFxdxNugMLCO7-zJ6k2ObsygG6AwsIs-zVmZ2moqOcAboDCwiC6JuPmdKI3-4BugMKCI7Y19zjwNLxOvIDBQ0KD5s9",
+             "videoId": "sPGzM3ktJVE"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "9 days ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "2.6M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/sPGzM3ktJVE/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/sPGzM3ktJVE/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "11:37"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "sPGzM3ktJVE"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "sPGzM3ktJVE"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "sPGzM3ktJVE"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "sPGzM3ktJVE",
+                   "videoIds": [
+                    "sPGzM3ktJVE"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "The wild world of tech in 2027..."
+             }
+            ]
+           },
+           "videoId": "sPGzM3ktJVE",
+           "viewCountText": {
+            "simpleText": "2,670,672 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Warp Factories is open infrastructure to build self-improving software factories. Get early access: https://warp.dev/"
+               },
+               {
+                "bold": true,
+                "text": "fireship"
+               },
+               {
+                "text": " An ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "6:01"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsI0cq0ybfm7PiwAboDCwiJ55WHxNHc_4wBugMLCI_OivL_h7rUwQG6AwoIpZT90qP9io1DugMKCOe8sMXinejgSLoDCwiO6KvEg-vqrdQBugMLCMCEqe23j6PjrAG6AwsIkt_P_5_Bu7WTAboDCgi_wPnkicrirRa6AwoI0ofd2o-LhfZIugMLCN_i4fXmzsyO7AG6AwoI9JDczYKFxdxNugMLCO7-zJ6k2ObsygG6AwsIs-zVmZ2moqOcAboDCwiC6JuPmdKI3-4BugMKCI7Y19zjwNLxOvIDBQ0KD5s9",
+             "videoId": "iw9SZgyahqg"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "1 month ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "2.1M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/iw9SZgyahqg/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/iw9SZgyahqg/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "6:01"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "iw9SZgyahqg"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "iw9SZgyahqg"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "iw9SZgyahqg"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "iw9SZgyahqg",
+                   "videoIds": [
+                    "iw9SZgyahqg"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "The one thing holding theoretical CS together just broke... kinda"
+             }
+            ]
+           },
+           "videoId": "iw9SZgyahqg",
+           "viewCountText": {
+            "simpleText": "2,193,473 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Railway is the smoothest way to deploy software: https://railway.com/?referralCode="
+               },
+               {
+                "bold": true,
+                "text": "fireship"
+               },
+               {
+                "text": " Google just dropped Gemini 4 Neon, ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "4:31"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsI0cq0ybfm7PiwAboDCwiojerk4MzUh4sBugMLCI_OivL_h7rUwQG6AwoIpZT90qP9io1DugMKCOe8sMXinejgSLoDCwiO6KvEg-vqrdQBugMLCMCEqe23j6PjrAG6AwsIkt_P_5_Bu7WTAboDCgi_wPnkicrirRa6AwoI0ofd2o-LhfZIugMLCN_i4fXmzsyO7AG6AwoI9JDczYKFxdxNugMLCO7-zJ6k2ObsygG6AwsIs-zVmZ2moqOcAboDCwiC6JuPmdKI3-4BugMKCI7Y19zjwNLxOvIDBQ0KD5s9",
+             "videoId": "jP9yjEDlc4k"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "12 days ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "1.8M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/jP9yjEDlc4k/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/jP9yjEDlc4k/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "4:31"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "jP9yjEDlc4k"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "jP9yjEDlc4k"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "jP9yjEDlc4k"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "jP9yjEDlc4k",
+                   "videoIds": [
+                    "jP9yjEDlc4k"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "Opus just lost to the last company you'd expect..."
+             }
+            ]
+           },
+           "videoId": "jP9yjEDlc4k",
+           "viewCountText": {
+            "simpleText": "1,846,496 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Every agent needs proper tools. Apify MCP gives yours thousands of them, ready to run. Use code FIRESHIP25 for $25 in free ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "5:56"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsI0cq0ybfm7PiwAboDCwiojerk4MzUh4sBugMLCInnlYfE0dz_jAG6AwoIpZT90qP9io1DugMKCOe8sMXinejgSLoDCwiO6KvEg-vqrdQBugMLCMCEqe23j6PjrAG6AwsIkt_P_5_Bu7WTAboDCgi_wPnkicrirRa6AwoI0ofd2o-LhfZIugMLCN_i4fXmzsyO7AG6AwoI9JDczYKFxdxNugMLCO7-zJ6k2ObsygG6AwsIs-zVmZ2moqOcAboDCwiC6JuPmdKI3-4BugMKCI7Y19zjwNLxOvIDBQ0KD5s9",
+             "videoId": "wajoP_5Cpw8"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "1 month ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "6.7M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/wajoP_5Cpw8/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/wajoP_5Cpw8/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "5:56"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "wajoP_5Cpw8"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "wajoP_5Cpw8"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "wajoP_5Cpw8"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "wajoP_5Cpw8",
+                   "videoIds": [
+                    "wajoP_5Cpw8"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "Every app on Earth is now open source... whether it likes it or not"
+             }
+            ]
+           },
+           "videoId": "wajoP_5Cpw8",
+           "viewCountText": {
+            "simpleText": "6,788,826 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Use all your coding agents side by side in one IDE with JetBrains Air: https://jb.gg/JetBrainsAir-in-IDEs Solid 2.0 is the framework's ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "5:34"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsI0cq0ybfm7PiwAboDCwiojerk4MzUh4sBugMLCInnlYfE0dz_jAG6AwsIj86K8v-HutTBAboDCgjnvLDF4p3o4Ei6AwsIjuirxIPr6q3UAboDCwjAhKntt4-j46wBugMLCJLfz_-fwbu1kwG6AwoIv8D55InK4q0WugMKCNKH3dqPi4X2SLoDCwjf4uH15s7MjuwBugMKCPSQ3M2ChcXcTboDCwju_syepNjm7MoBugMLCLPs1ZmdpqKjnAG6AwsIguibj5nSiN_uAboDCgiO2Nfc48DS8TryAwUNCg-bPQ%3D%3D",
+             "videoId": "Qxor6jpfSiU"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "2 weeks ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "1.1M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/Qxor6jpfSiU/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/Qxor6jpfSiU/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "5:34"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "Qxor6jpfSiU"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "Qxor6jpfSiU"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "Qxor6jpfSiU"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "Qxor6jpfSiU",
+                   "videoIds": [
+                    "Qxor6jpfSiU"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "The only software that didn’t break this week..."
+             }
+            ]
+           },
+           "videoId": "Qxor6jpfSiU",
+           "viewCountText": {
+            "simpleText": "1,128,475 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Semgrep Guardian catches the risky code and packages your agent introduces. Try it free for 60 days: ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "6:04"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsI0cq0ybfm7PiwAboDCwiojerk4MzUh4sBugMLCInnlYfE0dz_jAG6AwsIj86K8v-HutTBAboDCgillP3So_2KjUO6AwsIjuirxIPr6q3UAboDCwjAhKntt4-j46wBugMLCJLfz_-fwbu1kwG6AwoIv8D55InK4q0WugMKCNKH3dqPi4X2SLoDCwjf4uH15s7MjuwBugMKCPSQ3M2ChcXcTboDCwju_syepNjm7MoBugMLCLPs1ZmdpqKjnAG6AwsIguibj5nSiN_uAboDCgiO2Nfc48DS8TryAwUNCg-bPQ%3D%3D",
+             "videoId": "SMGg7iisHmc"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "1 month ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "1.8M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/SMGg7iisHmc/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/SMGg7iisHmc/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "6:04"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "SMGg7iisHmc"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "SMGg7iisHmc"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "SMGg7iisHmc"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "SMGg7iisHmc",
+                   "videoIds": [
+                    "SMGg7iisHmc"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "The most vulnerable week in internet history..."
+             }
+            ]
+           },
+           "videoId": "SMGg7iisHmc",
+           "viewCountText": {
+            "simpleText": "1,890,697 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Mux is the video API that translates audio and answers questions about your video. Get $50 in free credits: ..."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "5:34"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsI0cq0ybfm7PiwAboDCwiojerk4MzUh4sBugMLCInnlYfE0dz_jAG6AwsIj86K8v-HutTBAboDCgillP3So_2KjUO6AwoI57ywxeKd6OBIugMLCMCEqe23j6PjrAG6AwsIkt_P_5_Bu7WTAboDCgi_wPnkicrirRa6AwoI0ofd2o-LhfZIugMLCN_i4fXmzsyO7AG6AwoI9JDczYKFxdxNugMLCO7-zJ6k2ObsygG6AwsIs-zVmZ2moqOcAboDCwiC6JuPmdKI3-4BugMKCI7Y19zjwNLxOvIDBQ0KD5s9",
+             "videoId": "1FurWDiK9A4"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "3 weeks ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "1.7M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/1FurWDiK9A4/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/1FurWDiK9A4/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "5:34"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "1FurWDiK9A4"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "1FurWDiK9A4"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "1FurWDiK9A4"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "1FurWDiK9A4",
+                   "videoIds": [
+                    "1FurWDiK9A4"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "Did Anthropic just save its $1 trillion IPO?"
+             }
+            ]
+           },
+           "videoId": "1FurWDiK9A4",
+           "viewCountText": {
+            "simpleText": "1,752,054 views"
+           }
+          }
+         },
+         {
+          "videoRenderer": {
+           "avatar": {
+            "decoratedAvatarViewModel": {
+             "a11yLabel": "Go to channel Fireship",
+             "avatar": {
+              "avatarViewModel": {
+               "avatarImageSize": "AVATAR_SIZE_M",
+               "image": {
+                "sources": [
+                 {
+                  "height": 68,
+                  "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                  "width": 68
+                 }
+                ]
+               }
+              }
+             }
+            }
+           },
+           "channelThumbnailSupportedRenderers": {
+            "channelThumbnailWithLinkRenderer": {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCsBjURrPoezykLs9EqgamOA",
+               "canonicalBaseUrl": "/@Fireship"
+              }
+             },
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "height": 68,
+                "url": "https://yt3.ggpht.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s68-c-k-c0x00ffffff-no-rj",
+                "width": 68
+               }
+              ]
+             }
+            }
+           },
+           "detailedMetadataSnippets": [
+            {
+             "maxOneLine": false,
+             "snippetHoverText": {
+              "runs": [
+               {
+                "text": "From the video description"
+               }
+              ]
+             },
+             "snippetText": {
+              "runs": [
+               {
+                "text": "Paper gives your coding agent a design canvas built on real HTML and CSS."
+               }
+              ]
+             }
+            }
+           ],
+           "lengthText": {
+            "simpleText": "5:35"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "params": "qgMIZmlyZXNoaXC6AwsIy-G52fOwt4-MAboDCgjBu7qu_4_c1SW6AwsI0cq0ybfm7PiwAboDCwiojerk4MzUh4sBugMLCInnlYfE0dz_jAG6AwsIj86K8v-HutTBAboDCgillP3So_2KjUO6AwoI57ywxeKd6OBIugMLCI7oq8SD6-qt1AG6AwsIkt_P_5_Bu7WTAboDCgi_wPnkicrirRa6AwoI0ofd2o-LhfZIugMLCN_i4fXmzsyO7AG6AwoI9JDczYKFxdxNugMLCO7-zJ6k2ObsygG6AwsIs-zVmZ2moqOcAboDCwiC6JuPmdKI3-4BugMKCI7Y19zjwNLxOvIDBQ0KD5s9",
+             "videoId": "rMaMe32qQkA"
+            }
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "publishedTimeText": {
+            "simpleText": "2 weeks ago"
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "navigationEndpoint": {
+               "browseEndpoint": {
+                "browseId": "UCsBjURrPoezykLs9EqgamOA",
+                "canonicalBaseUrl": "/@Fireship"
+               }
+              },
+              "text": "Fireship"
+             }
+            ]
+           },
+           "shortViewCountText": {
+            "simpleText": "1.2M views"
+           },
+           "showActionMenu": false,
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 202,
+              "url": "https://i.ytimg.com/vi/rMaMe32qQkA/hq720.jpg",
+              "width": 360
+             },
+             {
+              "height": 404,
+              "url": "https://i.ytimg.com/vi/rMaMe32qQkA/hq720.jpg",
+              "width": 720
+             }
+            ]
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "style": "DEFAULT",
+              "text": {
+               "simpleText": "5:35"
+              }
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "isToggled": false,
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "CHECK"
+              },
+              "toggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                  "removedVideoId": "rMaMe32qQkA"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "WATCH_LATER"
+              },
+              "untoggledServiceEndpoint": {
+               "playlistEditEndpoint": {
+                "actions": [
+                 {
+                  "action": "ACTION_ADD_VIDEO",
+                  "addedVideoId": "rMaMe32qQkA"
+                 }
+                ],
+                "playlistId": "WL"
+               }
+              },
+              "untoggledTooltip": "Watch later"
+             }
+            },
+            {
+             "thumbnailOverlayToggleButtonRenderer": {
+              "toggledAccessibility": {},
+              "toggledIcon": {
+               "iconType": "PLAYLIST_ADD_CHECK"
+              },
+              "toggledTooltip": "Added",
+              "untoggledAccessibility": {},
+              "untoggledIcon": {
+               "iconType": "ADD_TO_QUEUE_TAIL"
+              },
+              "untoggledServiceEndpoint": {
+               "signalServiceEndpoint": {
+                "actions": [
+                 {
+                  "addToPlaylistCommand": {
+                   "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                   "onCreateListCommand": {
+                    "createPlaylistServiceEndpoint": {
+                     "params": "CAQ%3D",
+                     "videoIds": [
+                      "rMaMe32qQkA"
+                     ]
+                    }
+                   },
+                   "openMiniplayer": true,
+                   "videoId": "rMaMe32qQkA",
+                   "videoIds": [
+                    "rMaMe32qQkA"
+                   ]
+                  }
+                 }
+                ],
+                "signal": "CLIENT_SIGNAL"
+               }
+              },
+              "untoggledTooltip": "Add to queue"
+             }
+            },
+            {
+             "thumbnailOverlayNowPlayingRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Now playing"
+                }
+               ]
+              }
+             }
+            },
+            {
+             "thumbnailOverlayLoadingPreviewRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep hovering to play"
+                }
+               ]
+              }
+             }
+            }
+           ],
+           "title": {
+            "runs": [
+             {
+              "text": "If you’ve deployed anything since 2015, I have bad news..."
+             }
+            ]
+           },
+           "videoId": "rMaMe32qQkA",
+           "viewCountText": {
+            "simpleText": "1,250,158 views"
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "continuationItemRenderer": {
+        "continuationEndpoint": {
+         "continuationCommand": {
+          "request": "CONTINUATION_REQUEST_TYPE_SEARCH",
+          "token": "TOKEN_1"
+         }
+        },
+        "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN"
+       }
+      }
+     ],
+     "hideBottomSeparator": true,
+     "subMenu": {
+      "searchSubMenuRenderer": {}
+     },
+     "targetId": "search-feed"
+    }
+   }
+  }
+ },
+ "estimatedResults": "126753",
+ "header": {},
+ "targetId": "search-page"
+}

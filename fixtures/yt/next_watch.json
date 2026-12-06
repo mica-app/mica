@@ -1,0 +1,3754 @@
+{
+ "cards": {
+  "cardCollectionRenderer": {
+   "cards": [
+    {
+     "cardRenderer": {
+      "cueRanges": [
+       {
+        "endCardActiveMs": "0",
+        "startCardActiveMs": "1",
+        "teaserDurationMs": "6000"
+       }
+      ],
+      "teaser": {
+       "simpleCardTeaserRenderer": {
+        "channelAvatar": {
+         "thumbnails": [
+          {
+           "height": 48,
+           "url": "https://yt3.ggpht.com/_ShEGOdg-t5YGJse14Ooq6FYBZqX_QSlhaTNjG06miYusm5lWm1UroLyVxnYtahADfRTVLtuVQ=s48-c-k-c0x00ffffff-no-rj",
+           "width": 48
+          }
+         ]
+        },
+        "message": {
+         "simpleText": "Rick Astley-Are We There Yet?"
+        },
+        "onTapCommand": {
+         "showEngagementPanelEndpoint": {
+          "engagementPanelExtras": {
+           "sectionListEngagementPanelExtras": {
+            "scrollToItemSectionIdentifier": "infocards-item-section",
+            "scrollToItemSectionOffsetDistance": 88
+           }
+          },
+          "forcePortrait": false,
+          "panelIdentifier": "engagement-panel-structured-description"
+         }
+        }
+       }
+      }
+     }
+    }
+   ],
+   "headerText": {
+    "simpleText": "More from Rick Astley"
+   },
+   "onIconTapCommand": {
+    "showEngagementPanelEndpoint": {
+     "engagementPanelExtras": {
+      "sectionListEngagementPanelExtras": {
+       "scrollToItemSectionIdentifier": "infocards-item-section"
+      }
+     },
+     "forcePortrait": false,
+     "panelIdentifier": "engagement-panel-structured-description"
+    }
+   }
+  }
+ },
+ "contents": {
+  "twoColumnWatchNextResults": {
+   "autoplay": {
+    "autoplay": {
+     "countDownSecs": 5,
+     "sets": [
+      {
+       "autoplayVideo": {
+        "watchEndpoint": {
+         "params": "EAEYAcABAdoBBAgBKgC4BQHyBQIKAA%3D%3D",
+         "videoId": "E9de-cmycx8",
+         "watchEndpointSupportedPrefetchConfig": {
+          "prefetchHintConfig": {
+           "countdownUiRelativeSecondsPrefetchCondition": -3,
+           "prefetchPriority": 0
+          }
+         }
+        }
+       },
+       "mode": "NORMAL"
+      }
+     ]
+    }
+   },
+   "results": {
+    "results": {
+     "contents": [
+      {
+       "ticketShelfRenderer": {
+        "events": [
+         {
+          "ticketEventRenderer": {
+           "buttonAccessibilityText": "Find tickets on Bandsintown",
+           "buttonCommand": {
+            "urlEndpoint": {
+             "nofollow": true,
+             "target": "TARGET_NEW_WINDOW",
+             "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IYmNTdkRPRl9ZbnNvMUotZ1ZLRmxndXxBQnJ0NjlsUFlBNXhZS0ZUWGJONXhWR0l1TkhDSDZIQTVWVzY3NDBEam1NTnl5NGU5ajkydjBIdXpjWi00ejF0bktqNl9NYUhiUlIza256UXlDUDRNdXl5ZmNpeDBlekZhbUR6&q=https%3A%2F%2Fwww.bandsintown.com%2Ff%2F241913%3Fapp_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Devent"
+            }
+           },
+           "buttonText": "VIEW TICKETS",
+           "hasMultipleOffers": false,
+           "linkText": "Bandsintown",
+           "subtitle1": "Tue 9:00 AM · Obere Matten",
+           "subtitle2": "Apr 6, Tue 9:00 AM",
+           "timeDate": "Apr 6",
+           "timeDay": "6",
+           "timeMonth": "Apr",
+           "timeTime": "9:00 AM",
+           "timeWeekday": "Tue",
+           "title": "Rick Astley - Event Tickets"
+          }
+         },
+         {
+          "ticketEventRenderer": {
+           "buttonAccessibilityText": "Find tickets on Bandsintown",
+           "buttonCommand": {
+            "urlEndpoint": {
+             "nofollow": true,
+             "target": "TARGET_NEW_WINDOW",
+             "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IYjIzLUs3b2RUOHdQOVFtekVGdEN1NnxBQnJ0NjltSy1UdHdlQzZFLXVhaGstbzB5azJ2ZTN6QnJHWHJGNDBUTjc1ak5fQ3gxWGpSR2hjWDBwdlJaVVAxOURBWElrZ2JKTzVXRE1EbjlESDVCSU1NemF3OTJpd2Q5M1Fv&q=https%3A%2F%2Fwww.bandsintown.com%2Fe%2F109062003%3Fapp_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Devent"
+            }
+           },
+           "buttonText": "VIEW TICKETS",
+           "hasMultipleOffers": false,
+           "linkText": "Bandsintown",
+           "subtitle1": "Dec 9, Wed 7:00 PM",
+           "subtitle2": "London, United Kingdom · Royal Albert Hall",
+           "timeDate": "Dec 9",
+           "timeDay": "9",
+           "timeMonth": "Dec",
+           "timeTime": "7:00 PM",
+           "timeWeekday": "Wed"
+          }
+         },
+         {
+          "ticketEventRenderer": {
+           "buttonAccessibilityText": "View ticket options",
+           "buttonCommand": {
+            "openPopupAction": {
+             "popup": {
+              "menuPopupRenderer": {
+               "items": [
+                {
+                 "menuCustomIconItemRenderer": {
+                  "actionText": {
+                   "simpleText": "Find on Ticketmaster"
+                  },
+                  "command": {
+                   "urlEndpoint": {
+                    "nofollow": true,
+                    "target": "TARGET_NEW_WINDOW",
+                    "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IWk9NSTdWYlBNSkN1U2dnTmhpN1JVb3xBQnJ0NjltWWpJdmVyaXYxVFdOOUduaWRWRVJIWWN3c2lYUUk3MDJ2TF9FMk9fOGljdzFPZ1FsVU9pXzZYV3lNNm83WTV1RktRVVJ3ZTUyX2NrMFAyT296UmtEaVlPY3drMU50&q=https%3A%2F%2Fwww.bandsintown.com%2Ft%2F108962497%3Fticket_id%3D2054859846%26app_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Dticket"
+                   }
+                  }
+                 }
+                },
+                {
+                 "menuCustomIconItemRenderer": {
+                  "actionText": {
+                   "simpleText": "Find on Gigantic"
+                  },
+                  "command": {
+                   "urlEndpoint": {
+                    "nofollow": true,
+                    "target": "TARGET_NEW_WINDOW",
+                    "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IWVJ4V1Nma1NxUENweDhnNl96Q2hIV3xBQnJ0NjltNDhiQjRxSEJheXZpMjg2QzhTbzluZVAyek5EV0wxbkFGcGpWRzA1Uk1vUkwwcEh2ZmNpQTVTVURfa3BJZ1I5YXlEMDlfSEc3dFpxSUoxQ19oWmg0OXRtWkFBek41&q=https%3A%2F%2Fwww.bandsintown.com%2Ft%2F108962497%3Fticket_id%3D1092510066%26app_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Dticket"
+                   }
+                  }
+                 }
+                },
+                {
+                 "menuCustomIconItemRenderer": {
+                  "actionText": {
+                   "simpleText": "Find on See Tickets"
+                  },
+                  "command": {
+                   "urlEndpoint": {
+                    "nofollow": true,
+                    "target": "TARGET_NEW_WINDOW",
+                    "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IWWluQlJiWkdtRUNlb0w2ZzJVempMZ3xBQnJ0NjlsaUhsWnRrbGhYYXhzcTVmR2UtVHp3eWlDWmZvR1NXVUt4dXZTUHQwTDV1VENWMHN3M3hTaUNjRnRiM0d3cXBSNzd3b0E0MVVtVlRrSVJ6VmxpaTBHVlZHZ1kza09i&q=https%3A%2F%2Fwww.bandsintown.com%2Ft%2F1040765316%3Fticket_id%3D855791299%26app_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Dticket"
+                   }
+                  }
+                 }
+                },
+                {
+                 "menuCustomIconItemRenderer": {
+                  "actionText": {
+                   "simpleText": "Find on Eventim"
+                  },
+                  "command": {
+                   "urlEndpoint": {
+                    "nofollow": true,
+                    "target": "TARGET_NEW_WINDOW",
+                    "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IYlgyYUhtb0cyUlpDdW9LV0NweVdxS3xBQnJ0NjluQ1lsNG9ET00yNV9nblJfeUxTakhWNUVUTlR4ZEhMR1UweWFkZUNGbklsdlFrNzdXV3h1ODZhYmVNcE9GTnhXbzVFQzVvOTZfbGlDdFdaYlprUE54S2VRRXpLTXpa&q=https%3A%2F%2Fwww.bandsintown.com%2Ft%2F1040765316%3Fticket_id%3D2097648220%26app_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Dticket"
+                   }
+                  }
+                 }
+                }
+               ]
+              }
+             },
+             "popupType": "DROPDOWN"
+            }
+           },
+           "buttonText": "VIEW TICKETS",
+           "hasMultipleOffers": true,
+           "linkText": "View tickets",
+           "subtitle1": "May 28, Fri 6:00 PM",
+           "subtitle2": "Halifax, United Kingdom · The Piece Hall",
+           "timeDate": "May 28",
+           "timeDay": "28",
+           "timeMonth": "May",
+           "timeTime": "6:00 PM",
+           "timeWeekday": "Fri"
+          }
+         },
+         {
+          "ticketEventRenderer": {
+           "buttonAccessibilityText": "Find tickets on Bandsintown",
+           "buttonCommand": {
+            "urlEndpoint": {
+             "nofollow": true,
+             "target": "TARGET_NEW_WINDOW",
+             "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IWm9kR0IxNUR3ajg2cTZoLVNTejVzMnxBQnJ0NjluUGZFT2daRGhpN0JMUjVOZDNoWFpaYnAwZjZjLVZaa0dZQVZmSk1DejhqMWdpRUVJT19QeWZaY0wwNkJZMlRQMGVsX1dPN2wyM3pCTHlaNFRjLUVHLXV3MkxZam92&q=https%3A%2F%2Fwww.bandsintown.com%2Ff%2F237651%3Fapp_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Devent"
+            }
+           },
+           "buttonText": "VIEW TICKETS",
+           "hasMultipleOffers": false,
+           "linkText": "Bandsintown",
+           "subtitle1": "May 29, Sat 3:00 PM",
+           "subtitle2": "Chipping Sodbury, Bristol, United Kingdom · The Ridings",
+           "timeDate": "May 29",
+           "timeDay": "29",
+           "timeMonth": "May",
+           "timeTime": "3:00 PM",
+           "timeWeekday": "Sat"
+          }
+         },
+         {
+          "ticketEventRenderer": {
+           "buttonAccessibilityText": "View ticket options",
+           "buttonCommand": {
+            "openPopupAction": {
+             "popup": {
+              "menuPopupRenderer": {
+               "items": [
+                {
+                 "menuCustomIconItemRenderer": {
+                  "actionText": {
+                   "simpleText": "Find on See Tickets"
+                  },
+                  "command": {
+                   "urlEndpoint": {
+                    "nofollow": true,
+                    "target": "TARGET_NEW_WINDOW",
+                    "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IYUVycVBFLU5HdTQyUGxxMzdHOXV5ZXxBQnJ0NjlsZ0UzT1pkN01DTlhWQzJpUEtrQXRCVUdYVVpienFmQWJlbFI3eVF6eXZGZEZFdWRTME0yOW1JcXE2QURnWk5TTGVoNzcxcXNmcTdMcDRXb1NVdlVFYUhieUxibVZt&q=https%3A%2F%2Fwww.bandsintown.com%2Ft%2F1040106891%3Fticket_id%3D835380124%26app_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Dticket"
+                   }
+                  }
+                 }
+                },
+                {
+                 "menuCustomIconItemRenderer": {
+                  "actionText": {
+                   "simpleText": "Find on AXS"
+                  },
+                  "command": {
+                   "urlEndpoint": {
+                    "nofollow": true,
+                    "target": "TARGET_NEW_WINDOW",
+                    "url": "https://www.youtube.com/redirect?event=ticket_shelf&redir_token=QUlxb01IWnBuLWR5V1I4WEF3VWJsbE11aHJUaHxBQnJ0NjlrNWh2cjhmV290cTcxOUliaTBQeEdvNlZnaTBhNk5VOWYyZXFfM3NrcHlFcXJSTXEwaGJKc29vS1JpcUNMb2Itby0ySXFHcXoyYmI2eXYyY0lOSDVrTF9MckRMd2NR&q=https%3A%2F%2Fwww.bandsintown.com%2Ft%2F1040098008%3Fticket_id%3D774623952%26app_id%3Dyt_feed%26came_from%3D286%26utm_medium%3Dweb%26utm_source%3Dyt_feed%26utm_campaign%3Dticket"
+                   }
+                  }
+                 }
+                }
+               ]
+              }
+             },
+             "popupType": "DROPDOWN"
+            }
+           },
+           "buttonText": "VIEW TICKETS",
+           "hasMultipleOffers": true,
+           "linkText": "View tickets",
+           "subtitle1": "May 30, Sun 12:00 PM",
+           "subtitle2": "Warrington, United Kingdom · Park Manor Weddings",
+           "timeDate": "May 30",
+           "timeDay": "30",
+           "timeMonth": "May",
+           "timeTime": "12:00 PM",
+           "timeWeekday": "Sun"
+          }
+         }
+        ],
+        "informationText": "Depending on your privacy settings, YouTube may display concert events listed based on the artist featured in the video you are watching, channels you have subscribed to, or your past activity while signed in to YouTube, including artists you search for, or your estimated general area.\n\nConcert event information (including any offer or presale) is determined by ticket sellers and may change. If there are multiple sources of ticketing information for a given event, they will be listed in alphabetical order. Click on the event listing to visit the third-party site for more information, including information about price, presale, offers, availability, shipping, cancellations and refunds, delivery, and how to purchase. The ticket seller is responsible for conditions of purchase, including additional fees that you may be charged to make the purchase.\n\nYouTube has no control over, and assumes no responsibility for, information on such websites and online services. YouTube suggests you read the terms and Privacy Policy of each third-party website and online service that you visit.",
+        "showLess": "Show less",
+        "showMore": "Show more",
+        "title": "Nearest event · Zermatt, Switzerland",
+        "upcomingTitle": "Upcoming events",
+        "useCalendarAvatar": true
+       }
+      },
+      {
+       "videoPrimaryInfoRenderer": {
+        "dateText": {
+         "simpleText": "Oct 25, 2009"
+        },
+        "relativeDateText": {
+         "simpleText": "17 years ago"
+        },
+        "superTitleLink": {
+         "runs": [
+          {
+           "navigationEndpoint": {
+            "browseEndpoint": {
+             "browseId": "FEhashtag",
+             "params": "6gUOCgpyaWNrYXN0bGV5GAE%3D"
+            }
+           },
+           "text": "#RickAstley"
+          },
+          {
+           "text": " "
+          },
+          {
+           "navigationEndpoint": {
+            "browseEndpoint": {
+             "browseId": "FEhashtag",
+             "params": "6gUXChNuZXZlcmdvbm5hZ2l2ZXlvdXVwGAE%3D"
+            }
+           },
+           "text": "#NeverGonnaGiveYouUp"
+          },
+          {
+           "text": " "
+          },
+          {
+           "navigationEndpoint": {
+            "browseEndpoint": {
+             "browseId": "FEhashtag",
+             "params": "6gUWChJvZmZpY2lhbG11c2ljdmlkZW8YAQ%3D%3D"
+            }
+           },
+           "text": "#OfficialMusicVideo"
+          }
+         ]
+        },
+        "title": {
+         "runs": [
+          {
+           "text": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)"
+          }
+         ]
+        },
+        "updatedMetadataEndpoint": {
+         "updatedMetadataEndpoint": {
+          "initialDelayMs": 300000,
+          "params": "IAE=",
+          "videoId": "dQw4w9WgXcQ"
+         }
+        },
+        "videoActions": {
+         "menuRenderer": {
+          "flexibleItems": [
+           {
+            "menuFlexibleItemRenderer": {
+             "menuItem": {
+              "menuServiceItemRenderer": {
+               "icon": {
+                "iconType": "PLAYLIST_ADD"
+               },
+               "serviceEndpoint": {
+                "modalEndpoint": {
+                 "modal": {
+                  "modalWithTitleAndButtonRenderer": {
+                   "button": {
+                    "buttonRenderer": {
+                     "isDisabled": false,
+                     "navigationEndpoint": {
+                      "signInEndpoint": {
+                       "idamTag": "66427",
+                       "nextEndpoint": {
+                        "watchEndpoint": {
+                         "videoId": "dQw4w9WgXcQ"
+                        }
+                       }
+                      }
+                     },
+                     "size": "SIZE_DEFAULT",
+                     "style": "STYLE_MONO_FILLED",
+                     "text": {
+                      "simpleText": "Sign in"
+                     }
+                    }
+                   },
+                   "content": {
+                    "runs": [
+                     {
+                      "text": "Sign in to add this video to a playlist."
+                     }
+                    ]
+                   },
+                   "title": {
+                    "runs": [
+                     {
+                      "text": "Want to watch this again later?"
+                     }
+                    ]
+                   }
+                  }
+                 }
+                }
+               },
+               "text": {
+                "runs": [
+                 {
+                  "text": "Save"
+                 }
+                ]
+               }
+              }
+             },
+             "topLevelButton": {
+              "buttonViewModel": {
+               "accessibilityText": "Save to playlist",
+               "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+               "iconName": "PLAYLIST_ADD",
+               "isFullWidth": false,
+               "onTap": {
+                "serialCommand": {
+                 "commands": [
+                  {
+                   "logGestureCommand": {
+                    "gestureType": "GESTURE_EVENT_TYPE_LOG_GENERIC_CLICK"
+                   }
+                  },
+                  {
+                   "innertubeCommand": {
+                    "modalEndpoint": {
+                     "modal": {
+                      "modalWithTitleAndButtonRenderer": {
+                       "button": {
+                        "buttonRenderer": {
+                         "isDisabled": false,
+                         "navigationEndpoint": {
+                          "signInEndpoint": {
+                           "idamTag": "66427",
+                           "nextEndpoint": {
+                            "watchEndpoint": {
+                             "videoId": "dQw4w9WgXcQ"
+                            }
+                           }
+                          }
+                         },
+                         "size": "SIZE_DEFAULT",
+                         "style": "STYLE_MONO_FILLED",
+                         "text": {
+                          "simpleText": "Sign in"
+                         }
+                        }
+                       },
+                       "content": {
+                        "runs": [
+                         {
+                          "text": "Sign in to add this video to a playlist."
+                         }
+                        ]
+                       },
+                       "title": {
+                        "runs": [
+                         {
+                          "text": "Want to watch this again later?"
+                         }
+                        ]
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 ]
+                }
+               },
+               "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+               "title": "Save",
+               "tooltip": "Save",
+               "type": "BUTTON_VIEW_MODEL_TYPE_TONAL"
+              }
+             }
+            }
+           }
+          ],
+          "items": [
+           {
+            "menuServiceItemRenderer": {
+             "icon": {
+              "iconType": "FLAG"
+             },
+             "serviceEndpoint": {
+              "showEngagementPanelEndpoint": {
+               "engagementPanelPresentationConfigs": {
+                "engagementPanelPopupPresentationConfig": {
+                 "popupType": "PANEL_POPUP_TYPE_DIALOG"
+                }
+               },
+               "globalConfiguration": {
+                "params": "qgdxCAESC2RRdzR3OVdnWGNRGmBFZ3RrVVhjMGR6bFhaMWhqVVVBQldBQjRCWklCTWdvd0VpNW9kSFJ3Y3pvdkwya3VlWFJwYldjdVkyOXRMM1pwTDJSUmR6UjNPVmRuV0dOUkwyUmxabUYxYkhRdWFuQm4%3D"
+               },
+               "identifier": {
+                "tag": "PAabuse_report"
+               }
+              }
+             },
+             "text": {
+              "runs": [
+               {
+                "text": "Report"
+               }
+              ]
+             }
+            }
+           }
+          ],
+          "topLevelButtons": [
+           {
+            "segmentedLikeDislikeButtonViewModel": {
+             "dislikeButtonViewModel": {
+              "dislikeButtonViewModel": {
+               "dislikeEntityKey": "EgtkUXc0dzlXZ1hjUSA-KAE%3D",
+               "toggleButtonViewModel": {
+                "toggleButtonViewModel": {
+                 "defaultButtonViewModel": {
+                  "buttonViewModel": {
+                   "accessibilityId": "id.video.dislike.button",
+                   "accessibilityText": "Dislike this video",
+                   "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+                   "iconName": "DISLIKE",
+                   "isFullWidth": false,
+                   "onTap": {
+                    "serialCommand": {
+                     "commands": [
+                      {
+                       "logGestureCommand": {
+                        "gestureType": "GESTURE_EVENT_TYPE_LOG_GENERIC_CLICK"
+                       }
+                      },
+                      {
+                       "innertubeCommand": {
+                        "modalEndpoint": {
+                         "modal": {
+                          "modalWithTitleAndButtonRenderer": {
+                           "button": {
+                            "buttonRenderer": {
+                             "isDisabled": false,
+                             "navigationEndpoint": {
+                              "signInEndpoint": {
+                               "idamTag": "66425",
+                               "nextEndpoint": {
+                                "likeEndpoint": {
+                                 "dislikeParams": "Cg0KC2RRdzR3OVdnWGNREAAiCwiUutbYBhDJ16dO",
+                                 "status": "DISLIKE",
+                                 "target": {
+                                  "videoId": "dQw4w9WgXcQ"
+                                 }
+                                }
+                               }
+                              }
+                             },
+                             "size": "SIZE_DEFAULT",
+                             "style": "STYLE_MONO_FILLED",
+                             "text": {
+                              "simpleText": "Sign in"
+                             }
+                            }
+                           },
+                           "content": {
+                            "simpleText": "Sign in to make your opinion count."
+                           },
+                           "title": {
+                            "simpleText": "Don't like this video?"
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   },
+                   "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+                   "title": "Dislike",
+                   "tooltip": "I dislike this",
+                   "type": "BUTTON_VIEW_MODEL_TYPE_TONAL"
+                  }
+                 },
+                 "isTogglingDisabled": true,
+                 "toggledButtonViewModel": {
+                  "buttonViewModel": {
+                   "accessibilityId": "id.video.dislike.button",
+                   "accessibilityText": "Dislike this video",
+                   "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+                   "iconName": "DISLIKE",
+                   "isFullWidth": false,
+                   "onTap": {
+                    "serialCommand": {
+                     "commands": [
+                      {
+                       "logGestureCommand": {
+                        "gestureType": "GESTURE_EVENT_TYPE_LOG_GENERIC_CLICK"
+                       }
+                      },
+                      {
+                       "innertubeCommand": {
+                        "likeEndpoint": {
+                         "removeLikeParams": "Cg0KC2RRdzR3OVdnWGNRGAAqCwiUutbYBhCAoKhO",
+                         "status": "INDIFFERENT",
+                         "target": {
+                          "videoId": "dQw4w9WgXcQ"
+                         }
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   },
+                   "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+                   "title": "Dislike",
+                   "tooltip": "I dislike this",
+                   "type": "BUTTON_VIEW_MODEL_TYPE_TONAL"
+                  }
+                 }
+                }
+               }
+              }
+             },
+             "dynamicLikeCountUpdateData": {
+              "placeholderLikeCountValuesKey": "like_count_placeholder_values_key",
+              "updateDelayLoopId": "like_count_update_delay_loop_id",
+              "updateDelaySec": 5,
+              "updateStatusKey": "like_count_update_status_key"
+             },
+             "iconType": "LIKE_ICON_TYPE_UNKNOWN",
+             "likeButtonViewModel": {
+              "likeButtonViewModel": {
+               "likeStatusEntity": {
+                "key": "EgtkUXc0dzlXZ1hjUSA-KAE%3D",
+                "likeStatus": "INDIFFERENT"
+               },
+               "likeStatusEntityKey": "EgtkUXc0dzlXZ1hjUSA-KAE%3D",
+               "toggleButtonViewModel": {
+                "toggleButtonViewModel": {
+                 "defaultButtonViewModel": {
+                  "buttonViewModel": {
+                   "accessibilityId": "id.video.like.button",
+                   "accessibilityText": "like this video along with 19,530,943 other people",
+                   "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+                   "iconName": "LIKE",
+                   "isFullWidth": false,
+                   "onTap": {
+                    "serialCommand": {
+                     "commands": [
+                      {
+                       "logGestureCommand": {
+                        "gestureType": "GESTURE_EVENT_TYPE_LOG_GENERIC_CLICK"
+                       }
+                      },
+                      {
+                       "innertubeCommand": {
+                        "modalEndpoint": {
+                         "modal": {
+                          "modalWithTitleAndButtonRenderer": {
+                           "button": {
+                            "buttonRenderer": {
+                             "isDisabled": false,
+                             "navigationEndpoint": {
+                              "signInEndpoint": {
+                               "idamTag": "66426",
+                               "nextEndpoint": {
+                                "likeEndpoint": {
+                                 "likeParams": "Cg0KC2RRdzR3OVdnWGNRIAAyCwiUutbYBhDYhaRO",
+                                 "status": "LIKE",
+                                 "target": {
+                                  "videoId": "dQw4w9WgXcQ"
+                                 }
+                                }
+                               }
+                              }
+                             },
+                             "size": "SIZE_DEFAULT",
+                             "style": "STYLE_MONO_FILLED",
+                             "text": {
+                              "simpleText": "Sign in"
+                             }
+                            }
+                           },
+                           "content": {
+                            "simpleText": "Sign in to make your opinion count."
+                           },
+                           "title": {
+                            "simpleText": "Like this video?"
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   },
+                   "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+                   "title": "19M",
+                   "tooltip": "I like this",
+                   "type": "BUTTON_VIEW_MODEL_TYPE_TONAL"
+                  }
+                 },
+                 "identifier": "watch-like",
+                 "isTogglingDisabled": true,
+                 "toggledButtonViewModel": {
+                  "buttonViewModel": {
+                   "accessibilityId": "id.video.like.button",
+                   "accessibilityText": "like this video along with 19,530,943 other people",
+                   "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+                   "iconName": "LIKE",
+                   "isFullWidth": false,
+                   "onTap": {
+                    "serialCommand": {
+                     "commands": [
+                      {
+                       "logGestureCommand": {
+                        "gestureType": "GESTURE_EVENT_TYPE_LOG_GENERIC_CLICK"
+                       }
+                      },
+                      {
+                       "innertubeCommand": {
+                        "likeEndpoint": {
+                         "removeLikeParams": "Cg0KC2RRdzR3OVdnWGNRGAAqCwiUutbYBhCPrqVO",
+                         "status": "INDIFFERENT",
+                         "target": {
+                          "videoId": "dQw4w9WgXcQ"
+                         }
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   },
+                   "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+                   "title": "19M",
+                   "tooltip": "Unlike",
+                   "type": "BUTTON_VIEW_MODEL_TYPE_TONAL"
+                  }
+                 }
+                }
+               }
+              }
+             },
+             "likeCountEntity": {
+              "expandedLikeCountIfDisliked": {
+               "content": "19,530,942"
+              },
+              "expandedLikeCountIfIndifferent": {
+               "content": "19,530,942"
+              },
+              "expandedLikeCountIfLiked": {
+               "content": "19,530,943"
+              },
+              "key": "EgtkUXc0dzlXZ1hjUSC9AygB",
+              "likeButtonA11yText": {
+               "content": "like this video along with 19,530,943 other people"
+              },
+              "likeCountIfDisliked": {
+               "content": "19M"
+              },
+              "likeCountIfDislikedNumber": "19530942",
+              "likeCountIfIndifferent": {
+               "content": "19M"
+              },
+              "likeCountIfIndifferentNumber": "19530942",
+              "likeCountIfLiked": {
+               "content": "19M"
+              },
+              "likeCountIfLikedNumber": "19530943",
+              "likeCountLabel": {
+               "content": "Likes"
+              },
+              "sentimentFactoidA11yTextIfDisliked": {
+               "content": "19,530,942 likes"
+              },
+              "sentimentFactoidA11yTextIfLiked": {
+               "content": "19,530,943 likes"
+              },
+              "shouldExpandLikeCount": false
+             },
+             "teasersOrderEntityKey": "EgtkUXc0dzlXZ1hjUSD8AygB"
+            }
+           },
+           {
+            "buttonViewModel": {
+             "accessibilityId": "id.video.share.button",
+             "accessibilityText": "Share",
+             "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+             "iconName": "SHARE",
+             "isFullWidth": false,
+             "onTap": {
+              "serialCommand": {
+               "commands": [
+                {
+                 "logGestureCommand": {
+                  "gestureType": "GESTURE_EVENT_TYPE_LOG_GENERIC_CLICK"
+                 }
+                },
+                {
+                 "innertubeCommand": {
+                  "shareEntityServiceEndpoint": {
+                   "commands": [
+                    {
+                     "openPopupAction": {
+                      "beReused": true,
+                      "popup": {},
+                      "popupType": "DIALOG"
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               ]
+              }
+             },
+             "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE",
+             "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+             "title": "Share",
+             "tooltip": "Share",
+             "type": "BUTTON_VIEW_MODEL_TYPE_TONAL"
+            }
+           }
+          ]
+         }
+        },
+        "viewCount": {
+         "videoViewCountRenderer": {
+          "entityKey": "EgtkUXc0dzlXZ1hjUSDCASgB",
+          "extraShortViewCount": {
+           "simpleText": "1.8B"
+          },
+          "originalViewCount": "1844343374",
+          "viewCount": {
+           "simpleText": "1,844,343,374 views"
+          }
+         }
+        }
+       }
+      },
+      {
+       "videoSecondaryInfoRenderer": {
+        "attributedDescription": {
+         "commandRuns": [
+          {
+           "length": 16,
+           "onTap": {
+            "innertubeCommand": {
+             "browseEndpoint": {
+              "browseId": "FEhashtag",
+              "params": "6gUTCg9yaWNrYXN0bGV5bmV2ZXIYAQ%3D%3D"
+             }
+            }
+           },
+           "startIndex": 180
+          },
+          {
+           "length": 33,
+           "onTap": {
+            "innertubeCommand": {
+             "urlEndpoint": {
+              "nofollow": true,
+              "target": "TARGET_NEW_WINDOW",
+              "url": "https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IYnBSaldydEJYQW1fSkpNNllaQlAzcnxBQnJ0NjltWUdwSnVoYVdhQW5ZejFfS2VDSGdDRVZpMEdjTUc4aUlGZjI2LVpyVGt5bkxxTnlOSWIzSVZnTDA3RmVnY3VQR3hhLTFzcmlOSHdsa29YTlQ4a1NGUFp3SVBvZTIw&q=https%3A%2F%2Flinktr.ee%2Frickastleynever&v=dQw4w9WgXcQ"
+             }
+            }
+           },
+           "startIndex": 197
+          },
+          {
+           "length": 33,
+           "onTap": {
+            "innertubeCommand": {
+             "urlEndpoint": {
+              "nofollow": true,
+              "target": "TARGET_NEW_WINDOW",
+              "url": "https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IYTI1TDBDWk1MQldSamFUTTlzbHNWS3xBQnJ0NjluLVQ0SGRIbWZFQ0s1QndqbTRDMkJXdmlKWTNpaGdPbXpEazA4bVBGczViQUhDR2pSVEdZeWlaU01sVGpBZ3p2T0o4cEJTbFdMbWlSNVBqNWpsMWxpLU9NS0dVTGcy&q=https%3A%2F%2FRickAstley.lnk.to%2FYTSubID&v=dQw4w9WgXcQ"
+             }
+            }
+           },
+           "startIndex": 985
+          },
+          {
+           "length": 36,
+           "onTap": {
+            "innertubeCommand": {
+             "urlEndpoint": {
+              "nofollow": true,
+              "target": "TARGET_NEW_WINDOW",
+              "url": "https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IYXVHbnVxSW90aGU0RkZWNFNkdnRybnxBQnJ0NjlrazBxbEdVM295c1RTVF80Q0xMbVlIWUFhTFh5SDRrTzIydi1YWHM5TEgxdVlPN2F3cWVac0M4ckdyOFp1VFkxQ2JXWDhNcTF6SGRsOUNIUXRpb1lCUU12alNjZ29J&q=https%3A%2F%2FRickAstley.lnk.to%2FFBFollowID&v=dQw4w9WgXcQ"
+             }
+            }
+           },
+           "startIndex": 1050
+          },
+          {
+           "length": 35,
+           "onTap": {
+            "innertubeCommand": {
+             "urlEndpoint": {
+              "nofollow": true,
+              "target": "TARGET_NEW_WINDOW",
+              "url": "https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IWkNXM0FEWEFnLTFSajdtRUN0QmRJanxBQnJ0NjlsbjFNZlVBQi1rd3c1TXM5N2dEX2RHeTdqeTJCR1V6YmZITndEVTRodDBYUzk1QjNsWDZQaGF4RkdzQXg0SHJjenBlX3hITUxjcXpESXZWQXNVTllGTlhjMWxFb0df&q=https%3A%2F%2FRickAstley.lnk.to%2FTwitterID&v=dQw4w9WgXcQ"
+             }
+            }
+           },
+           "startIndex": 1097
+          },
+          {
+           "length": 37,
+           "onTap": {
+            "innertubeCommand": {
+             "urlEndpoint": {
+              "nofollow": true,
+              "target": "TARGET_NEW_WINDOW",
+              "url": "https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IWk5LR1c5NWpld2FDQ0lHbXI4azBzS3xBQnJ0NjlraUxqSHhIa2hMZnVCVWZLUEpuWkFHQW9zS1BwNFBmUUhrTGFVNUhuWUJqeFpqNmdPY092YmtnUzNzWGM3WFFtUWxrdXcwbjdqUmJ3Nl9ydWJIX2JhT1FQZ2lnWUZi&q=https%3A%2F%2FRickAstley.lnk.to%2FInstagramID&v=dQw4w9WgXcQ"
+             }
+            }
+           },
+           "startIndex": 1145
+          },
+          {
+           "length": 33,
+           "onTap": {
+            "innertubeCommand": {
+             "urlEndpoint": {
+              "nofollow": true,
+              "target": "TARGET_NEW_WINDOW",
+              "url": "https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IWXhvY0pFMzljZlpzaUMxU3haT0ZGUXxBQnJ0NjltRnNWVlhvZ01fbHhKZUNnVmlKeEY3amhJTVMzOGFLRTlzYThrcGZQUjc2U3FUZ2hzZUpfX29ScUV3Ym9kOU8wcGc1a1JybHVDTVN2VGNNWk1lMjVkS3JFMWpDQmEx&q=https%3A%2F%2FRickAstley.lnk.to%2FstoreID&v=dQw4w9WgXcQ"
+             }
+            }
+           },
+           "startIndex": 1193
+          },
+          {
+           "length": 34,
+           "onTap": {
+            "innertubeCommand": {
+             "urlEndpoint": {
+              "nofollow": true,
+              "target": "TARGET_NEW_WINDOW",
+              "url": "https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IWWhIZkgwRmFPNHp5aTlKN2x0VXRpT3xBQnJ0NjltY3N5eVRIMWhUZ19jVWcwUFlFOXVPUS04bVBBYXpHNGtLTWdmZGhjcWdGM09zVkFCc0pDWmhOSGRiN0JnbGVzQS1kaGZPRGZVNVBhMUZjUjlXbzFGMGNLMFBBOWtG&q=https%3A%2F%2FRickAstley.lnk.to%2FTikTokID&v=dQw4w9WgXcQ"
+             }
+            }
+           },
+           "startIndex": 1236
+          }
+         ],
+         "content": "The official video for “Never Gonna Give You Up” by Rick Astley. \n\nNever: The Autobiography 📚 OUT NOW! \nFollow this link to get your copy and listen to Rick’s ‘Never’ playlist ❤️ #RickAstleyNever\nhttps://linktr.ee/rickastleynever\n\n“Never Gonna Give You Up” was a global smash on its release in July 1987, topping the charts in 25 countries including Rick’s native UK and the US Billboard Hot 100.  It also won the Brit Award for Best single in 1988. Stock Aitken and Waterman wrote and produced the track which was the lead-off single and lead track from Rick’s debut LP “Whenever You Need Somebody”.  The album was itself a UK number one and would go on to sell over 15 million copies worldwide.\n\nThe legendary video was directed by Simon West – who later went on to make Hollywood blockbusters such as Con Air, Lara Croft – Tomb Raider and The Expendables 2.  The video passed the 1bn YouTube views milestone on 28 July 2021.\n\nSubscribe to the official Rick Astley YouTube channel: https://RickAstley.lnk.to/YTSubID\n\nFollow Rick Astley:\nFacebook: https://RickAstley.lnk.to/FBFollowID \nTwitter: https://RickAstley.lnk.to/TwitterID \nInstagram: https://RickAstley.lnk.to/InstagramID \nWebsite: https://RickAstley.lnk.to/storeID \nTikTok: https://RickAstley.lnk.to/TikTokID\n\nListen to Rick Astley:\nSpotify: https://RickAstley.lnk.to/SpotifyID \nApple Music: https://RickAstley.lnk.to/AppleMusicID \nAmazon Music: https://RickAstley.lnk.to/AmazonMusicID \nDeezer: https://RickAstley.lnk.to/DeezerID \n\nLyrics:\nWe’re no strangers to love\nYou know the rules and so do I\nA full commitment’s what I’m thinking of\nYou wouldn’t get this from any other guy\n\nI just wanna tell you how I’m feeling\nGotta make you understand\n\nNever gonna give you up\nNever gonna let you down\nNever gonna run around and desert you\nNever gonna make you cry\nNever gonna say goodbye\nNever gonna tell a lie and hurt you\n\nWe’ve known each other for so long\nYour heart’s been aching but you’re too shy to say it\nInside we both know what’s been going on\nWe know the game and we’re gonna play it\n\nAnd if you ask me how I’m feeling\nDon’t tell me you’re too blind to see\n\nNever gonna give you up\nNever gonna let you down\nNever gonna run around and desert you\nNever gonna make you cry\nNever gonna say goodbye\nNever gonna tell a lie and hurt you\n\n#RickAstley #NeverGonnaGiveYouUp #WheneverYouNeedSomebody #OfficialMusicVideo"
+        },
+        "defaultExpanded": false,
+        "descriptionCollapsedLines": 3,
+        "metadataRowContainer": {
+         "metadataRowContainerRenderer": {
+          "collapsedItemCount": 0
+         }
+        },
+        "owner": {
+         "videoOwnerRenderer": {
+          "badges": [
+           {
+            "metadataBadgeRenderer": {
+             "icon": {
+              "iconType": "AUDIO_BADGE"
+             },
+             "style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST",
+             "tooltip": "Official Artist Channel"
+            }
+           }
+          ],
+          "navigationEndpoint": {
+           "browseEndpoint": {
+            "browseId": "UCuAXFkgsw1L7xaCfnd5JJOw",
+            "canonicalBaseUrl": "/@RickAstleyYT"
+           }
+          },
+          "subscriberCountText": {
+           "simpleText": "4.56M subscribers"
+          },
+          "subscriptionButton": {
+           "type": "FREE"
+          },
+          "thumbnail": {
+           "thumbnails": [
+            {
+             "height": 48,
+             "url": "https://yt3.ggpht.com/_ShEGOdg-t5YGJse14Ooq6FYBZqX_QSlhaTNjG06miYusm5lWm1UroLyVxnYtahADfRTVLtuVQ=s48-c-k-c0x00ffffff-no-rj",
+             "width": 48
+            },
+            {
+             "height": 88,
+             "url": "https://yt3.ggpht.com/_ShEGOdg-t5YGJse14Ooq6FYBZqX_QSlhaTNjG06miYusm5lWm1UroLyVxnYtahADfRTVLtuVQ=s88-c-k-c0x00ffffff-no-rj",
+             "width": 88
+            },
+            {
+             "height": 176,
+             "url": "https://yt3.ggpht.com/_ShEGOdg-t5YGJse14Ooq6FYBZqX_QSlhaTNjG06miYusm5lWm1UroLyVxnYtahADfRTVLtuVQ=s176-c-k-c0x00ffffff-no-rj",
+             "width": 176
+            }
+           ]
+          },
+          "title": {
+           "runs": [
+            {
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCuAXFkgsw1L7xaCfnd5JJOw",
+               "canonicalBaseUrl": "/channel/UCuAXFkgsw1L7xaCfnd5JJOw"
+              }
+             },
+             "text": "Rick Astley"
+            }
+           ]
+          }
+         }
+        },
+        "showLessText": {
+         "simpleText": "Show less"
+        },
+        "showMoreText": {
+         "simpleText": "...more"
+        },
+        "subscribeButton": {
+         "subscribeButtonRenderer": {
+          "buttonText": {
+           "runs": [
+            {
+             "text": "Subscribe"
+            }
+           ]
+          },
+          "channelId": "UCuAXFkgsw1L7xaCfnd5JJOw",
+          "enabled": true,
+          "notificationPreferenceButton": {
+           "subscriptionNotificationToggleButtonRenderer": {
+            "command": {
+             "commandExecutorCommand": {
+              "commands": [
+               {
+                "openPopupAction": {
+                 "popup": {
+                  "menuPopupRenderer": {
+                   "items": [
+                    {
+                     "menuServiceItemRenderer": {
+                      "icon": {
+                       "iconType": "NOTIFICATIONS_NONE"
+                      },
+                      "isSelected": true,
+                      "serviceEndpoint": {
+                       "modifyChannelNotificationPreferenceEndpoint": {
+                        "params": "ChhVQ3VBWEZrZ3N3MUw3eGFDZm5kNUpKT3cSAggBGAAgBFITCgIIAxILZFF3NHc5V2dYY1EYAA%3D%3D"
+                       }
+                      },
+                      "text": {
+                       "simpleText": "Personalized"
+                      }
+                     }
+                    },
+                    {
+                     "menuServiceItemRenderer": {
+                      "icon": {
+                       "iconType": "NOTIFICATIONS_OFF"
+                      },
+                      "isSelected": false,
+                      "serviceEndpoint": {
+                       "modifyChannelNotificationPreferenceEndpoint": {
+                        "params": "ChhVQ3VBWEZrZ3N3MUw3eGFDZm5kNUpKT3cSAggDGAAgBFITCgIIAxILZFF3NHc5V2dYY1EYAA%3D%3D"
+                       }
+                      },
+                      "text": {
+                       "simpleText": "None"
+                      }
+                     }
+                    },
+                    {
+                     "menuServiceItemRenderer": {
+                      "icon": {
+                       "iconType": "PERSON_MINUS"
+                      },
+                      "serviceEndpoint": {
+                       "signalServiceEndpoint": {
+                        "actions": [
+                         {
+                          "openPopupAction": {
+                           "popup": {
+                            "confirmDialogRenderer": {
+                             "cancelButton": {
+                              "buttonRenderer": {
+                               "isDisabled": false,
+                               "size": "SIZE_DEFAULT",
+                               "style": "STYLE_TEXT",
+                               "text": {
+                                "runs": [
+                                 {
+                                  "text": "Cancel"
+                                 }
+                                ]
+                               }
+                              }
+                             },
+                             "confirmButton": {
+                              "buttonRenderer": {
+                               "isDisabled": false,
+                               "serviceEndpoint": {
+                                "unsubscribeEndpoint": {
+                                 "channelIds": [
+                                  "UCuAXFkgsw1L7xaCfnd5JJOw"
+                                 ],
+                                 "params": "CgIIAxILZFF3NHc5V2dYY1EYAA%3D%3D"
+                                }
+                               },
+                               "size": "SIZE_DEFAULT",
+                               "style": "STYLE_BLUE_TEXT",
+                               "text": {
+                                "runs": [
+                                 {
+                                  "text": "Unsubscribe"
+                                 }
+                                ]
+                               }
+                              }
+                             },
+                             "dialogMessages": [
+                              {
+                               "runs": [
+                                {
+                                 "text": "Unsubscribe from "
+                                },
+                                {
+                                 "text": "Rick Astley"
+                                },
+                                {
+                                 "text": "?"
+                                }
+                               ]
+                              }
+                             ],
+                             "primaryIsCancel": false
+                            }
+                           },
+                           "popupType": "DIALOG"
+                          }
+                         }
+                        ],
+                        "signal": "CLIENT_SIGNAL"
+                       }
+                      },
+                      "text": {
+                       "runs": [
+                        {
+                         "text": "Unsubscribe"
+                        }
+                       ]
+                      }
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 "popupType": "DROPDOWN"
+                }
+               }
+              ]
+             }
+            },
+            "currentStateId": 3,
+            "secondaryIcon": {
+             "iconType": "EXPAND_MORE"
+            },
+            "states": [
+             {
+              "nextStateId": 3,
+              "state": {
+               "buttonRenderer": {
+                "icon": {
+                 "iconType": "NOTIFICATIONS_NONE"
+                },
+                "isDisabled": false,
+                "size": "SIZE_DEFAULT",
+                "style": "STYLE_TEXT"
+               }
+              },
+              "stateId": 3
+             },
+             {
+              "nextStateId": 0,
+              "state": {
+               "buttonRenderer": {
+                "icon": {
+                 "iconType": "NOTIFICATIONS_OFF"
+                },
+                "isDisabled": false,
+                "size": "SIZE_DEFAULT",
+                "style": "STYLE_TEXT"
+               }
+              },
+              "stateId": 0
+             }
+            ],
+            "targetId": "notification-bell"
+           }
+          },
+          "onSubscribeEndpoints": [
+           {
+            "subscribeEndpoint": {
+             "channelIds": [
+              "UCuAXFkgsw1L7xaCfnd5JJOw"
+             ],
+             "params": "EgIIAxgAIgtkUXc0dzlXZ1hjUQ%3D%3D"
+            }
+           }
+          ],
+          "onUnsubscribeEndpoints": [
+           {
+            "signalServiceEndpoint": {
+             "actions": [
+              {
+               "openPopupAction": {
+                "popup": {
+                 "confirmDialogRenderer": {
+                  "cancelButton": {
+                   "buttonRenderer": {
+                    "isDisabled": false,
+                    "size": "SIZE_DEFAULT",
+                    "style": "STYLE_TEXT",
+                    "text": {
+                     "runs": [
+                      {
+                       "text": "Cancel"
+                      }
+                     ]
+                    }
+                   }
+                  },
+                  "confirmButton": {
+                   "buttonRenderer": {
+                    "isDisabled": false,
+                    "serviceEndpoint": {
+                     "unsubscribeEndpoint": {
+                      "channelIds": [
+                       "UCuAXFkgsw1L7xaCfnd5JJOw"
+                      ],
+                      "params": "CgIIAxILZFF3NHc5V2dYY1EYAA%3D%3D"
+                     }
+                    },
+                    "size": "SIZE_DEFAULT",
+                    "style": "STYLE_BLUE_TEXT",
+                    "text": {
+                     "runs": [
+                      {
+                       "text": "Unsubscribe"
+                      }
+                     ]
+                    }
+                   }
+                  },
+                  "dialogMessages": [
+                   {
+                    "runs": [
+                     {
+                      "text": "Unsubscribe from "
+                     },
+                     {
+                      "text": "Rick Astley"
+                     },
+                     {
+                      "text": "?"
+                     }
+                    ]
+                   }
+                  ],
+                  "primaryIsCancel": false
+                 }
+                },
+                "popupType": "DIALOG"
+               }
+              }
+             ],
+             "signal": "CLIENT_SIGNAL"
+            }
+           }
+          ],
+          "showPreferences": false,
+          "signInEndpoint": {
+           "modalEndpoint": {
+            "modal": {
+             "modalWithTitleAndButtonRenderer": {
+              "button": {
+               "buttonRenderer": {
+                "isDisabled": false,
+                "navigationEndpoint": {
+                 "signInEndpoint": {
+                  "continueAction": "QUlxb01IYWtkMmdmaFNoX05WclM0RkFkVV9uc3xBQnJ0NjlsbGJtcmF6dTYzenNoS1NJREdtd2pDbWNYckwtVTRpaXlBUDRib1huS2xwUVJHY0sxWl91QXVZZGxqTWpvWjBzTlpYRXJTbmYza1V3SnBnUjFKLXNLQ2RfSW9LU2ZXZ0xFMWJuNGdPTVZlNGpwcWFmQ2ZmMjg4eXpHTTlRX3NPMnFNWHQtY01Xa2NSdE5adXQ1c3BCVzFzT3ZDS1BvZGVKYVdHZGpfMzBQeUYxaDQzdUQ2VnNj",
+                  "idamTag": "66429",
+                  "nextEndpoint": {
+                   "watchEndpoint": {
+                    "videoId": "dQw4w9WgXcQ"
+                   }
+                  }
+                 }
+                },
+                "size": "SIZE_DEFAULT",
+                "style": "STYLE_MONO_FILLED",
+                "text": {
+                 "simpleText": "Sign in"
+                }
+               }
+              },
+              "content": {
+               "simpleText": "Sign in to subscribe to this channel."
+              },
+              "title": {
+               "simpleText": "Want to subscribe to this channel?"
+              }
+             }
+            }
+           }
+          },
+          "subscribeAccessibility": {},
+          "subscribed": false,
+          "subscribedButtonText": {
+           "runs": [
+            {
+             "text": "Subscribed"
+            }
+           ]
+          },
+          "subscribedEntityKey": "EhhVQ3VBWEZrZ3N3MUw3eGFDZm5kNUpKT3cgMygB",
+          "targetId": "watch-subscribe",
+          "type": "FREE",
+          "unsubscribeAccessibility": {},
+          "unsubscribeButtonText": {
+           "runs": [
+            {
+             "text": "Unsubscribe"
+            }
+           ]
+          },
+          "unsubscribedButtonText": {
+           "runs": [
+            {
+             "text": "Subscribe"
+            }
+           ]
+          }
+         }
+        }
+       }
+      },
+      {
+       "compositeVideoPrimaryInfoRenderer": {}
+      },
+      {
+       "itemSectionRenderer": {
+        "contents": [
+         {
+          "continuationItemRenderer": {
+           "continuationEndpoint": {
+            "continuationCommand": {
+             "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT",
+             "token": "TOKEN_1"
+            }
+           },
+           "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN"
+          }
+         }
+        ],
+        "header": {
+         "commentsHeaderRenderer": {
+          "countText": {
+           "runs": [
+            {
+             "text": "Comments"
+            }
+           ]
+          },
+          "screenReaderOnly": true
+         }
+        },
+        "sectionIdentifier": "comment-item-section",
+        "targetId": "comments-section"
+       }
+      }
+     ]
+    }
+   },
+   "secondaryResults": {
+    "secondaryResults": {
+     "results": [
+      {
+       "lockupViewModel": {
+        "contentId": "izGwDsrQ1eQ",
+        "contentImage": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "height": 94,
+             "url": "https://i.ytimg.com/vi/izGwDsrQ1eQ/hqdefault.jpg",
+             "width": 168
+            },
+            {
+             "height": 188,
+             "url": "https://i.ytimg.com/vi/izGwDsrQ1eQ/hqdefault.jpg",
+             "width": 336
+            }
+           ]
+          },
+          "overlays": [
+           {
+            "thumbnailBottomOverlayViewModel": {
+             "badges": [
+              {
+               "thumbnailBadgeViewModel": {
+                "animatedText": "Now playing",
+                "animationActivationEntityKey": "Eh8veW91dHViZS9hcHAvd2F0Y2gvcGxheWVyX3N0YXRlIMMCKAE%3D",
+                "animationActivationEntitySelectorType": "THUMBNAIL_BADGE_ANIMATION_ENTITY_SELECTOR_TYPE_PLAYER_STATE",
+                "animationActivationTargetId": "izGwDsrQ1eQ",
+                "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                "icon": {
+                 "sources": [
+                  {
+                   "clientResource": {
+                    "imageName": "MUSIC"
+                   }
+                  }
+                 ]
+                },
+                "inlinePlaybackBadgeData": {
+                 "replicateAsTimestamp": true
+                },
+                "text": "5:01"
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "image": {
+           "decoratedAvatarViewModel": {
+            "a11yLabel": "Go to channel George Michael",
+            "avatar": {
+             "avatarViewModel": {
+              "avatarImageSize": "AVATAR_SIZE_M",
+              "image": {
+               "sources": [
+                {
+                 "height": 68,
+                 "url": "https://yt3.ggpht.com/WtjRyL0pNrO-p3TGKQW0vdpOl0UWNCtrctl8W9afAPso-W6R3D3ffTUBBdY9D8QuT6d4VKTW=s88-c-k-c0x00ffffff-no-rj",
+                 "width": 68
+                }
+               ]
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "delimiter": " ",
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "George Michael"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "accessibilityLabel": "1.6 billion views",
+                "leadingIcon": {
+                 "height": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 },
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "width": 12
+                },
+                "text": {
+                 "content": "1.6B"
+                }
+               },
+               {
+                "accessibilityLabel": "17 years ago",
+                "text": {
+                 "content": "17y ago"
+                }
+               }
+              ]
+             }
+            ]
+           }
+          },
+          "title": {
+           "content": "George Michael - Careless Whisper (Official Video)"
+          }
+         }
+        },
+        "themedPalette": {
+         "darkThemePalette": {
+          "additiveBackground": 734628421,
+          "baseBackground": 4280029186,
+          "cardOutline": 180980293,
+          "collectionStack": 4285421114,
+          "directionalLightStopPrimary": 4281737482,
+          "directionalLightStopSecondary": 4280029186,
+          "disabledContainer": 436205808,
+          "dropShadow": 432638533,
+          "filledContainer": 4294107082,
+          "filledHoverLight": 4294635232,
+          "filledStateLayer": 4292724396,
+          "filledTouchLight": 4294965488,
+          "invertedBackground": 4293112700,
+          "keyLight": 4284302376,
+          "onDisabledContainer": 1728051440,
+          "onFilledContainer": 4279175168,
+          "onOverlayDisabledContainer": 2583689456,
+          "onOverlayFilledContainer": 4279175168,
+          "outline": 1072881610,
+          "outlineInverse": 860566038,
+          "outlineRim": 871555018,
+          "outlineRimInverse": 1291843824,
+          "overlayBackground": 3426099466,
+          "overlayDisabledContainer": 871555018,
+          "overlayFilledContainer": 4294107082,
+          "overlayFilledHoverLight": 4294635232,
+          "overlayFilledStateLayer": 4292724396,
+          "overlayFilledTouchLight": 4294965488,
+          "overlayOutline": 872413424,
+          "overlayOutlineRim": 871555018,
+          "overlayPrimary": 4294965488,
+          "overlaySolidRim": 4294965488,
+          "overlaySolidWash": 4294635232,
+          "overlayTextPrimary": 4294965488,
+          "overlayTonalContainer": 2583359200,
+          "overlayTonalHoverLight": 1291513568,
+          "overlayTonalRim": 436205808,
+          "overlayTonalStateLayer": 436205808,
+          "overlayTonalTouchLight": 1291513568,
+          "overlayTonalWash": 436205808,
+          "primary": 4294965488,
+          "raisedBackground": 4281737482,
+          "solidBackground": 4290815883,
+          "solidBackgroundInverse": 4283118102,
+          "solidRim": 4294965488,
+          "solidRimInverse": 871555018,
+          "solidWash": 4294635232,
+          "solidWashInverse": 4285421114,
+          "temporaryOutline": 871555018,
+          "textDisabled": 2146623434,
+          "textPrimary": 4294635232,
+          "textPrimaryInverse": 4280029186,
+          "textSecondary": 4292724396,
+          "tonalBackground": 435347402,
+          "tonalBackgroundInverse": 868263819,
+          "tonalContainer": 435347402,
+          "tonalHoverLight": 653979360,
+          "tonalRim": 218102000,
+          "tonalRimInverse": 870172332,
+          "tonalStateLayer": 436205808,
+          "tonalTouchLight": 1073409760,
+          "tonalWash": 217243594,
+          "tonalWashInverse": 872413424
+         },
+         "lightThemePalette": {
+          "additiveBackground": 566856261,
+          "baseBackground": 4294965488,
+          "cardOutline": 180980293,
+          "collectionStack": 4290815883,
+          "directionalLightStopPrimary": 4294635232,
+          "directionalLightStopSecondary": 4294965488,
+          "disabledContainer": 420415488,
+          "dropShadow": 432638533,
+          "filledContainer": 4280029186,
+          "filledHoverLight": 4284302376,
+          "filledStateLayer": 4281737482,
+          "filledTouchLight": 4285421114,
+          "invertedBackground": 4287584537,
+          "keyLight": 4292724396,
+          "onDisabledContainer": 1712261120,
+          "onFilledContainer": 4294965488,
+          "onOverlayDisabledContainer": 2583689456,
+          "onOverlayFilledContainer": 4279175168,
+          "outline": 860566038,
+          "outlineInverse": 872083168,
+          "outlineRim": 1279996438,
+          "outlineRimInverse": 654309616,
+          "overlayBackground": 3426099466,
+          "overlayDisabledContainer": 871555018,
+          "overlayFilledContainer": 4294107082,
+          "overlayFilledHoverLight": 4294635232,
+          "overlayFilledStateLayer": 4292724396,
+          "overlayFilledTouchLight": 4294965488,
+          "overlayOutline": 872413424,
+          "overlayOutlineRim": 871555018,
+          "overlayPrimary": 4294965488,
+          "overlaySolidRim": 4294965488,
+          "overlaySolidWash": 4294635232,
+          "overlayTextPrimary": 4294965488,
+          "overlayTonalContainer": 2583359200,
+          "overlayTonalHoverLight": 1291513568,
+          "overlayTonalRim": 436205808,
+          "overlayTonalStateLayer": 436205808,
+          "overlayTonalTouchLight": 1291513568,
+          "overlayTonalWash": 436205808,
+          "primary": 4279175168,
+          "raisedBackground": 4294965488,
+          "solidBackground": 4283118102,
+          "solidBackgroundInverse": 4290815883,
+          "solidRim": 4281737482,
+          "solidRimInverse": 2147151584,
+          "solidWash": 4283118102,
+          "solidWashInverse": 4294107082,
+          "temporaryOutline": 860566038,
+          "textDisabled": 2135634454,
+          "textPrimary": 4281737482,
+          "textPrimaryInverse": 4294965488,
+          "textSecondary": 4285421114,
+          "tonalBackground": 868263819,
+          "tonalBackgroundInverse": 435347402,
+          "tonalContainer": 641081610,
+          "tonalHoverLight": 3438997216,
+          "tonalRim": 202311680,
+          "tonalRimInverse": 653979360,
+          "tonalStateLayer": 420415488,
+          "tonalTouchLight": 4294965488,
+          "tonalWash": 2583689456,
+          "tonalWashInverse": 654309616
+         }
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "contentId": "djV11Xbc914",
+        "contentImage": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "height": 94,
+             "url": "https://i.ytimg.com/vi/djV11Xbc914/hqdefault.jpg",
+             "width": 168
+            },
+            {
+             "height": 188,
+             "url": "https://i.ytimg.com/vi/djV11Xbc914/hqdefault.jpg",
+             "width": 336
+            }
+           ]
+          },
+          "overlays": [
+           {
+            "thumbnailBottomOverlayViewModel": {
+             "badges": [
+              {
+               "thumbnailBadgeViewModel": {
+                "animatedText": "Now playing",
+                "animationActivationEntityKey": "Eh8veW91dHViZS9hcHAvd2F0Y2gvcGxheWVyX3N0YXRlIMMCKAE%3D",
+                "animationActivationEntitySelectorType": "THUMBNAIL_BADGE_ANIMATION_ENTITY_SELECTOR_TYPE_PLAYER_STATE",
+                "animationActivationTargetId": "djV11Xbc914",
+                "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                "icon": {
+                 "sources": [
+                  {
+                   "clientResource": {
+                    "imageName": "MUSIC"
+                   }
+                  }
+                 ]
+                },
+                "inlinePlaybackBadgeData": {
+                 "replicateAsTimestamp": true
+                },
+                "text": "4:04"
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "image": {
+           "decoratedAvatarViewModel": {
+            "a11yLabel": "Go to channel a-ha",
+            "avatar": {
+             "avatarViewModel": {
+              "avatarImageSize": "AVATAR_SIZE_M",
+              "image": {
+               "sources": [
+                {
+                 "height": 68,
+                 "url": "https://yt3.ggpht.com/oWqvLIXPOu_D86gouHH4ydBnQk18qV0LfeWWpkYktJ1NS9uwDXqt43y_5eBGlgVPg5jmVrBDYQ=s88-c-k-c0x00ffffff-no-rj",
+                 "width": 68
+                }
+               ]
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "delimiter": " ",
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "a-ha"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "accessibilityLabel": "2.5 billion views",
+                "leadingIcon": {
+                 "height": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 },
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "width": 12
+                },
+                "text": {
+                 "content": "2.5B"
+                }
+               },
+               {
+                "accessibilityLabel": "16 years ago",
+                "text": {
+                 "content": "16y ago"
+                }
+               }
+              ]
+             }
+            ]
+           }
+          },
+          "title": {
+           "content": "a-ha - Take On Me (Official Video) [4K]"
+          }
+         }
+        },
+        "themedPalette": {
+         "darkThemePalette": {
+          "additiveBackground": 725966537,
+          "baseBackground": 4278322972,
+          "cardOutline": 172318409,
+          "collectionStack": 4282008686,
+          "directionalLightStopPrimary": 4278850358,
+          "directionalLightStopSecondary": 4278322972,
+          "disabledContainer": 435221503,
+          "dropShadow": 423976649,
+          "filledContainer": 4291482354,
+          "filledHoverLight": 4292929018,
+          "filledStateLayer": 4289508829,
+          "filledTouchLight": 4293981183,
+          "invertedBackground": 4286353635,
+          "keyLight": 4280824413,
+          "onDisabledContainer": 1727067135,
+          "onFilledContainer": 4278190863,
+          "onOverlayDisabledContainer": 2582705151,
+          "onOverlayFilledContainer": 4278190863,
+          "outline": 1070256882,
+          "outlineInverse": 857088075,
+          "outlineRim": 868930290,
+          "outlineRimInverse": 1290859519,
+          "overlayBackground": 3423212342,
+          "overlayDisabledContainer": 868930290,
+          "overlayFilledContainer": 4291482354,
+          "overlayFilledHoverLight": 4292929018,
+          "overlayFilledStateLayer": 4289508829,
+          "overlayFilledTouchLight": 4293981183,
+          "overlayOutline": 871429119,
+          "overlayOutlineRim": 868930290,
+          "overlayPrimary": 4293981183,
+          "overlaySolidRim": 4293981183,
+          "overlaySolidWash": 4292929018,
+          "overlayTextPrimary": 4293981183,
+          "overlayTonalContainer": 2581652986,
+          "overlayTonalHoverLight": 1289807354,
+          "overlayTonalRim": 435221503,
+          "overlayTonalStateLayer": 435221503,
+          "overlayTonalTouchLight": 1289807354,
+          "overlayTonalWash": 435221503,
+          "primary": 4293981183,
+          "raisedBackground": 4278850358,
+          "solidBackground": 4287337920,
+          "solidBackgroundInverse": 4279640139,
+          "solidRim": 4293981183,
+          "solidRimInverse": 868930290,
+          "solidWash": 4292929018,
+          "solidWashInverse": 4282008686,
+          "temporaryOutline": 868930290,
+          "textDisabled": 2143998706,
+          "textPrimary": 4292929018,
+          "textPrimaryInverse": 4278322972,
+          "textSecondary": 4289508829,
+          "tonalBackground": 432722674,
+          "tonalBackgroundInverse": 864785856,
+          "tonalContainer": 432722674,
+          "tonalHoverLight": 652273146,
+          "tonalRim": 217117695,
+          "tonalRimInverse": 866956765,
+          "tonalStateLayer": 435221503,
+          "tonalTouchLight": 1071703546,
+          "tonalWash": 214618866,
+          "tonalWashInverse": 871429119
+         },
+         "lightThemePalette": {
+          "additiveBackground": 558194377,
+          "baseBackground": 4293981183,
+          "cardOutline": 172318409,
+          "collectionStack": 4287337920,
+          "directionalLightStopPrimary": 4292929018,
+          "directionalLightStopSecondary": 4293981183,
+          "disabledContainer": 419431183,
+          "dropShadow": 423976649,
+          "filledContainer": 4278322972,
+          "filledHoverLight": 4280824413,
+          "filledStateLayer": 4278850358,
+          "filledTouchLight": 4282008686,
+          "invertedBackground": 4279840911,
+          "keyLight": 4289508829,
+          "onDisabledContainer": 1711276815,
+          "onFilledContainer": 4293981183,
+          "onOverlayDisabledContainer": 2582705151,
+          "onOverlayFilledContainer": 4278190863,
+          "outline": 857088075,
+          "outlineInverse": 870376954,
+          "outlineRim": 1276518475,
+          "outlineRimInverse": 653325311,
+          "overlayBackground": 3423212342,
+          "overlayDisabledContainer": 868930290,
+          "overlayFilledContainer": 4291482354,
+          "overlayFilledHoverLight": 4292929018,
+          "overlayFilledStateLayer": 4289508829,
+          "overlayFilledTouchLight": 4293981183,
+          "overlayOutline": 871429119,
+          "overlayOutlineRim": 868930290,
+          "overlayPrimary": 4293981183,
+          "overlaySolidRim": 4293981183,
+          "overlaySolidWash": 4292929018,
+          "overlayTextPrimary": 4293981183,
+          "overlayTonalContainer": 2581652986,
+          "overlayTonalHoverLight": 1289807354,
+          "overlayTonalRim": 435221503,
+          "overlayTonalStateLayer": 435221503,
+          "overlayTonalTouchLight": 1289807354,
+          "overlayTonalWash": 435221503,
+          "primary": 4278190863,
+          "raisedBackground": 4293981183,
+          "solidBackground": 4279640139,
+          "solidBackgroundInverse": 4287337920,
+          "solidRim": 4278850358,
+          "solidRimInverse": 2145445370,
+          "solidWash": 4279640139,
+          "solidWashInverse": 4291482354,
+          "temporaryOutline": 857088075,
+          "textDisabled": 2132156491,
+          "textPrimary": 4278850358,
+          "textPrimaryInverse": 4293981183,
+          "textSecondary": 4282008686,
+          "tonalBackground": 864785856,
+          "tonalBackgroundInverse": 432722674,
+          "tonalContainer": 638194486,
+          "tonalHoverLight": 3437291002,
+          "tonalRim": 201327375,
+          "tonalRimInverse": 652273146,
+          "tonalStateLayer": 419431183,
+          "tonalTouchLight": 4293981183,
+          "tonalWash": 2582705151,
+          "tonalWashInverse": 653325311
+         }
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "contentId": "j9V78UbdzWI",
+        "contentImage": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "height": 94,
+             "url": "https://i.ytimg.com/vi/j9V78UbdzWI/hqdefault.jpg",
+             "width": 168
+            },
+            {
+             "height": 188,
+             "url": "https://i.ytimg.com/vi/j9V78UbdzWI/hqdefault.jpg",
+             "width": 336
+            }
+           ]
+          },
+          "overlays": [
+           {
+            "thumbnailBottomOverlayViewModel": {
+             "badges": [
+              {
+               "thumbnailBadgeViewModel": {
+                "animatedText": "Now playing",
+                "animationActivationEntityKey": "Eh8veW91dHViZS9hcHAvd2F0Y2gvcGxheWVyX3N0YXRlIMMCKAE%3D",
+                "animationActivationEntitySelectorType": "THUMBNAIL_BADGE_ANIMATION_ENTITY_SELECTOR_TYPE_PLAYER_STATE",
+                "animationActivationTargetId": "j9V78UbdzWI",
+                "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                "text": "2:36"
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "image": {
+           "decoratedAvatarViewModel": {
+            "a11yLabel": "Go to channel DigiNeko",
+            "avatar": {
+             "avatarViewModel": {
+              "avatarImageSize": "AVATAR_SIZE_M",
+              "image": {
+               "sources": [
+                {
+                 "height": 68,
+                 "url": "https://yt3.ggpht.com/eHtymzmdvr__aE2lEUPmITliUhXeDhxP2knTdt6_i4rOkZk-OuF8HEdZriUyhW50lG1vZ9kBQVE=s68-c-k-c0x00ffffff-no-rj",
+                 "width": 68
+                }
+               ]
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "delimiter": " ",
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "DigiNeko"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "accessibilityLabel": "477 million views",
+                "leadingIcon": {
+                 "height": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 },
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "width": 12
+                },
+                "text": {
+                 "content": "477M"
+                }
+               },
+               {
+                "accessibilityLabel": "6 years ago",
+                "text": {
+                 "content": "6y ago"
+                }
+               }
+              ]
+             }
+            ]
+           }
+          },
+          "title": {
+           "content": "Coffin Dance (Official Music Video HD)"
+          }
+         }
+        },
+        "themedPalette": {
+         "darkThemePalette": {
+          "additiveBackground": 734628421,
+          "baseBackground": 4280029186,
+          "cardOutline": 180980293,
+          "collectionStack": 4285420858,
+          "directionalLightStopPrimary": 4281737482,
+          "directionalLightStopSecondary": 4280029186,
+          "disabledContainer": 436205808,
+          "dropShadow": 432638533,
+          "filledContainer": 4294107082,
+          "filledHoverLight": 4294635232,
+          "filledStateLayer": 4292724396,
+          "filledTouchLight": 4294965488,
+          "invertedBackground": 4293112700,
+          "keyLight": 4284302376,
+          "onDisabledContainer": 1728051440,
+          "onFilledContainer": 4279175168,
+          "onOverlayDisabledContainer": 2583689456,
+          "onOverlayFilledContainer": 4279175168,
+          "outline": 1072881610,
+          "outlineInverse": 860566038,
+          "outlineRim": 871555018,
+          "outlineRimInverse": 1291843824,
+          "overlayBackground": 3426099466,
+          "overlayDisabledContainer": 871555018,
+          "overlayFilledContainer": 4294107082,
+          "overlayFilledHoverLight": 4294635232,
+          "overlayFilledStateLayer": 4292724396,
+          "overlayFilledTouchLight": 4294965488,
+          "overlayOutline": 872413424,
+          "overlayOutlineRim": 871555018,
+          "overlayPrimary": 4294965488,
+          "overlaySolidRim": 4294965488,
+          "overlaySolidWash": 4294635232,
+          "overlayTextPrimary": 4294965488,
+          "overlayTonalContainer": 2583359200,
+          "overlayTonalHoverLight": 1291513568,
+          "overlayTonalRim": 436205808,
+          "overlayTonalStateLayer": 436205808,
+          "overlayTonalTouchLight": 1291513568,
+          "overlayTonalWash": 436205808,
+          "primary": 4294965488,
+          "raisedBackground": 4281737482,
+          "solidBackground": 4290815883,
+          "solidBackgroundInverse": 4283118102,
+          "solidRim": 4294965488,
+          "solidRimInverse": 871555018,
+          "solidWash": 4294635232,
+          "solidWashInverse": 4285420858,
+          "temporaryOutline": 871555018,
+          "textDisabled": 2146623434,
+          "textPrimary": 4294635232,
+          "textPrimaryInverse": 4280029186,
+          "textSecondary": 4292724396,
+          "tonalBackground": 435347402,
+          "tonalBackgroundInverse": 868263819,
+          "tonalContainer": 435347402,
+          "tonalHoverLight": 653979360,
+          "tonalRim": 218102000,
+          "tonalRimInverse": 870172332,
+          "tonalStateLayer": 436205808,
+          "tonalTouchLight": 1073409760,
+          "tonalWash": 217243594,
+          "tonalWashInverse": 872413424
+         },
+         "lightThemePalette": {
+          "additiveBackground": 566856261,
+          "baseBackground": 4294965488,
+          "cardOutline": 180980293,
+          "collectionStack": 4290815883,
+          "directionalLightStopPrimary": 4294635232,
+          "directionalLightStopSecondary": 4294965488,
+          "disabledContainer": 420415488,
+          "dropShadow": 432638533,
+          "filledContainer": 4280029186,
+          "filledHoverLight": 4284302376,
+          "filledStateLayer": 4281737482,
+          "filledTouchLight": 4285420858,
+          "invertedBackground": 4287583769,
+          "keyLight": 4292724396,
+          "onDisabledContainer": 1712261120,
+          "onFilledContainer": 4294965488,
+          "onOverlayDisabledContainer": 2583689456,
+          "onOverlayFilledContainer": 4279175168,
+          "outline": 860566038,
+          "outlineInverse": 872083168,
+          "outlineRim": 1279996438,
+          "outlineRimInverse": 654309616,
+          "overlayBackground": 3426099466,
+          "overlayDisabledContainer": 871555018,
+          "overlayFilledContainer": 4294107082,
+          "overlayFilledHoverLight": 4294635232,
+          "overlayFilledStateLayer": 4292724396,
+          "overlayFilledTouchLight": 4294965488,
+          "overlayOutline": 872413424,
+          "overlayOutlineRim": 871555018,
+          "overlayPrimary": 4294965488,
+          "overlaySolidRim": 4294965488,
+          "overlaySolidWash": 4294635232,
+          "overlayTextPrimary": 4294965488,
+          "overlayTonalContainer": 2583359200,
+          "overlayTonalHoverLight": 1291513568,
+          "overlayTonalRim": 436205808,
+          "overlayTonalStateLayer": 436205808,
+          "overlayTonalTouchLight": 1291513568,
+          "overlayTonalWash": 436205808,
+          "primary": 4279175168,
+          "raisedBackground": 4294965488,
+          "solidBackground": 4283118102,
+          "solidBackgroundInverse": 4290815883,
+          "solidRim": 4281737482,
+          "solidRimInverse": 2147151584,
+          "solidWash": 4283118102,
+          "solidWashInverse": 4294107082,
+          "temporaryOutline": 860566038,
+          "textDisabled": 2135634454,
+          "textPrimary": 4281737482,
+          "textPrimaryInverse": 4294965488,
+          "textSecondary": 4285420858,
+          "tonalBackground": 868263819,
+          "tonalBackgroundInverse": 435347402,
+          "tonalContainer": 641081610,
+          "tonalHoverLight": 3438997216,
+          "tonalRim": 202311680,
+          "tonalRimInverse": 653979360,
+          "tonalStateLayer": 420415488,
+          "tonalTouchLight": 4294965488,
+          "tonalWash": 2583689456,
+          "tonalWashInverse": 654309616
+         }
+        }
+       }
+      },
+      {
+       "reelShelfRenderer": {
+        "items": [
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "Rick Astley – Never Gonna Give You Up 1987 vs 2022 ✨ 35 Years Later  #rickastley #80smusic, 2.9 million views - play Short",
+           "entityId": "shorts-shelf-item-X4dGtpUD3gA",
+           "indexInCollection": 0,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDTmFtczFTYnVOT2hBaHM4M253T2pmZw%3D%3D",
+              "sequenceParams": "CgtYNGRHdHBVRDNnQSqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRAAGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 1920,
+                 "url": "https://i.ytimg.com/vi/X4dGtpUD3gA/frame0.jpg",
+                 "width": 1080
+                }
+               ]
+              },
+              "ustreamerConfig": "CAw=",
+              "videoId": "X4dGtpUD3gA"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "Rick Astley – Never Gonna Give You Up 1987 vs 2022 ✨ 35 Years Later  #rickastley #80smusic"
+            },
+            "secondaryText": {
+             "content": "2.9M views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 720,
+                "url": "https://i.ytimg.com/vi/X4dGtpUD3gA/oardefault.jpg",
+                "width": 405
+               },
+               {
+                "height": 608,
+                "url": "https://i.ytimg.com/vi/X4dGtpUD3gA/oardefault.jpg",
+                "width": 405
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         },
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "Rick Astley Evolution 🌟 1987 to 2025 | Never Gonna Give You Up to Timeless Icon, 1 million views - play Short",
+           "entityId": "shorts-shelf-item-qswSBJqm_s0",
+           "indexInCollection": 1,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDTmFtczFTYnVOT2hBaHM4M253T2pmZw%3D%3D",
+              "sequenceParams": "Cgtxc3dTQkpxbV9zMCqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRABGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 1920,
+                 "url": "https://i.ytimg.com/vi/qswSBJqm_s0/frame0.jpg",
+                 "width": 1080
+                }
+               ]
+              },
+              "ustreamerConfig": "CAw=",
+              "videoId": "qswSBJqm_s0"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "Rick Astley Evolution 🌟 1987 to 2025 | Never Gonna Give You Up to Timeless Icon"
+            },
+            "secondaryText": {
+             "content": "1M views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 720,
+                "url": "https://i.ytimg.com/vi/qswSBJqm_s0/oardefault.jpg",
+                "width": 405
+               },
+               {
+                "height": 608,
+                "url": "https://i.ytimg.com/vi/qswSBJqm_s0/oardefault.jpg",
+                "width": 405
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         },
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "YOUR MONTH, YOUR MEME, 6.6 million views - play Short",
+           "entityId": "shorts-shelf-item-qn5lWO39CqM",
+           "indexInCollection": 2,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDcHZzR05ZeGRadDRlSnkydnhMaTZJZw%3D%3D",
+              "sequenceParams": "CgtxbjVsV08zOUNxTSqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRACGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 1920,
+                 "url": "https://i.ytimg.com/vi/qn5lWO39CqM/frame0.jpg",
+                 "width": 1080
+                }
+               ]
+              },
+              "ustreamerConfig": "CAw=",
+              "videoId": "qn5lWO39CqM"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "YOUR MONTH, YOUR MEME"
+            },
+            "secondaryText": {
+             "content": "6.6M views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 720,
+                "url": "https://i.ytimg.com/vi/qn5lWO39CqM/hq720.jpg",
+                "width": 405
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         },
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "What is NNN....? #shorts, 324 thousand views - play Short",
+           "entityId": "shorts-shelf-item-rzBoo3LpI0U",
+           "indexInCollection": 3,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDM2EtSHQ5Q2xFSGZhNll3VmtuY09KQQ%3D%3D",
+              "sequenceParams": "CgtyekJvbzNMcEkwVSqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRADGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 1280,
+                 "url": "https://i.ytimg.com/vi/rzBoo3LpI0U/frame0.jpg",
+                 "width": 720
+                }
+               ]
+              },
+              "ustreamerConfig": "CAwqBgoEEgJlbg==",
+              "videoId": "rzBoo3LpI0U"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "What is NNN....? #shorts"
+            },
+            "secondaryText": {
+             "content": "324K views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 720,
+                "url": "https://i.ytimg.com/vi/rzBoo3LpI0U/oar3.jpg",
+                "width": 405
+               },
+               {
+                "height": 608,
+                "url": "https://i.ytimg.com/vi/rzBoo3LpI0U/oar3.jpg",
+                "width": 405
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         },
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "Never Gonna Give Up., 2.2 million views - play Short",
+           "entityId": "shorts-shelf-item-41iWg91yFv0",
+           "indexInCollection": 4,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDQV9IN1MzRV9hM09xU2czNXVGMkppUQ%3D%3D",
+              "sequenceParams": "Cgs0MWlXZzkxeUZ2MCqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRAEGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 480,
+                 "url": "https://i.ytimg.com/vi/41iWg91yFv0/frame0.jpg",
+                 "width": 270
+                }
+               ]
+              },
+              "ustreamerConfig": "CAw=",
+              "videoId": "41iWg91yFv0"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "Never Gonna Give Up."
+            },
+            "secondaryText": {
+             "content": "2.2M views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 480,
+                "url": "https://i.ytimg.com/vi/41iWg91yFv0/oar2.jpg",
+                "width": 270
+               },
+               {
+                "height": 405,
+                "url": "https://i.ytimg.com/vi/41iWg91yFv0/oar2.jpg",
+                "width": 270
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         },
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "Never Gonna Give You Up Minecraft Animation🤯, 3.2 million views - play Short",
+           "entityId": "shorts-shelf-item--Rdhra2LM_k",
+           "indexInCollection": 5,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDR3A3OHJoMXVSR28tSHZXczFHcGl4Zw%3D%3D",
+              "sequenceParams": "CgstUmRocmEyTE1fayqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRAFGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 1920,
+                 "url": "https://i.ytimg.com/vi/-Rdhra2LM_k/frame0.jpg",
+                 "width": 1080
+                }
+               ]
+              },
+              "ustreamerConfig": "CAw=",
+              "videoId": "-Rdhra2LM_k"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "Never Gonna Give You Up Minecraft Animation🤯"
+            },
+            "secondaryText": {
+             "content": "3.2M views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 720,
+                "url": "https://i.ytimg.com/vi/-Rdhra2LM_k/oar1.jpg",
+                "width": 405
+               },
+               {
+                "height": 608,
+                "url": "https://i.ytimg.com/vi/-Rdhra2LM_k/oar1.jpg",
+                "width": 405
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         },
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "Rick Astley dancing 'Never Gonna Give You Up' with Gaby Roslin | Gaby's IG post, 2.4 million views - play Short",
+           "entityId": "shorts-shelf-item-j7HfOENSeiE",
+           "indexInCollection": 6,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDbkpJc2s2ZGFLNVF5bTBkQ1I3VUM0Zw%3D%3D",
+              "sequenceParams": "CgtqN0hmT0VOU2VpRSqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRAGGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 1280,
+                 "url": "https://i.ytimg.com/vi/j7HfOENSeiE/frame0.jpg",
+                 "width": 720
+                }
+               ]
+              },
+              "ustreamerConfig": "CAw=",
+              "videoId": "j7HfOENSeiE"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "Rick Astley dancing 'Never Gonna Give You Up' with Gaby Roslin | Gaby's IG post"
+            },
+            "secondaryText": {
+             "content": "2.4M views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 720,
+                "url": "https://i.ytimg.com/vi/j7HfOENSeiE/oar1.jpg",
+                "width": 405
+               },
+               {
+                "height": 608,
+                "url": "https://i.ytimg.com/vi/j7HfOENSeiE/oar1.jpg",
+                "width": 405
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         },
+         {
+          "shortsLockupViewModel": {
+           "accessibilityText": "The music video for Never Gonna Give You Up is now available to watch in 4K 🎥, 1.5 million views - play Short",
+           "entityId": "shorts-shelf-item-Ay8lynMZ4mE",
+           "indexInCollection": 7,
+           "menuOnTapA11yLabel": "More actions",
+           "onTap": {
+            "innertubeCommand": {
+             "reelWatchEndpoint": {
+              "nofollow": true,
+              "overlay": {
+               "reelPlayerOverlayRenderer": {
+                "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED",
+                "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"
+               }
+              },
+              "params": "CB4wAroBGFVDdUFYRmtnc3cxTDd4YUNmbmQ1SkpPdw%3D%3D",
+              "sequenceParams": "CgtBeThseW5NWjRtRSqaAQoNCgtYNGRHdHBVRDNnQQoNCgtxc3dTQkpxbV9zMAoNCgtxbjVsV08zOUNxTQoNCgtyekJvbzNMcEkwVQoNCgs0MWlXZzkxeUZ2MAoNCgstUmRocmEyTE1fawoNCgtqN0hmT0VOU2VpRQoNCgtBeThseW5NWjRtRQoNCgstOHlXV0JRSnZ4MAoNCgtlaV8ycmZIeXFDVRAHGB5QGWgB4gEnCgtkUXc0dzlXZ1hjURIYVUN1QVhGa2dzdzFMN3hhQ2ZuZDVKSk93",
+              "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+              "thumbnail": {
+               "isOriginalAspectRatio": true,
+               "thumbnails": [
+                {
+                 "height": 1920,
+                 "url": "https://i.ytimg.com/vi/Ay8lynMZ4mE/frame0.jpg",
+                 "width": 1080
+                }
+               ]
+              },
+              "ustreamerConfig": "CAw=",
+              "videoId": "Ay8lynMZ4mE"
+             }
+            }
+           },
+           "overlayMetadata": {
+            "primaryText": {
+             "content": "The music video for Never Gonna Give You Up is now available to watch in 4K 🎥"
+            },
+            "secondaryText": {
+             "content": "1.5M views"
+            }
+           },
+           "stackedFrameData": {},
+           "thumbnailViewModel": {
+            "thumbnailViewModel": {
+             "image": {
+              "sources": [
+               {
+                "height": 720,
+                "url": "https://i.ytimg.com/vi/Ay8lynMZ4mE/oardefault.jpg",
+                "width": 405
+               },
+               {
+                "height": 608,
+                "url": "https://i.ytimg.com/vi/Ay8lynMZ4mE/oardefault.jpg",
+                "width": 405
+               }
+              ]
+             }
+            }
+           },
+           "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+          }
+         }
+        ],
+        "title": {
+         "runs": [
+          {
+           "text": "Shorts remixing this video"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "contentId": "3AYEIes83I8",
+        "contentImage": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "height": 94,
+             "url": "https://i.ytimg.com/vi/3AYEIes83I8/hqdefault.jpg",
+             "width": 168
+            },
+            {
+             "height": 188,
+             "url": "https://i.ytimg.com/vi/3AYEIes83I8/hqdefault.jpg",
+             "width": 336
+            }
+           ]
+          },
+          "overlays": [
+           {
+            "thumbnailBottomOverlayViewModel": {
+             "badges": [
+              {
+               "thumbnailBadgeViewModel": {
+                "animatedText": "Now playing",
+                "animationActivationEntityKey": "Eh8veW91dHViZS9hcHAvd2F0Y2gvcGxheWVyX3N0YXRlIMMCKAE%3D",
+                "animationActivationEntitySelectorType": "THUMBNAIL_BADGE_ANIMATION_ENTITY_SELECTOR_TYPE_PLAYER_STATE",
+                "animationActivationTargetId": "3AYEIes83I8",
+                "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                "icon": {
+                 "sources": [
+                  {
+                   "clientResource": {
+                    "imageName": "MUSIC"
+                   }
+                  }
+                 ]
+                },
+                "inlinePlaybackBadgeData": {
+                 "replicateAsTimestamp": true
+                },
+                "text": "4:14"
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "image": {
+           "decoratedAvatarViewModel": {
+            "a11yLabel": "Go to channel Saregama Music",
+            "avatar": {
+             "avatarViewModel": {
+              "avatarImageSize": "AVATAR_SIZE_M",
+              "image": {
+               "sources": [
+                {
+                 "height": 68,
+                 "url": "https://yt3.ggpht.com/kzVDg0rujy7laR7qjVTsa7GaiJd6WkQrSlJxDNrhzakH7681kmv7tnoF7VaDmixuYs59QuED8A=s68-c-k-c0x00ffffff-no-rj",
+                 "width": 68
+                }
+               ]
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "delimiter": " ",
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "Saregama Music"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "accessibilityLabel": "1.3 million views",
+                "leadingIcon": {
+                 "height": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 },
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "width": 12
+                },
+                "text": {
+                 "content": "1.3M"
+                }
+               },
+               {
+                "accessibilityLabel": "4 days ago",
+                "text": {
+                 "content": "4d ago"
+                }
+               }
+              ]
+             },
+             {
+              "badges": [
+               {
+                "badgeViewModel": {
+                 "badgeStyle": "BADGE_DEFAULT",
+                 "badgeText": "New"
+                }
+               }
+              ]
+             }
+            ]
+           }
+          },
+          "title": {
+           "content": "Ishq Jalakar - Karvaan Full Version | Dhurandhar | Ranveer Singh, Shashwat Sachdev, Shahzad Ali"
+          }
+         }
+        },
+        "themedPalette": {
+         "darkThemePalette": {
+          "additiveBackground": 734627653,
+          "baseBackground": 4280028930,
+          "cardOutline": 180979525,
+          "collectionStack": 4285420602,
+          "directionalLightStopPrimary": 4281737226,
+          "directionalLightStopSecondary": 4280028930,
+          "disabledContainer": 436205552,
+          "dropShadow": 432637765,
+          "filledContainer": 4294106826,
+          "filledHoverLight": 4294634976,
+          "filledStateLayer": 4292723884,
+          "filledTouchLight": 4294965232,
+          "invertedBackground": 4293112188,
+          "keyLight": 4284301864,
+          "onDisabledContainer": 1728051184,
+          "onFilledContainer": 4279175168,
+          "onOverlayDisabledContainer": 2583689200,
+          "onOverlayFilledContainer": 4279175168,
+          "outline": 1072881354,
+          "outlineInverse": 860565526,
+          "outlineRim": 871554762,
+          "outlineRimInverse": 1291843568,
+          "overlayBackground": 3426099210,
+          "overlayDisabledContainer": 871554762,
+          "overlayFilledContainer": 4294106826,
+          "overlayFilledHoverLight": 4294634976,
+          "overlayFilledStateLayer": 4292723884,
+          "overlayFilledTouchLight": 4294965232,
+          "overlayOutline": 872413168,
+          "overlayOutlineRim": 871554762,
+          "overlayPrimary": 4294965232,
+          "overlaySolidRim": 4294965232,
+          "overlaySolidWash": 4294634976,
+          "overlayTextPrimary": 4294965232,
+          "overlayTonalContainer": 2583358944,
+          "overlayTonalHoverLight": 1291513312,
+          "overlayTonalRim": 436205552,
+          "overlayTonalStateLayer": 436205552,
+          "overlayTonalTouchLight": 1291513312,
+          "overlayTonalWash": 436205552,
+          "primary": 4294965232,
+          "raisedBackground": 4281737226,
+          "solidBackground": 4290815627,
+          "solidBackgroundInverse": 4283117590,
+          "solidRim": 4294965232,
+          "solidRimInverse": 871554762,
+          "solidWash": 4294634976,
+          "solidWashInverse": 4285420602,
+          "temporaryOutline": 871554762,
+          "textDisabled": 2146623178,
+          "textPrimary": 4294634976,
+          "textPrimaryInverse": 4280028930,
+          "textSecondary": 4292723884,
+          "tonalBackground": 435347146,
+          "tonalBackgroundInverse": 868263563,
+          "tonalContainer": 435347146,
+          "tonalHoverLight": 653979104,
+          "tonalRim": 218101744,
+          "tonalRimInverse": 870171820,
+          "tonalStateLayer": 436205552,
+          "tonalTouchLight": 1073409504,
+          "tonalWash": 217243338,
+          "tonalWashInverse": 872413168
+         },
+         "lightThemePalette": {
+          "additiveBackground": 566855493,
+          "baseBackground": 4294965232,
+          "cardOutline": 180979525,
+          "collectionStack": 4290815627,
+          "directionalLightStopPrimary": 4294634976,
+          "directionalLightStopSecondary": 4294965232,
+          "disabledContainer": 420415488,
+          "dropShadow": 432637765,
+          "filledContainer": 4280028930,
+          "filledHoverLight": 4284301864,
+          "filledStateLayer": 4281737226,
+          "filledTouchLight": 4285420602,
+          "invertedBackground": 4287583257,
+          "keyLight": 4292723884,
+          "onDisabledContainer": 1712261120,
+          "onFilledContainer": 4294965232,
+          "onOverlayDisabledContainer": 2583689200,
+          "onOverlayFilledContainer": 4279175168,
+          "outline": 860565526,
+          "outlineInverse": 872082912,
+          "outlineRim": 1279995926,
+          "outlineRimInverse": 654309360,
+          "overlayBackground": 3426099210,
+          "overlayDisabledContainer": 871554762,
+          "overlayFilledContainer": 4294106826,
+          "overlayFilledHoverLight": 4294634976,
+          "overlayFilledStateLayer": 4292723884,
+          "overlayFilledTouchLight": 4294965232,
+          "overlayOutline": 872413168,
+          "overlayOutlineRim": 871554762,
+          "overlayPrimary": 4294965232,
+          "overlaySolidRim": 4294965232,
+          "overlaySolidWash": 4294634976,
+          "overlayTextPrimary": 4294965232,
+          "overlayTonalContainer": 2583358944,
+          "overlayTonalHoverLight": 1291513312,
+          "overlayTonalRim": 436205552,
+          "overlayTonalStateLayer": 436205552,
+          "overlayTonalTouchLight": 1291513312,
+          "overlayTonalWash": 436205552,
+          "primary": 4279175168,
+          "raisedBackground": 4294965232,
+          "solidBackground": 4283117590,
+          "solidBackgroundInverse": 4290815627,
+          "solidRim": 4281737226,
+          "solidRimInverse": 2147151328,
+          "solidWash": 4283117590,
+          "solidWashInverse": 4294106826,
+          "temporaryOutline": 860565526,
+          "textDisabled": 2135633942,
+          "textPrimary": 4281737226,
+          "textPrimaryInverse": 4294965232,
+          "textSecondary": 4285420602,
+          "tonalBackground": 868263563,
+          "tonalBackgroundInverse": 435347146,
+          "tonalContainer": 641081354,
+          "tonalHoverLight": 3438996960,
+          "tonalRim": 202311680,
+          "tonalRimInverse": 653979104,
+          "tonalStateLayer": 420415488,
+          "tonalTouchLight": 4294965232,
+          "tonalWash": 2583689200,
+          "tonalWashInverse": 654309360
+         }
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "contentId": "-Go4OgFNNOg",
+        "contentImage": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "height": 94,
+             "url": "https://i.ytimg.com/vi/-Go4OgFNNOg/hqdefault.jpg",
+             "width": 168
+            },
+            {
+             "height": 188,
+             "url": "https://i.ytimg.com/vi/-Go4OgFNNOg/hqdefault.jpg",
+             "width": 336
+            }
+           ]
+          },
+          "overlays": [
+           {
+            "thumbnailBottomOverlayViewModel": {
+             "badges": [
+              {
+               "thumbnailBadgeViewModel": {
+                "animatedText": "Now playing",
+                "animationActivationEntityKey": "Eh8veW91dHViZS9hcHAvd2F0Y2gvcGxheWVyX3N0YXRlIMMCKAE%3D",
+                "animationActivationEntitySelectorType": "THUMBNAIL_BADGE_ANIMATION_ENTITY_SELECTOR_TYPE_PLAYER_STATE",
+                "animationActivationTargetId": "-Go4OgFNNOg",
+                "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                "icon": {
+                 "sources": [
+                  {
+                   "clientResource": {
+                    "imageName": "MUSIC"
+                   }
+                  }
+                 ]
+                },
+                "inlinePlaybackBadgeData": {
+                 "replicateAsTimestamp": true
+                },
+                "text": "5:03"
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "image": {
+           "decoratedAvatarViewModel": {
+            "a11yLabel": "Go to channel LumieAura",
+            "avatar": {
+             "avatarViewModel": {
+              "avatarImageSize": "AVATAR_SIZE_M",
+              "image": {
+               "sources": [
+                {
+                 "height": 68,
+                 "url": "https://yt3.ggpht.com/BDT_pZ0U2FQmLfuvteYd4eSLor3Z1XBUctTCrPquxi7Hgxi-x1Pcu9Wzx6JyzzKyFyQVWZaPNTU=s68-c-k-c0x00ffffff-no-rj",
+                 "width": 68
+                }
+               ]
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "delimiter": " ",
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "LumieAura"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "accessibilityLabel": "1.9 thousand views",
+                "leadingIcon": {
+                 "height": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 },
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "width": 12
+                },
+                "text": {
+                 "content": "1.9K"
+                }
+               },
+               {
+                "accessibilityLabel": "2 months ago",
+                "text": {
+                 "content": "2mo ago"
+                }
+               }
+              ]
+             }
+            ]
+           }
+          },
+          "title": {
+           "content": "5 Minute Morning Meditation ☀️ Start Your Day With Hope & Positive Energy | LUMIEAURA"
+          }
+         }
+        },
+        "themedPalette": {
+         "darkThemePalette": {
+          "additiveBackground": 725969353,
+          "baseBackground": 4278323484,
+          "cardOutline": 172321225,
+          "collectionStack": 4282009710,
+          "directionalLightStopPrimary": 4278851126,
+          "directionalLightStopSecondary": 4278323484,
+          "disabledContainer": 435221759,
+          "dropShadow": 423979465,
+          "filledContainer": 4291483122,
+          "filledHoverLight": 4292929530,
+          "filledStateLayer": 4289509853,
+          "filledTouchLight": 4293981439,
+          "invertedBackground": 4286355939,
+          "keyLight": 4280825437,
+          "onDisabledContainer": 1727067391,
+          "onFilledContainer": 4278191119,
+          "onOverlayDisabledContainer": 2582705407,
+          "onOverlayFilledContainer": 4278191119,
+          "outline": 1070257650,
+          "outlineInverse": 857089099,
+          "outlineRim": 868931058,
+          "outlineRimInverse": 1290859775,
+          "overlayBackground": 3423213110,
+          "overlayDisabledContainer": 868931058,
+          "overlayFilledContainer": 4291483122,
+          "overlayFilledHoverLight": 4292929530,
+          "overlayFilledStateLayer": 4289509853,
+          "overlayFilledTouchLight": 4293981439,
+          "overlayOutline": 871429375,
+          "overlayOutlineRim": 868931058,
+          "overlayPrimary": 4293981439,
+          "overlaySolidRim": 4293981439,
+          "overlaySolidWash": 4292929530,
+          "overlayTextPrimary": 4293981439,
+          "overlayTonalContainer": 2581653498,
+          "overlayTonalHoverLight": 1289807866,
+          "overlayTonalRim": 435221759,
+          "overlayTonalStateLayer": 435221759,
+          "overlayTonalTouchLight": 1289807866,
+          "overlayTonalWash": 435221759,
+          "primary": 4293981439,
+          "raisedBackground": 4278851126,
+          "solidBackground": 4287339200,
+          "solidBackgroundInverse": 4279641163,
+          "solidRim": 4293981439,
+          "solidRimInverse": 868931058,
+          "solidWash": 4292929530,
+          "solidWashInverse": 4282009710,
+          "temporaryOutline": 868931058,
+          "textDisabled": 2143999474,
+          "textPrimary": 4292929530,
+          "textPrimaryInverse": 4278323484,
+          "textSecondary": 4289509853,
+          "tonalBackground": 432723442,
+          "tonalBackgroundInverse": 864787136,
+          "tonalContainer": 432723442,
+          "tonalHoverLight": 652273658,
+          "tonalRim": 217117951,
+          "tonalRimInverse": 866957789,
+          "tonalStateLayer": 435221759,
+          "tonalTouchLight": 1071704058,
+          "tonalWash": 214619634,
+          "tonalWashInverse": 871429375
+         },
+         "lightThemePalette": {
+          "additiveBackground": 558197193,
+          "baseBackground": 4293981439,
+          "cardOutline": 172321225,
+          "collectionStack": 4287339200,
+          "directionalLightStopPrimary": 4292929530,
+          "directionalLightStopSecondary": 4293981439,
+          "disabledContainer": 419431439,
+          "dropShadow": 423979465,
+          "filledContainer": 4278323484,
+          "filledHoverLight": 4280825437,
+          "filledStateLayer": 4278851126,
+          "filledTouchLight": 4282009710,
+          "invertedBackground": 4279843215,
+          "keyLight": 4289509853,
+          "onDisabledContainer": 1711277071,
+          "onFilledContainer": 4293981439,
+          "onOverlayDisabledContainer": 2582705407,
+          "onOverlayFilledContainer": 4278191119,
+          "outline": 857089099,
+          "outlineInverse": 870377466,
+          "outlineRim": 1276519499,
+          "outlineRimInverse": 653325567,
+          "overlayBackground": 3423213110,
+          "overlayDisabledContainer": 868931058,
+          "overlayFilledContainer": 4291483122,
+          "overlayFilledHoverLight": 4292929530,
+          "overlayFilledStateLayer": 4289509853,
+          "overlayFilledTouchLight": 4293981439,
+          "overlayOutline": 871429375,
+          "overlayOutlineRim": 868931058,
+          "overlayPrimary": 4293981439,
+          "overlaySolidRim": 4293981439,
+          "overlaySolidWash": 4292929530,
+          "overlayTextPrimary": 4293981439,
+          "overlayTonalContainer": 2581653498,
+          "overlayTonalHoverLight": 1289807866,
+          "overlayTonalRim": 435221759,
+          "overlayTonalStateLayer": 435221759,
+          "overlayTonalTouchLight": 1289807866,
+          "overlayTonalWash": 435221759,
+          "primary": 4278191119,
+          "raisedBackground": 4293981439,
+          "solidBackground": 4279641163,
+          "solidBackgroundInverse": 4287339200,
+          "solidRim": 4278851126,
+          "solidRimInverse": 2145445882,
+          "solidWash": 4279641163,
+          "solidWashInverse": 4291483122,
+          "temporaryOutline": 857089099,
+          "textDisabled": 2132157515,
+          "textPrimary": 4278851126,
+          "textPrimaryInverse": 4293981439,
+          "textSecondary": 4282009710,
+          "tonalBackground": 864787136,
+          "tonalBackgroundInverse": 432723442,
+          "tonalContainer": 638195254,
+          "tonalHoverLight": 3437291514,
+          "tonalRim": 201327631,
+          "tonalRimInverse": 652273658,
+          "tonalStateLayer": 419431439,
+          "tonalTouchLight": 4293981439,
+          "tonalWash": 2582705407,
+          "tonalWashInverse": 653325567
+         }
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "contentId": "zRwbMRN6Wf0",
+        "contentImage": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "height": 94,
+             "url": "https://i.ytimg.com/vi/zRwbMRN6Wf0/hqdefault.jpg",
+             "width": 168
+            },
+            {
+             "height": 188,
+             "url": "https://i.ytimg.com/vi/zRwbMRN6Wf0/hqdefault.jpg",
+             "width": 336
+            }
+           ]
+          },
+          "overlays": [
+           {
+            "thumbnailBottomOverlayViewModel": {
+             "badges": [
+              {
+               "thumbnailBadgeViewModel": {
+                "animatedText": "Now playing",
+                "animationActivationEntityKey": "Eh8veW91dHViZS9hcHAvd2F0Y2gvcGxheWVyX3N0YXRlIMMCKAE%3D",
+                "animationActivationEntitySelectorType": "THUMBNAIL_BADGE_ANIMATION_ENTITY_SELECTOR_TYPE_PLAYER_STATE",
+                "animationActivationTargetId": "zRwbMRN6Wf0",
+                "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                "icon": {
+                 "sources": [
+                  {
+                   "clientResource": {
+                    "imageName": "MUSIC"
+                   }
+                  }
+                 ]
+                },
+                "inlinePlaybackBadgeData": {
+                 "replicateAsTimestamp": true
+                },
+                "text": "6:39"
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "image": {
+           "decoratedAvatarViewModel": {
+            "a11yLabel": "Go to channel Lyrics4U",
+            "avatar": {
+             "avatarViewModel": {
+              "avatarImageSize": "AVATAR_SIZE_M",
+              "image": {
+               "sources": [
+                {
+                 "height": 68,
+                 "url": "https://yt3.ggpht.com/sZO9Jqs4PLvaTxgn6mM4ljGFrgmu-JTOMXogMUcSy15BFKd9IH8WQGaBLiyOwUlempLS43-U=s68-c-k-c0x00ffffff-no-rj",
+                 "width": 68
+                }
+               ]
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "delimiter": " ",
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "Lyrics4U"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "accessibilityLabel": "2.8 million views",
+                "leadingIcon": {
+                 "height": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 },
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "width": 12
+                },
+                "text": {
+                 "content": "2.8M"
+                }
+               },
+               {
+                "accessibilityLabel": "4 weeks ago",
+                "text": {
+                 "content": "4w ago"
+                }
+               }
+              ]
+             }
+            ]
+           }
+          },
+          "title": {
+           "content": "Wham! - Last Christmas (Lyrics)"
+          }
+         }
+        },
+        "themedPalette": {
+         "darkThemePalette": {
+          "additiveBackground": 728843721,
+          "baseBackground": 4278911516,
+          "cardOutline": 175195593,
+          "collectionStack": 4283120238,
+          "directionalLightStopPrimary": 4279765558,
+          "directionalLightStopSecondary": 4278911516,
+          "disabledContainer": 435548415,
+          "dropShadow": 426853833,
+          "filledContainer": 4292332274,
+          "filledHoverLight": 4293452026,
+          "filledStateLayer": 4290555101,
+          "filledTouchLight": 4294308095,
+          "invertedBackground": 4288511203,
+          "keyLight": 4281935965,
+          "onDisabledContainer": 1727394047,
+          "onFilledContainer": 4278517775,
+          "onOverlayDisabledContainer": 2583032063,
+          "onOverlayFilledContainer": 4278517775,
+          "outline": 1071106802,
+          "outlineInverse": 858199627,
+          "outlineRim": 869780210,
+          "outlineRimInverse": 1291186431,
+          "overlayBackground": 3424127542,
+          "overlayDisabledContainer": 869780210,
+          "overlayFilledContainer": 4292332274,
+          "overlayFilledHoverLight": 4293452026,
+          "overlayFilledStateLayer": 4290555101,
+          "overlayFilledTouchLight": 4294308095,
+          "overlayOutline": 871756031,
+          "overlayOutlineRim": 869780210,
+          "overlayPrimary": 4294308095,
+          "overlaySolidRim": 4294308095,
+          "overlaySolidWash": 4293452026,
+          "overlayTextPrimary": 4294308095,
+          "overlayTonalContainer": 2582175994,
+          "overlayTonalHoverLight": 1290330362,
+          "overlayTonalRim": 435548415,
+          "overlayTonalStateLayer": 435548415,
+          "overlayTonalTouchLight": 1290330362,
+          "overlayTonalWash": 435548415,
+          "primary": 4294308095,
+          "raisedBackground": 4279765558,
+          "solidBackground": 4288449472,
+          "solidBackgroundInverse": 4280751691,
+          "solidRim": 4294308095,
+          "solidRimInverse": 869780210,
+          "solidWash": 4293452026,
+          "solidWashInverse": 4283120238,
+          "temporaryOutline": 869780210,
+          "textDisabled": 2144848626,
+          "textPrimary": 4293452026,
+          "textPrimaryInverse": 4278911516,
+          "textSecondary": 4290555101,
+          "tonalBackground": 433572594,
+          "tonalBackgroundInverse": 865897408,
+          "tonalContainer": 433572594,
+          "tonalHoverLight": 652796154,
+          "tonalRim": 217444607,
+          "tonalRimInverse": 868003037,
+          "tonalStateLayer": 435548415,
+          "tonalTouchLight": 1072226554,
+          "tonalWash": 215468786,
+          "tonalWashInverse": 871756031
+         },
+         "lightThemePalette": {
+          "additiveBackground": 561071561,
+          "baseBackground": 4294308095,
+          "cardOutline": 175195593,
+          "collectionStack": 4288449472,
+          "directionalLightStopPrimary": 4293452026,
+          "directionalLightStopSecondary": 4294308095,
+          "disabledContainer": 419758095,
+          "dropShadow": 426853833,
+          "filledContainer": 4278911516,
+          "filledHoverLight": 4281935965,
+          "filledStateLayer": 4279765558,
+          "filledTouchLight": 4283120238,
+          "invertedBackground": 4282390927,
+          "keyLight": 4290555101,
+          "onDisabledContainer": 1711603727,
+          "onFilledContainer": 4294308095,
+          "onOverlayDisabledContainer": 2583032063,
+          "onOverlayFilledContainer": 4278517775,
+          "outline": 858199627,
+          "outlineInverse": 870899962,
+          "outlineRim": 1277630027,
+          "outlineRimInverse": 653652223,
+          "overlayBackground": 3424127542,
+          "overlayDisabledContainer": 869780210,
+          "overlayFilledContainer": 4292332274,
+          "overlayFilledHoverLight": 4293452026,
+          "overlayFilledStateLayer": 4290555101,
+          "overlayFilledTouchLight": 4294308095,
+          "overlayOutline": 871756031,
+          "overlayOutlineRim": 869780210,
+          "overlayPrimary": 4294308095,
+          "overlaySolidRim": 4294308095,
+          "overlaySolidWash": 4293452026,
+          "overlayTextPrimary": 4294308095,
+          "overlayTonalContainer": 2582175994,
+          "overlayTonalHoverLight": 1290330362,
+          "overlayTonalRim": 435548415,
+          "overlayTonalStateLayer": 435548415,
+          "overlayTonalTouchLight": 1290330362,
+          "overlayTonalWash": 435548415,
+          "primary": 4278517775,
+          "raisedBackground": 4294308095,
+          "solidBackground": 4280751691,
+          "solidBackgroundInverse": 4288449472,
+          "solidRim": 4279765558,
+          "solidRimInverse": 2145968378,
+          "solidWash": 4280751691,
+          "solidWashInverse": 4292332274,
+          "temporaryOutline": 858199627,
+          "textDisabled": 2133268043,
+          "textPrimary": 4279765558,
+          "textPrimaryInverse": 4294308095,
+          "textSecondary": 4283120238,
+          "tonalBackground": 865897408,
+          "tonalBackgroundInverse": 433572594,
+          "tonalContainer": 639109686,
+          "tonalHoverLight": 3437814010,
+          "tonalRim": 201654287,
+          "tonalRimInverse": 652796154,
+          "tonalStateLayer": 419758095,
+          "tonalTouchLight": 4294308095,
+          "tonalWash": 2583032063,
+          "tonalWashInverse": 653652223
+         }
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "contentId": "Cwkej79U3ek",
+        "contentImage": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "height": 94,
+             "url": "https://i.ytimg.com/vi/Cwkej79U3ek/hqdefault.jpg",
+             "width": 168
+            },
+            {
+             "height": 188,
+             "url": "https://i.ytimg.com/vi/Cwkej79U3ek/hqdefault.jpg",
+             "width": 336
+            }
+           ]
+          },
+          "overlays": [
+           {
+            "thumbnailBottomOverlayViewModel": {
+             "badges": [
+              {
+               "thumbnailBadgeViewModel": {
+                "animatedText": "Now playing",
+                "animationActivationEntityKey": "Eh8veW91dHViZS9hcHAvd2F0Y2gvcGxheWVyX3N0YXRlIMMCKAE%3D",
+                "animationActivationEntitySelectorType": "THUMBNAIL_BADGE_ANIMATION_ENTITY_SELECTOR_TYPE_PLAYER_STATE",
+                "animationActivationTargetId": "Cwkej79U3ek",
+                "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                "icon": {
+                 "sources": [
+                  {
+                   "clientResource": {
+                    "imageName": "MUSIC"
+                   }
+                  }
+                 ]
+                },
+                "inlinePlaybackBadgeData": {
+                 "replicateAsTimestamp": true
+                },
+                "text": "4:27"
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "image": {
+           "decoratedAvatarViewModel": {
+            "a11yLabel": "Go to channel Vanessa Carlton",
+            "avatar": {
+             "avatarViewModel": {
+              "avatarImageSize": "AVATAR_SIZE_M",
+              "image": {
+               "sources": [
+                {
+                 "height": 68,
+                 "url": "https://yt3.ggpht.com/pNdeAyhA2jb9iyTasFHtb5wq8zlz4o9R-ceq3zhn5ZnXFclHYnmZkcKoJ0xI90s1xjHosAGC=s88-c-k-c0x00ffffff-no-rj",
+                 "width": 68
+                }
+               ]
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "delimiter": " ",
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "Vanessa Carlton"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "accessibilityLabel": "520 million views",
+                "leadingIcon": {
+                 "height": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 },
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "width": 12
+                },
+                "text": {
+                 "content": "520M"
+                }
+               },
+               {
+                "accessibilityLabel": "17 years ago",
+                "text": {
+                 "content": "17y ago"
+                }
+               }
+              ]
+             }
+            ]
+           }
+          },
+          "title": {
+           "content": "Vanessa Carlton - A Thousand Miles"
+          }
+         }
+        },
+        "themedPalette": {
+         "darkThemePalette": {
+          "additiveBackground": 725987529,
+          "baseBackground": 4278327068,
+          "cardOutline": 172339401,
+          "collectionStack": 4282016878,
+          "directionalLightStopPrimary": 4278857014,
+          "directionalLightStopSecondary": 4278327068,
+          "disabledContainer": 435223807,
+          "dropShadow": 423997641,
+          "filledContainer": 4291488498,
+          "filledHoverLight": 4292933114,
+          "filledStateLayer": 4289516509,
+          "filledTouchLight": 4293983487,
+          "invertedBackground": 4286370019,
+          "keyLight": 4280832861,
+          "onDisabledContainer": 1727069439,
+          "onFilledContainer": 4278193167,
+          "onOverlayDisabledContainer": 2582707455,
+          "onOverlayFilledContainer": 4278193167,
+          "outline": 1070263026,
+          "outlineInverse": 857096523,
+          "outlineRim": 868936434,
+          "outlineRimInverse": 1290861823,
+          "overlayBackground": 3423218998,
+          "overlayDisabledContainer": 868936434,
+          "overlayFilledContainer": 4291488498,
+          "overlayFilledHoverLight": 4292933114,
+          "overlayFilledStateLayer": 4289516509,
+          "overlayFilledTouchLight": 4293983487,
+          "overlayOutline": 871431423,
+          "overlayOutlineRim": 868936434,
+          "overlayPrimary": 4293983487,
+          "overlaySolidRim": 4293983487,
+          "overlaySolidWash": 4292933114,
+          "overlayTextPrimary": 4293983487,
+          "overlayTonalContainer": 2581657082,
+          "overlayTonalHoverLight": 1289811450,
+          "overlayTonalRim": 435223807,
+          "overlayTonalStateLayer": 435223807,
+          "overlayTonalTouchLight": 1289811450,
+          "overlayTonalWash": 435223807,
+          "primary": 4293983487,
+          "raisedBackground": 4278857014,
+          "solidBackground": 4287346368,
+          "solidBackgroundInverse": 4279648587,
+          "solidRim": 4293983487,
+          "solidRimInverse": 868936434,
+          "solidWash": 4292933114,
+          "solidWashInverse": 4282016878,
+          "temporaryOutline": 868936434,
+          "textDisabled": 2144004850,
+          "textPrimary": 4292933114,
+          "textPrimaryInverse": 4278327068,
+          "textSecondary": 4289516509,
+          "tonalBackground": 432728818,
+          "tonalBackgroundInverse": 864794304,
+          "tonalContainer": 432728818,
+          "tonalHoverLight": 652277242,
+          "tonalRim": 217119999,
+          "tonalRimInverse": 866964445,
+          "tonalStateLayer": 435223807,
+          "tonalTouchLight": 1071707642,
+          "tonalWash": 214625010,
+          "tonalWashInverse": 871431423
+         },
+         "lightThemePalette": {
+          "additiveBackground": 558215369,
+          "baseBackground": 4293983487,
+          "cardOutline": 172339401,
+          "collectionStack": 4287346368,
+          "directionalLightStopPrimary": 4292933114,
+          "directionalLightStopSecondary": 4293983487,
+          "disabledContainer": 419433487,
+          "dropShadow": 423997641,
+          "filledContainer": 4278327068,
+          "filledHoverLight": 4280832861,
+          "filledStateLayer": 4278857014,
+          "filledTouchLight": 4282016878,
+          "invertedBackground": 4279859343,
+          "keyLight": 4289516509,
+          "onDisabledContainer": 1711279119,
+          "onFilledContainer": 4293983487,
+          "onOverlayDisabledContainer": 2582707455,
+          "onOverlayFilledContainer": 4278193167,
+          "outline": 857096523,
+          "outlineInverse": 870381050,
+          "outlineRim": 1276526923,
+          "outlineRimInverse": 653327615,
+          "overlayBackground": 3423218998,
+          "overlayDisabledContainer": 868936434,
+          "overlayFilledContainer": 4291488498,
+          "overlayFilledHoverLight": 4292933114,
+          "overlayFilledStateLayer": 4289516509,
+          "overlayFilledTouchLight": 4293983487,
+          "overlayOutline": 871431423,
+          "overlayOutlineRim": 868936434,
+          "overlayPrimary": 4293983487,
+          "overlaySolidRim": 4293983487,
+          "overlaySolidWash": 4292933114,
+          "overlayTextPrimary": 4293983487,
+          "overlayTonalContainer": 2581657082,
+          "overlayTonalHoverLight": 1289811450,
+          "overlayTonalRim": 435223807,
+          "overlayTonalStateLayer": 435223807,
+          "overlayTonalTouchLight": 1289811450,
+          "overlayTonalWash": 435223807,
+          "primary": 4278193167,
+          "raisedBackground": 4293983487,
+          "solidBackground": 4279648587,
+          "solidBackgroundInverse": 4287346368,
+          "solidRim": 4278857014,
+          "solidRimInverse": 2145449466,
+          "solidWash": 4279648587,
+          "solidWashInverse": 4291488498,
+          "temporaryOutline": 857096523,
+          "textDisabled": 2132164939,
+          "textPrimary": 4278857014,
+          "textPrimaryInverse": 4293983487,
+          "textSecondary": 4282016878,
+          "tonalBackground": 864794304,
+          "tonalBackgroundInverse": 432728818,
+          "tonalContainer": 638201142,
+          "tonalHoverLight": 3437295098,
+          "tonalRim": 201329679,
+          "tonalRimInverse": 652277242,
+          "tonalStateLayer": 419433487,
+          "tonalTouchLight": 4293983487,
+          "tonalWash": 2582707455,
+          "tonalWashInverse": 653327615
+         }
+        }
+       }
+      }
+     ],
+     "targetId": "watch-next-feed"
+    }
+   }
+  }
+ },
+ "currentVideoEndpoint": {
+  "watchEndpoint": {
+   "videoId": "dQw4w9WgXcQ"
+  }
+ },
+ "onResponseReceivedEndpoints": [
+  {
+   "loadMarkersCommand": {
+    "entityKeys": [
+     "EgpIRUFUU0VFS0VSIJICKAE%3D"
+    ],
+    "visibleOnLoadKeys": [
+     "EgpIRUFUU0VFS0VSIJICKAE%3D"
+    ]
+   }
+  }
+ ],
+ "pageVisualEffects": [
+  {
+   "cinematicContainerRenderer": {
+    "config": {
+     "animationConfig": {
+      "crossfadeDurationMs": 5000,
+      "crossfadeStartOffset": 1,
+      "maxFrameRate": 30,
+      "minImageUpdateIntervalMs": 5000
+     },
+     "applyClientImageBlur": true,
+     "blurStrength": 5,
+     "bottomColorSourceHeightMultiplier": 0.67,
+     "colorSourceHeightMultiplier": 2,
+     "colorSourceSizeMultiplier": 2.5,
+     "colorSourceWidthMultiplier": 1.5,
+     "darkThemeBackgroundColor": 4278190080,
+     "enableInLightTheme": true,
+     "lightThemeBackgroundColor": 4278190080,
+     "maxBottomColorSourceHeight": 260,
+     "watchFullscreenConfig": {
+      "colorSourceHeightMultiplier": 2,
+      "colorSourceWidthMultiplier": 2,
+      "flatScrimColor": 2566914048,
+      "scrimHeightMultiplier": 2.5,
+      "scrimWidthMultiplier": 2.5
+     }
+    },
+    "gradientColorConfig": [
+     {
+      "darkThemeColor": 2566914048,
+      "startLocation": 0
+     },
+     {
+      "darkThemeColor": 2130706432
+     },
+     {
+      "darkThemeColor": 4278190080,
+      "startLocation": 1
+     }
+    ],
+    "presentationStyle": "CINEMATIC_CONTAINER_PRESENTATION_STYLE_DYNAMIC_BLURRED"
+   }
+  }
+ ]
+}

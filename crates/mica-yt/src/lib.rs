@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod extractor;
+pub mod feed;
 pub mod hls;
 pub mod innertube;
 
