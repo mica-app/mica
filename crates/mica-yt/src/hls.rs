@@ -151,6 +151,14 @@ fn uri_attr_ok(a: &[(&str, &str)]) -> bool {
     get(a, "URI").is_none_or(media_url_allowed)
 }
 
+/// Master-playlist tags that never carry a URI and may pass through unchanged.
+const SAFE_TAGS: &[&str] = &[
+    "#EXTM3U",
+    "#EXT-X-VERSION",
+    "#EXT-X-INDEPENDENT-SEGMENTS",
+    "#EXT-X-START",
+];
+
 enum Entry<'a> {
     Variant {
         line: &'a str,
@@ -235,8 +243,16 @@ pub fn filter(master: &str, cap: Cap) -> Result<Filtered, YtError> {
             } else {
                 dropped_unsafe += 1;
             }
-        } else if l.starts_with("#EXT") {
+        } else if SAFE_TAGS
+            .iter()
+            .any(|t| l == *t || l.starts_with(&format!("{t}:")))
+        {
+            // Only tags known to carry no URI pass through. Anything else (content steering,
+            // EXT-X-DEFINE imports, future URI-bearing tags) could make AVPlayer contact a
+            // host outside the allowlist, so it is dropped.
             entries.push(Entry::Other(l));
+        } else if l.starts_with("#EXT") {
+            dropped_unsafe += 1;
         } else if !l.starts_with('#') {
             // A URI with no STREAM-INF before it.
             dropped_unsafe += 1;
@@ -424,4 +440,19 @@ fn strip_attr(line: &str, key: &str) -> String {
 /// android_vr covers, so this only matters if visionos stops working.
 pub fn synthesize(_video: &Format, _audio: &Format) -> Result<String, YtError> {
     Err(YtError::Unimplemented("hls::synthesize"))
+}
+
+#[cfg(test)]
+mod tag_allowlist_tests {
+    use super::*;
+
+    #[test]
+    fn uri_bearing_unknown_tags_are_dropped() {
+        let m = "#EXTM3U\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-CONTENT-STEERING:SERVER-URI=\"https://evil.example/s\"\n#EXT-X-DEFINE:IMPORT=\"x\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.4D401E,mp4a.40.2\",RESOLUTION=640x360,FRAME-RATE=30\nhttps://rr1---sn-x.googlevideo.com/v.m3u8\n";
+        let f = filter(m, Cap::new(1080)).unwrap();
+        assert!(!f.text.contains("CONTENT-STEERING"));
+        assert!(!f.text.contains("EXT-X-DEFINE"));
+        assert!(f.text.contains("#EXT-X-INDEPENDENT-SEGMENTS"));
+        assert!(f.text.contains("googlevideo.com/v.m3u8"));
+    }
 }

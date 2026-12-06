@@ -772,6 +772,10 @@ impl Innertube {
             .send()
             .await
             .map_err(YtError::from_reqwest)?;
+        // Redirects may only end on another googlevideo media host, never on a page host.
+        if !(self.loopback && is_loopback(resp.url())) && !media_url_allowed(resp.url().as_str()) {
+            return Err(YtError::UntrustedUrl);
+        }
         match resp.status().as_u16() {
             200..=299 => {}
             429 => return Err(YtError::RateLimited),

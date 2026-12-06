@@ -69,7 +69,7 @@ Six crates. Every crate except `mica-app` and `mica-media` builds and tests with
 
 ```
 mica/
-  Cargo.toml            workspace, shared deps, [profile.release] lto="fat", codegen-units=1, opt-level="z", panic="abort", strip=true
+  Cargo.toml            workspace, shared deps, [profile.release] lto="fat", codegen-units=1, opt-level="z", panic="unwind", strip=true
   design/tokens.json    generated from DESIGN.md in Phase 1, the single source for colours, type and space
   crates/
     mica-core/          runtime, HTTP, rate limits, commands, settings, add-ons, downloads queue
@@ -497,7 +497,7 @@ Not requested: camera, microphone, contacts, location, Apple Events, JIT (`cs.al
 4. If the old key is compromised: ship N as above immediately, then revoke by never signing with it again; code signing (unchanged self-signed certificate) is the second check that stops a forged update.
 *Acceptance:* a dry run on a test appcast with two local builds proves 1–3 before the first public release.
 
-**Rust panics abort the app.** Release builds use `panic = "abort"` (§17), so a deliberate `panic!`, `unwrap` or `expect` in library code ends the whole process. Library code returns typed errors; `unwrap`/`expect` are allowed only on values proven infallible at that line, with a comment saying why (e.g. a `json!` literal's object), and never on network, file or FFI results.
+**Panics are bugs, not error handling.** Release builds use `panic = "unwind"` (§17, decided 2026-12-06) so Objective-C exceptions can be caught. Library code still returns typed errors; `unwrap`/`expect` are allowed only on values proven infallible at that line, with a comment saying why, and never on network, file or FFI results.
 
 **Dependency policy:** `cargo deny` (licences allowlist compatible with GPL-3.0: MIT, Apache-2.0, BSD, Zlib, ISC, MPL-2.0, GPL-3.0, Unicode, OFL for fonts; bans duplicate major versions where avoidable; sources only crates.io), `cargo audit` on every PR and nightly, `Cargo.lock` committed, new dependencies need a line in `docs/dependencies.md` saying why. Mica depends on rquickjs directly (0.15, 2026-11-27) rather than on rustypipe, which pins 0.9.
 
@@ -611,8 +611,8 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 
 ## 17. Crash handling
 
-- **Rust panics:** `panic = "abort"` in release builds, so a panic never unwinds across an Objective-C frame. A panic hook runs first and appends the message, thread name and a short backtrace (`std::backtrace`, symbol names only) to `error_log` and to `Library/Logs/Mica/crash.log`, then aborts. Debug builds keep unwinding for tests. Because of this, a panic is never used as error handling: see "Rust panics abort the app" in §11.
-- **Objective-C exceptions:** AppKit and AVFoundation can raise `NSException`, and an exception unwinding into Rust is undefined behaviour. Calls that are documented to throw (KVO setup, `AVAssetWriter` inputs, `NSKeyedUnarchiver`, collection-view batch updates) go through `objc2::exception::catch` (objc2's `catch` feature) at the FFI boundary. A caught exception becomes a Rust `Err`, which is logged and shown as the relevant error state. **Conflict found 2026-12-06:** objc2 0.6.5 documents that `catch` cannot catch an exception when the Rust code is built with `panic = "abort"` (the exception has to unwind through Rust frames), which is the release profile. Until the owner picks one, code must not rely on `catch`: every call with a documented exception precondition checks it first (the mux checks `canAddInput`, `canAddTrackAssociationWithTrackOfInput`, `isReadyForMoreMediaData`, writer status before `cancelWriting`, and starts the session once). Options: (a) keep `panic = "abort"` and precondition checks only; (b) `panic = "unwind"` in release (bigger binary, measure) so `catch` works. **Open decision**, tracked in `docs/review-followups.md`.
+- **Rust panics:** release builds use `panic = "unwind"` (decided 2026-12-06; costs about 0.25 MB on the probe binary, 1,223,328 → 1,472,176 bytes). A panic hook appends the message, thread name and a short backtrace to `error_log` and `Library/Logs/Mica/crash.log`. A panic must never unwind into an Objective-C frame: every Rust function that Objective-C calls back into (`define_class!` methods, blocks passed to AppKit/AVFoundation, dispatch callbacks) wraps its body in `std::panic::catch_unwind`, logs, and aborts the process on a caught panic (so behaviour matches abort, without undefined behaviour).
+- **Objective-C exceptions:** AppKit and AVFoundation can raise `NSException`, and an exception unwinding into Rust is undefined behaviour unless caught. Calls documented to throw (KVO setup, `AVAssetWriter` inputs, `NSKeyedUnarchiver`, collection-view batch updates) go through `objc2::exception::catch` (feature `exception`) at the FFI boundary; a caught exception becomes a Rust `Err`, logged and shown as the relevant error state. Precondition checks stay as a first line of defence. Verified 2026-12-06: `crates/mica-media/src/lib.rs` test `objc_exception_becomes_err` passes in debug and release.
 - **Hangs:** a main-thread watchdog on the runtime pings the main queue every 2 s. Three missed pings write a "main thread stalled" entry with the current route.
 - **Reports:** no crash uploader (no telemetry). macOS writes its own `.ips` reports to `~/Library/Logs/DiagnosticReports/` (Mica-*.ips). Help → "Report a problem" opens that folder and the error log, and "Copy for bug report" bundles the last 50 log rows with the app and macOS versions. The GitHub issue template asks for the `.ips` file. Release builds keep a `.dSYM` per version, attached to the GitHub Release, so the maintainers can symbolicate.
 

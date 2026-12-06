@@ -908,23 +908,25 @@ impl Mux {
     }
 }
 
+unsafe extern "C" {
+    fn arc4random_buf(buf: *mut std::ffi::c_void, nbytes: usize);
+}
+
 /// A hidden sibling of `out` with a random suffix that does not exist yet. AVAssetWriter
 /// refuses to write over an existing file, so a name taken between this check and the
 /// writer's open makes the join fail rather than clobber it.
 fn temp_path(out: &Path) -> Result<PathBuf> {
-    use std::hash::{BuildHasher, Hasher};
     let name = out
         .file_name()
         .ok_or_else(|| Error::Invalid("output has no file name".into()))?
         .to_string_lossy();
     for _ in 0..8 {
-        // RandomState is seeded from the OS RNG per process; mixing in the time and pid
-        // keeps names unpredictable without another dependency.
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        h.write_u128(now.map_or(0, |d| d.as_nanos()));
-        h.write_u32(std::process::id());
-        let p = out.with_file_name(format!(".{name}.{:016x}.mica-part", h.finish()));
+        // 128 bits from the system CSPRNG (arc4random_buf never fails on macOS).
+        let mut r = [0u8; 16];
+        // SAFETY: r is a valid writable buffer of exactly r.len() bytes.
+        unsafe { arc4random_buf(r.as_mut_ptr().cast(), r.len()) };
+        let hex: String = r.iter().map(|b| format!("{b:02x}")).collect();
+        let p = out.with_file_name(format!(".{name}.{hex}.mica-part"));
         match std::fs::symlink_metadata(&p) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(p),
             Err(e) => return Err(e.into()),

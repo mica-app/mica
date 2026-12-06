@@ -12,5 +12,7 @@ license = "GPL-3.0-or-later"
 lto = "fat"
 codegen-units = 1
 opt-level = "z"
-panic = "abort"
+# Unwind (not abort) so objc2::exception::catch can turn Objective-C exceptions at the
+# FFI boundary into errors instead of crashing Mica (technical plan §17, decided 2026-12-06).
+panic = "unwind"
 strip = true
