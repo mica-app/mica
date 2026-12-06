@@ -22,5 +22,5 @@ No stalls in any run. Bare harness idle ≈ 10–11 MB.
 
 ## Implications
 1. Forward buffer is a direct memory lever (~1 MB per second at 1080p). Default 2–3 s with adaptive growth on stalls.
-2. The 720p30 ≤ 45 MB gate is not achievable even without UI; needs an owner decision (proposal: ~60 MB) once the Rust spike measures the real app.
+2. The 720p30 ≤ 45 MB gate is not achievable even without UI; owner raised it to 60 MB on 2026-12-06 after the Rust spike measured 51–53 MB.
 3. 1080p30 ≤ 90 MB passes only with a small buffer and only if Mica's UI adds little while playing (evict Home, image cache).

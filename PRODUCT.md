@@ -39,7 +39,7 @@ The only native macOS YouTube client built for near-zero RAM, with no account, n
 ## Capabilities and Constraints
 
 - Version 1.0 scope: 35 features plus a reliability layer, listed in the plan doc's Feature set.
-- RAM budgets are release gates: about 35 MB idle, 90 MB or less playing 1080p60, 45 MB at 720p30, 25 MB audio-only.
+- RAM budgets are release gates: about 35 MB idle, 90 MB or less playing 1080p60, 60 MB at 720p30, 25 MB audio-only.
 - Playback tops out at 1080p60 (H.264 HLS); 4K only for downloads where possible.
 - No account in 1.0. iCloud sync and an optional Connect YouTube account come in 1.1.
 - Customization covers look, layout and behaviour. Automation rules are not a 1.0 goal.
