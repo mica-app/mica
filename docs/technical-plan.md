@@ -22,7 +22,7 @@ An independent review found errors in the first draft. The owner then settled ev
 
 **Owner decisions (2026-12-06)**, recorded in §20:
 
-1. Default quality is **1080p30** and the 90 MB playing gate stays. 1080p60 stays selectable in the quality menu and is measured but not gated.
+1. Default quality is **1080p30** and the playing gate (now 100 MB) stays. 1080p60 stays selectable in the quality menu and is measured but not gated.
 2. **No Apple Developer account, ever.** Mica uses one permanent self-signed certificate for the life of the app, and there is no path to switch to a Developer ID later. The download page explains the first-open approval (§13).
 3. **Welcome film stays in 1.0.** Its memory is transient and released afterwards, and it is tested (§12).
 4. **Cut from 1.0:** mini player, saved setups, and automatic PiP. The manual PiP button stays.
@@ -42,11 +42,11 @@ Mica 1.0 ships on **2027-01-19** for Apple Silicon Macs on macOS 14 or later, wi
 
 | Gate | Budget | How it is measured |
 | --- | --- | --- |
-| RAM idle | about 35 MB | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
-| RAM playing 1080p30 (default quality) | ≤ 90 MB | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
+| RAM idle | about 40 MB (raised from 35, owner 2026-12-06) | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
+| RAM playing 1080p30 (default quality) | ≤ 100 MB (raised from 90, owner 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
 | RAM playing 1080p60 | Measured and reported, **not gated** | Same method; selectable in the quality menu |
-| RAM playing 720p30 | ≤ 60 MB (raised from 45 by the owner, 2026-12-06: measured 51–53 MB) | Same method |
-| RAM audio only | ≤ 25 MB | Same method (no decoder process should spawn) |
+| RAM playing 720p30 | ≤ 65 MB (raised from 45 by the owner, 2026-12-06: measured 51–53 MB) | Same method |
+| RAM audio only | ≤ 30 MB (raised from 25, owner 2026-12-06) | Same method (no decoder process should spawn) |
 | Download size | `.dmg` ≤ 15 MB | Bytes of the signed `.dmg` |
 | Cold start | < 0.5 s | Process start to first committed frame of Home with a warm database |
 | Contrast | ≥ 4.5 : 1 | `ink` and `mute` on `bg` and `soft`, all six palettes, from `design/tokens.json` |
@@ -59,7 +59,7 @@ Baseline from 2026-12-06 (Apple M4, local H.264 files, `measure.sh`): AVPlayer u
 
 At 1080p60 the decoder alone is 70 MB, which leaves about **20 MB** for the whole app. The app's own share has to cover its baseline, a 6–11 MB HLS buffer, the Watch page UI and whatever Home left behind. That only fits if entering Watch evicts the image cache and releases back-stack controllers (§9), and even then it is unproven.
 
-**Decided (owner, 2026-12-06):** the default quality is **1080p30** (HLS itag 270 or similar, **unverified** in the master), and the ≤ 90 MB playing gate applies to it. 1080p60 stays selectable in the quality menu, and the harness measures and reports it, but no gate applies. The 720p30 and audio-only gates are unchanged. Spike 1 still has to show that 1080p30 fits, because the 2026-12-06 run did not measure 1080p30.
+**Decided (owner, 2026-12-06):** the default quality is **1080p30** (HLS itag 270 or similar, **unverified** in the master), and the ≤ 100 MB playing gate applies to it. 1080p60 stays selectable in the quality menu, and the harness measures and reports it, but no gate applies. The 720p30 and audio-only gates are unchanged. Spike 1 still has to show that 1080p30 fits, because the 2026-12-06 run did not measure 1080p30.
 
 ---
 
@@ -433,9 +433,9 @@ Leaving Watch (no mini player in 1.0, so playback stops unless PiP is open): rem
 
 | Screen | Budget | Main cost |
 | --- | --- | --- |
-| Home / Subscriptions / Search idle | 35 MB | Visible thumbnails (≤ 12 MB cap; about 10 MB for a full Retina Home at 1.5×) |
-| Watch, playing 1080p30 (default) | 90 MB total with decoder (gated); 1080p60 measured, not gated | Decoder (70 MB at 1080p60, lower at 30 fps, to be measured); HLS buffer 6–11 MB; Up next thumbnails at 168 pt wide; image cache emptied on entry |
-| Watch, audio only | 25 MB | Buffer, one artwork image |
+| Home / Subscriptions / Search idle | 40 MB | Visible thumbnails (≤ 12 MB cap; about 10 MB for a full Retina Home at 1.5×) |
+| Watch, playing 1080p30 (default) | 100 MB total with decoder (gated); 1080p60 measured, not gated | Decoder (70 MB at 1080p60, lower at 30 fps, to be measured); HLS buffer 6–11 MB; Up next thumbnails at 168 pt wide; image cache emptied on entry |
+| Watch, audio only | 30 MB | Buffer, one artwork image |
 | History, Downloads | 30 MB | Text and small thumbnails |
 | Settings window open (on top of idle) | +5 MB | Text, 8 icon tiles; freed when closed |
 | Welcome film | 60 MB, released fully on finish | Core Animation layers, 1 MB music decoded in a streamed `AVAudioPlayer` |
@@ -568,7 +568,7 @@ The film window follows the focus-trap rule in §4.
 
 | # | Spike | Pass | Fail → |
 | --- | --- | --- | --- |
-| 1 | **HLS playback within budget.** Rust binary with objc2 in a **full-screen window on a Retina display with a populated Home in the back stack**. It plays a real YouTube `web_safari` HLS master, filtered to H.264 via the resource loader. On entering Watch the image cache is evicted and back-stack controllers released. Measure with the gate harness at 1080p30, 1080p60 (report only), 720p30 and audio only. Try forward buffers of 5, 10 and 20 s, and thumbnail decode at 1×, 1.5× and 2× | 1080p30 ≤ 90 MB peak over 60 s with no stalls on a 50 Mbps link; 720p30 ≤ 60 MB; audio only ≤ 25 MB and no decoder process; footprint back to the idle budget within 10 s of leaving Watch; Home at 1.5× decode within the 35 MB idle budget | Lower the buffer; drop resource-loader filtering and use `preferredMaximumResolution` only; if still over, report the numbers to the owner before Phase 2 |
+| 1 | **HLS playback within budget.** Rust binary with objc2 in a **full-screen window on a Retina display with a populated Home in the back stack**. It plays a real YouTube `web_safari` HLS master, filtered to H.264 via the resource loader. On entering Watch the image cache is evicted and back-stack controllers released. Measure with the gate harness at 1080p30, 1080p60 (report only), 720p30 and audio only. Try forward buffers of 5, 10 and 20 s, and thumbnail decode at 1×, 1.5× and 2× | 1080p30 ≤ 100 MB peak over 60 s with no stalls on a 50 Mbps link; 720p30 ≤ 65 MB; audio only ≤ 30 MB and no decoder process; footprint back to the idle budget within 10 s of leaving Watch; Home at 1.5× decode within the 40 MB idle budget | Lower the buffer; drop resource-loader filtering and use `preferredMaximumResolution` only; if still over, report the numbers to the owner before Phase 2 |
 | 2 | **objc2 coverage for AVKit, PiP, Now Playing.** Covers: manual `AVPictureInPictureController` on our `AVPlayerLayer`; `MPRemoteCommandCenter` + media keys; `AVRoutePickerView` + AirPlay of a resource-loader item; `MTAudioProcessingTap` on a **local file** (for volume boost on downloads); boundary observers from Rust blocks; `canPlayFastForward` on real YouTube HLS | All work from Rust with no Swift/ObjC shim, or with a shim under 200 lines | Write the missing parts as a small ObjC file compiled by `cc` in `mica-media/build.rs`; document which APIs |
 | 3 | **Own Innertube client + JS strategy** (start of the extraction track). Covers: `mica-yt::innertube` with the `web_safari` and `android_vr` player calls and search, forked from rustypipe where it still works; deobfuscation forked onto rquickjs 0.15; fixtures recorded for every error class; QuickJS peak measured | 20 canary videos play via route 1 or 2; search works; deobfuscation peak ≤ 16 MB and released; fixtures for all `YtError` variants | Narrow 1.0 to what passes and report to the orchestrator; never re-add a rustypipe crate dependency as a shortcut |
 | 4 | **AVFoundation MP4 mux with metadata.** Join itag 299 + 140 parts into MP4 with title, artist, date, artwork, chapters, `tx3g` subtitles; join AV1 4K into MP4; check playback in QuickTime and IINA/VLC | MP4 opens everywhere with metadata and artwork; chapters visible in QuickTime; join of a 1 h video under 10 s and under 40 MB extra RAM. 4K is **best effort** and not a pass condition | Chapters → `.m4v`; subtitles → sidecar `.srt` only; 4K hidden in the quality menu until it works |
@@ -643,7 +643,7 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 
 | Topic | Decision | Where |
 | --- | --- | --- |
-| Default quality and RAM gate | 1080p30 default, gated at ≤ 90 MB; 1080p60 selectable, measured, not gated | §1, §7, §9, §14 |
+| Default quality and RAM gate | 1080p30 default, gated at ≤ 100 MB; 1080p60 selectable, measured, not gated | §1, §7, §9, §14 |
 | Apple Developer account | Never; one permanent self-signed certificate for the life of the app; the download page, `.dmg` and welcome setup explain first-open approval | §5, §13, §15 |
 | Welcome film | Kept in 1.0; memory is transient and released after setup; tested per §12 | §4, §12 |
 | Mini player | Cut from 1.0 | §4, §7 |
