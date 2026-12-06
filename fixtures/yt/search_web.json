@@ -52,7 +52,19 @@
               "text": "Lofi Girl"
              }
             ]
-           }
+           },
+           "badges": [
+            {
+             "metadataBadgeRenderer": {
+              "icon": {
+               "iconType": "LIVE"
+              },
+              "style": "BADGE_STYLE_TYPE_LIVE_NOW",
+              "label": "LIVE",
+              "trackingParams": ""
+             }
+            }
+           ]
           }
          },
          {

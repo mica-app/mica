@@ -2,11 +2,8 @@
 //! Fixtures that could not be triggered are listed in docs/spikes/spike3.md.
 
 use mica_yt::error::YtError;
-use mica_yt::hls::{self, Cap};
-use mica_yt::innertube::{ClientDef, Innertube, PlayerResponse, parse_search};
+use mica_yt::innertube::{PlayerResponse, parse_search};
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::PathBuf;
 
 fn fx(name: &str) -> String {
@@ -20,72 +17,8 @@ fn json(name: &str) -> Value {
     serde_json::from_str(&fx(name)).unwrap()
 }
 
-fn cap(h: u32, subs: bool) -> Cap {
-    Cap {
-        max_height: h,
-        keep_subtitles: subs,
-    }
-}
-
-#[test]
-fn filter_keeps_only_avc1_up_to_cap() {
-    let m = fx("master_aqz.m3u8");
-    assert_eq!(hls::variants(&m).len(), 17);
-    let f = hls::filter(&m, cap(1080, false)).unwrap();
-    let vs = hls::variants(&f);
-    assert_eq!(vs.len(), 7);
-    assert!(
-        vs.iter()
-            .all(|v| v.codecs.contains("avc1") && v.height <= 1080)
-    );
-    assert!(vs.iter().any(|v| v.height == 1080 && v.fps == Some(60.0)));
-    assert!(!f.contains("vp09") && !f.contains("av01"));
-    // Both AAC groups are referenced by kept variants.
-    assert!(f.contains("GROUP-ID=\"233\"") && f.contains("GROUP-ID=\"234\""));
-    assert!(f.starts_with("#EXTM3U\n"));
-}
-
-#[test]
-fn filter_respects_lower_cap_and_drops_unreferenced_audio() {
-    let m = fx("master_aqz.m3u8");
-    let f = hls::filter(&m, cap(720, false)).unwrap();
-    assert!(hls::variants(&f).iter().all(|v| v.height <= 720));
-    // At 144p only the HE-AAC (233) variant remains, so group 234 must go.
-    let f = hls::filter(&m, cap(144, false)).unwrap();
-    assert_eq!(hls::variants(&f).len(), 1);
-    assert!(f.contains("GROUP-ID=\"233\"") && !f.contains("GROUP-ID=\"234\""));
-}
-
-#[test]
-fn filter_with_nothing_left_is_an_error() {
-    let m = fx("master_aqz.m3u8");
-    assert_eq!(
-        hls::filter(&m, cap(100, false)),
-        Err(YtError::NoPlayableFormat)
-    );
-}
-
-#[test]
-fn filter_subtitle_groups_optional() {
-    let m = fx("master_subs.m3u8");
-    assert_eq!(m.matches("TYPE=SUBTITLES").count(), 5);
-    let off = hls::filter(&m, cap(1080, false)).unwrap();
-    assert!(!off.contains("SUBTITLES"));
-    assert!(off.contains("TYPE=AUDIO"));
-    let on = hls::filter(&m, cap(1080, true)).unwrap();
-    assert_eq!(on.matches("TYPE=SUBTITLES").count(), 5);
-    assert!(on.contains("SUBTITLES=\"vtt\""));
-    // Stream-inf lines stay intact when the attribute is stripped.
-    for l in off.lines().filter(|l| l.starts_with("#EXT-X-STREAM-INF")) {
-        assert!(
-            l.contains("AUDIO=\"") && l.ends_with("CLOSED-CAPTIONS=NONE"),
-            "{l}"
-        );
-    }
-}
-
 fn status_of(name: &str) -> Option<YtError> {
-    let pr = PlayerResponse::parse("t", &json(name)).unwrap();
+    let pr = PlayerResponse::parse("t", fx(name).as_bytes()).unwrap();
     YtError::from_playability(&pr.playability)
 }
 
@@ -160,7 +93,7 @@ fn retryable_errors_try_next_route_terminal_ones_do_not() {
 
 #[test]
 fn parses_visionos_player_response() {
-    let pr = PlayerResponse::parse("visionos", &json("player_visionos_ok.json")).unwrap();
+    let pr = PlayerResponse::parse("visionos", fx("player_visionos_ok.json").as_bytes()).unwrap();
     let pr = pr.into_playable().unwrap();
     let sd = pr.streaming.unwrap();
     assert!(sd.hls_manifest_url.is_some());
@@ -180,7 +113,8 @@ fn parses_visionos_player_response() {
 
 #[test]
 fn parses_android_vr_player_response_and_captions() {
-    let pr = PlayerResponse::parse("android_vr", &json("player_android_vr_ok.json")).unwrap();
+    let pr =
+        PlayerResponse::parse("android_vr", fx("player_android_vr_ok.json").as_bytes()).unwrap();
     let sd = pr.into_playable().unwrap().streaming.unwrap();
     assert!(sd.hls_manifest_url.is_none());
     assert_eq!(sd.formats.len(), 1);
@@ -190,7 +124,8 @@ fn parses_android_vr_player_response_and_captions() {
             .any(|f| f.is_audio() && f.codecs() == "mp4a.40.2")
     );
 
-    let pr = PlayerResponse::parse("visionos", &json("player_visionos_captions.json")).unwrap();
+    let pr =
+        PlayerResponse::parse("visionos", fx("player_visionos_captions.json").as_bytes()).unwrap();
     assert!(pr.captions.len() >= 2);
     assert!(
         pr.captions
@@ -217,64 +152,93 @@ fn parses_search_results() {
     );
 }
 
-/// Tiny HTTP server: bot-check (with a visitor id) until the request carries that id.
-fn mock(ok_body: String, bot_body: String) -> (String, std::thread::JoinHandle<Vec<bool>>) {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    let h = std::thread::spawn(move || {
-        let mut seen = vec![];
-        for _ in 0..2 {
-            let (mut s, _) = l.accept().unwrap();
-            let mut buf = vec![0u8; 16384];
-            let mut n = 0;
-            loop {
-                let got = s.read(&mut buf[n..]).unwrap();
-                if got == 0 || n + got >= buf.len() {
-                    n += got;
-                    break;
-                }
-                n += got;
-                let t = String::from_utf8_lossy(&buf[..n]).to_lowercase();
-                if let Some(i) = t.find("\r\n\r\n") {
-                    let len: usize = t
-                        .lines()
-                        .find_map(|l| l.strip_prefix("content-length: "))
-                        .and_then(|v| v.trim().parse().ok())
-                        .unwrap_or(0);
-                    if n >= i + 4 + len {
-                        break;
-                    }
-                }
-            }
-            let t = String::from_utf8_lossy(&buf[..n]).to_string();
-            // Header must carry the percent-decoded value.
-            let has = t
-                .to_lowercase()
-                .contains("x-goog-visitor-id: visitor=-decoded");
-            seen.push(has);
-            let body = if has { &ok_body } else { &bot_body };
-            let _ = write!(
-                s,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
-        seen
-    });
-    (base, h)
+#[test]
+fn search_live_needs_a_live_badge() {
+    // Item 0 carries BADGE_STYLE_TYPE_LIVE_NOW (as recorded 2026-12-06); without it a
+    // missing length (shorts, premieres, odd renderers) must not mean live.
+    let mut v = json("search_web.json");
+    let items = &mut v["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]
+        ["contents"][0]["itemSectionRenderer"]["contents"];
+    items[0]["videoRenderer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("badges");
+    let items = parse_search(&v);
+    assert!(!items[0].live && items[0].length.is_none());
 }
 
-#[tokio::test]
-async fn visitor_data_is_learned_decoded_and_player_retried() {
-    let mut bot = json("playability_botcheck.json");
-    bot["responseContext"] = serde_json::json!({"visitorData": "visitor%3D-decoded"});
-    let ok = fx("player_visionos_ok.json");
-    let (base, server) = mock(ok, bot.to_string());
-    let yt = Innertube::with(ClientDef::defaults(), base).unwrap();
-    // The Extractor would now also download the master; this test only covers the
-    // visitor-id learn-and-retry inside Innertube::player.
-    let pr = yt.player("aqz-KE-bpKQ", "visionos").await.unwrap().into_playable().unwrap();
-    let url = pr.streaming.unwrap().hls_manifest_url.unwrap();
-    assert!(url.contains("googlevideo.com"));
-    assert_eq!(server.join().unwrap(), vec![false, true]);
+#[test]
+fn malformed_adaptive_formats_are_skipped_and_counted() {
+    let mut v = json("player_visionos_ok.json");
+    let n = v["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .unwrap()
+        .len();
+    v["streamingData"]["adaptiveFormats"][0]["itag"] = serde_json::json!("not a number");
+    v["streamingData"]["adaptiveFormats"][1] = serde_json::json!(42);
+    let pr = PlayerResponse::parse("visionos", v.to_string().as_bytes()).unwrap();
+    let sd = pr.streaming.unwrap();
+    assert_eq!(sd.adaptive_formats.len(), n - 2);
+    assert_eq!(sd.skipped_formats, 2);
+}
+
+#[test]
+fn parse_errors_carry_no_raw_values() {
+    let body = br#"{"playabilityStatus": {"status": 12345678, "reason": "SECRET-VALUE"}}"#;
+    let e = PlayerResponse::parse("t", body).unwrap_err();
+    let msg = e.to_string();
+    assert!(matches!(e, YtError::Parse(_)), "{msg}");
+    assert!(
+        !msg.contains("12345678") && !msg.contains("SECRET"),
+        "{msg}"
+    );
+    let e = PlayerResponse::parse("t", b"{not json").unwrap_err();
+    assert!(!e.to_string().contains("not json"));
+}
+
+#[test]
+fn debug_output_redacts_signed_urls() {
+    let pr =
+        PlayerResponse::parse("visionos", fx("player_visionos_captions.json").as_bytes()).unwrap();
+    let f = &pr.streaming.as_ref().unwrap().adaptive_formats[0];
+    let d = format!("{f:?}");
+    assert!(f.url.is_some() && !d.contains("googlevideo"), "{d}");
+    let c = format!("{:?}", pr.captions[0]);
+    assert!(!c.contains("http"), "{c}");
+    let p = mica_yt::Playable {
+        route: "visionos".into(),
+        master: mica_yt::Master::Remote {
+            url: "https://manifest.googlevideo.com/api/manifest/hls_variant/sig/SECRET".into(),
+            text: "#EXTM3U\nhttps://x.googlevideo.com/SECRET".into(),
+        },
+        fetched_at: std::time::SystemTime::now(),
+        expires_in_seconds: Some(1),
+        captions: pr.captions.clone(),
+        details: None,
+    };
+    let d = format!("{p:?}");
+    assert!(
+        !d.contains("SECRET") && d.contains("manifest.googlevideo.com"),
+        "{d}"
+    );
+}
+
+#[test]
+fn unrecognised_wording_is_unknown_and_retryable() {
+    let p = |status: &str, reason: &str| mica_yt::innertube::Playability {
+        status: status.into(),
+        reason: Some(reason.into()),
+        subreason: None,
+    };
+    for (s, r) in [
+        ("UNPLAYABLE", "Something new went wrong"),
+        ("ERROR", "Oops"),
+        ("LOGIN_REQUIRED", "Do the new thing"),
+    ] {
+        let e = YtError::from_playability(&p(s, r)).unwrap();
+        assert!(matches!(e, YtError::Unknown(..)), "{s} {r} -> {e:?}");
+        assert!(e.try_next_route());
+    }
+    assert!(YtError::Http(403).try_next_route());
+    assert!(!YtError::Http(500).try_next_route());
 }

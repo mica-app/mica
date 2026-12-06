@@ -41,8 +41,17 @@ pub enum YtError {
     /// "The page needs to be reloaded": the client context was rejected.
     #[error("client context rejected")]
     ClientRejected,
+    /// Status or wording Mica does not recognise. Retryable: the next route may work.
     #[error("unrecognised playability status {0}: {1}")]
     Unknown(String, String),
+    /// A response body went over its size cap (player/search 2 MB, playlists 1 MB).
+    #[error("response too large")]
+    TooLarge,
+    /// A URL outside the host allowlist (https + YouTube/googlevideo hosts only).
+    #[error("untrusted url")]
+    UntrustedUrl,
+    #[error("invalid input: {0}")]
+    InvalidInput(&'static str),
     #[error("parse: {0}")]
     Parse(String),
     #[error("not implemented: {0}")]
@@ -62,6 +71,9 @@ impl YtError {
                 | YtError::Parse(_)
                 | YtError::Unimplemented(_)
                 | YtError::Unknown(..)
+                | YtError::UntrustedUrl
+                // A 403 on the player POST rejects this client, not the stream.
+                | YtError::Http(403)
         )
     }
 
@@ -81,9 +93,10 @@ impl YtError {
                     YtError::AgeRestricted
                 } else if has("member") {
                     YtError::MembersOnly
-                } else {
-                    // "Please sign in" is what private videos return when logged out.
+                } else if has("private") {
                     YtError::Private
+                } else {
+                    YtError::Unknown(p.status.clone(), reason)
                 }
             }
             "AGE_CHECK_REQUIRED" | "CONTENT_CHECK_REQUIRED" => YtError::AgeRestricted,
@@ -109,8 +122,14 @@ impl YtError {
                     YtError::AgeRestricted
                 } else if p.status == "UNPLAYABLE" && has("not available") {
                     YtError::ClientUnavailable(reason)
-                } else {
+                } else if has("unavailable")
+                    || has("no longer available")
+                    || has("terminated")
+                    || has("does not exist")
+                {
                     YtError::Removed(reason)
+                } else {
+                    YtError::Unknown(p.status.clone(), reason)
                 }
             }
             other => YtError::Unknown(other.to_string(), reason),
@@ -126,7 +145,7 @@ impl YtError {
         } else if e.is_connect() {
             YtError::Offline
         } else if e.is_decode() {
-            YtError::Parse(e.to_string())
+            YtError::Parse("body decode".into())
         } else {
             YtError::Network(e.to_string())
         }

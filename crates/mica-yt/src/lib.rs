@@ -9,5 +9,5 @@ pub mod hls;
 pub mod innertube;
 
 pub use error::YtError;
-pub use extractor::{Extractor, Playable};
+pub use extractor::{Extractor, Master, Playable};
 pub use innertube::{ClientDef, Innertube, PlayerResponse, SearchItem};

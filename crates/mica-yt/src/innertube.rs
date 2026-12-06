@@ -8,8 +8,12 @@
 
 use crate::error::YtError;
 use percent_encoding::percent_decode_str;
+use reqwest::Url;
 use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
+use std::fmt;
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -140,6 +144,7 @@ impl ClientDef {
 pub struct Playability {
     pub status: String,
     pub reason: Option<String>,
+    /// The error screen's subreason, or failing that the joined `messages`.
     pub subreason: Option<String>,
 }
 
@@ -161,7 +166,7 @@ pub struct Range {
     pub end: u64,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Format {
     pub itag: u32,
@@ -177,6 +182,28 @@ pub struct Format {
     pub content_length: Option<u64>,
     pub init_range: Option<Range>,
     pub index_range: Option<Range>,
+}
+
+/// Signed URLs never reach logs: `url` and `signature_cipher` print as presence only.
+impl fmt::Debug for Format {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Format")
+            .field("itag", &self.itag)
+            .field("mime_type", &self.mime_type)
+            .field("bitrate", &self.bitrate)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("fps", &self.fps)
+            .field("url", &self.url.as_ref().map(|_| "<redacted>"))
+            .field(
+                "signature_cipher",
+                &self.signature_cipher.as_ref().map(|_| "<redacted>"),
+            )
+            .field("content_length", &self.content_length)
+            .field("init_range", &self.init_range)
+            .field("index_range", &self.index_range)
+            .finish()
+    }
 }
 
 impl Format {
@@ -200,32 +227,83 @@ fn num<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
     opt_num(d)?.ok_or_else(|| serde::de::Error::custom("missing number"))
 }
 
+/// `null` reads as the default: YouTube sends `"isLive": null` and similar.
+fn nd<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 /// YouTube sends many integers as JSON strings.
 fn opt_num<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
-    Ok(match Option::<Value>::deserialize(d)? {
-        Some(Value::String(s)) => s.parse().ok(),
-        Some(Value::Number(n)) => n.as_u64(),
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum N<'a> {
+        U(u64),
+        S(&'a str),
+        Owned(String),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Option::<N>::deserialize(d)? {
+        Some(N::U(n)) => Some(n),
+        Some(N::S(s)) => s.parse().ok(),
+        Some(N::Owned(s)) => s.parse().ok(),
         _ => None,
     })
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct StreamingData {
     pub hls_manifest_url: Option<String>,
     pub expires_in_seconds: Option<u64>,
     /// Muxed formats (itag 18 etc.).
     pub formats: Vec<Format>,
     pub adaptive_formats: Vec<Format>,
+    /// Malformed entries of `formats` / `adaptiveFormats` that were skipped.
+    pub skipped_formats: usize,
     /// Only a SABR URL is present: AVPlayer cannot use it.
     pub sabr_only: bool,
 }
 
-#[derive(Debug, Clone)]
+impl fmt::Debug for StreamingData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamingData")
+            .field(
+                "hls_manifest_url",
+                &self.hls_manifest_url.as_deref().map(url_host),
+            )
+            .field("expires_in_seconds", &self.expires_in_seconds)
+            .field("formats", &self.formats)
+            .field("adaptive_formats", &self.adaptive_formats)
+            .field("skipped_formats", &self.skipped_formats)
+            .field("sabr_only", &self.sabr_only)
+            .finish()
+    }
+}
+
+/// Host part of a URL for logs (`manifest.googlevideo.com`), never path or query.
+pub(crate) fn url_host(u: &str) -> &str {
+    u.split("://")
+        .nth(1)
+        .and_then(|r| r.split(['/', '?', '#']).next())
+        .unwrap_or("?")
+}
+
+#[derive(Clone)]
 pub struct CaptionTrack {
     pub base_url: String,
     pub language_code: String,
     pub name: String,
     pub auto: bool,
+}
+
+impl fmt::Debug for CaptionTrack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CaptionTrack")
+            .field("base_url", &"<redacted>")
+            .field("language_code", &self.language_code)
+            .field("name", &self.name)
+            .field("auto", &self.auto)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -237,92 +315,233 @@ pub struct PlayerResponse {
     pub captions: Vec<CaptionTrack>,
 }
 
+// Typed view of `/youtubei/v1/player`: only the fields Mica reads, deserialized straight
+// from the capped body. Lists are kept raw (borrowed) and parsed per item so one malformed
+// entry does not lose the rest.
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Text {
+    simple_text: Option<String>,
+    #[serde(deserialize_with = "nd")]
+    runs: Option<Vec<Run>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Run {
+    #[serde(deserialize_with = "nd")]
+    text: String,
+}
+
+impl Text {
+    fn get(self) -> Option<String> {
+        self.runs
+            .map(|r| r.into_iter().map(|x| x.text).collect())
+            .or(self.simple_text)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawPlayer<'a> {
+    playability_status: Option<RawPlayability>,
+    video_details: Option<RawDetails>,
+    #[serde(borrow)]
+    streaming_data: Option<RawStreaming<'a>>,
+    #[serde(borrow)]
+    captions: Option<RawCaptions<'a>>,
+    #[serde(deserialize_with = "nd")]
+    response_context: RespCtx,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct RespCtx {
+    pub(crate) visitor_data: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawPlayability {
+    status: Option<String>,
+    reason: Option<String>,
+    #[serde(deserialize_with = "nd")]
+    messages: Vec<Value>,
+    #[serde(deserialize_with = "nd")]
+    error_screen: ErrorScreen,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ErrorScreen {
+    #[serde(deserialize_with = "nd")]
+    player_error_message_renderer: Pemr,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Pemr {
+    subreason: Option<Text>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawDetails {
+    #[serde(deserialize_with = "nd")]
+    title: String,
+    #[serde(deserialize_with = "nd")]
+    author: String,
+    #[serde(deserialize_with = "opt_num")]
+    length_seconds: Option<u64>,
+    #[serde(deserialize_with = "nd")]
+    is_live: bool,
+    #[serde(deserialize_with = "nd")]
+    is_upcoming: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawStreaming<'a> {
+    hls_manifest_url: Option<String>,
+    #[serde(deserialize_with = "opt_num")]
+    expires_in_seconds: Option<u64>,
+    #[serde(borrow, deserialize_with = "nd")]
+    formats: Vec<&'a RawValue>,
+    #[serde(borrow, deserialize_with = "nd")]
+    adaptive_formats: Vec<&'a RawValue>,
+    server_abr_streaming_url: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawCaptions<'a> {
+    #[serde(borrow, deserialize_with = "nd")]
+    player_captions_tracklist_renderer: RawTracklist<'a>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawTracklist<'a> {
+    #[serde(borrow, deserialize_with = "nd")]
+    caption_tracks: Vec<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawCaption {
+    base_url: String,
+    language_code: String,
+    #[serde(default)]
+    name: Text,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+/// Category only: serde messages can quote the offending input.
+fn category(e: &serde_json::Error) -> &'static str {
+    match e.classify() {
+        serde_json::error::Category::Io => "io",
+        serde_json::error::Category::Syntax => "syntax",
+        serde_json::error::Category::Data => "data",
+        serde_json::error::Category::Eof => "eof",
+    }
+}
+
+/// Deserialize each raw item on its own; returns the good ones and how many were skipped.
+fn lenient<'a, T: Deserialize<'a>>(items: &[&'a RawValue]) -> (Vec<T>, usize) {
+    let mut skipped = 0;
+    let out = items
+        .iter()
+        .filter_map(|r| {
+            let v = serde_json::from_str(r.get()).ok();
+            skipped += usize::from(v.is_none());
+            v
+        })
+        .collect();
+    (out, skipped)
+}
+
 impl PlayerResponse {
     /// Parse a raw `/youtubei/v1/player` response body.
-    pub fn parse(client: &str, v: &Value) -> Result<PlayerResponse, YtError> {
-        let ps = v
-            .get("playabilityStatus")
+    pub fn parse(client: &str, body: &[u8]) -> Result<PlayerResponse, YtError> {
+        Self::parse_with_visitor(client, body).map(|(p, _)| p)
+    }
+
+    pub(crate) fn parse_with_visitor(
+        client: &str,
+        body: &[u8],
+    ) -> Result<(PlayerResponse, Option<String>), YtError> {
+        let raw: RawPlayer = serde_json::from_slice(body)
+            .map_err(|e| YtError::Parse(format!("player response: {}", category(&e))))?;
+        let ps = raw
+            .playability_status
             .ok_or_else(|| YtError::Parse("no playabilityStatus".into()))?;
-        let status = ps["status"].as_str().unwrap_or("").to_string();
+        let status = ps.status.unwrap_or_default();
         if status.is_empty() {
             return Err(YtError::Parse("empty playability status".into()));
         }
-        let runs = |p: &Value| -> Option<String> {
-            let r = p.get("runs")?.as_array()?;
-            Some(r.iter().filter_map(|x| x["text"].as_str()).collect())
-        };
-        let pemr = &ps["errorScreen"]["playerErrorMessageRenderer"];
+        let messages: Vec<&str> = ps.messages.iter().filter_map(Value::as_str).collect();
         let playability = Playability {
             status,
-            reason: ps["reason"].as_str().map(Into::into),
-            subreason: runs(&pemr["subreason"])
-                .or_else(|| pemr["subreason"]["simpleText"].as_str().map(Into::into)),
+            reason: ps.reason,
+            subreason: ps
+                .error_screen
+                .player_error_message_renderer
+                .subreason
+                .and_then(Text::get)
+                .or_else(|| (!messages.is_empty()).then(|| messages.join(" "))),
         };
 
-        let details = v.get("videoDetails").map(|d| VideoDetails {
-            title: d["title"].as_str().unwrap_or("").into(),
-            author: d["author"].as_str().unwrap_or("").into(),
-            length_seconds: d["lengthSeconds"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0),
-            is_live: d["isLive"].as_bool().unwrap_or(false),
-            is_upcoming: d["isUpcoming"].as_bool().unwrap_or(false),
+        let details = raw.video_details.map(|d| VideoDetails {
+            title: d.title,
+            author: d.author,
+            length_seconds: d.length_seconds.unwrap_or(0),
+            is_live: d.is_live,
+            is_upcoming: d.is_upcoming,
         });
 
-        let streaming = match v.get("streamingData") {
-            None | Some(Value::Null) => None,
-            Some(sd) => {
-                let list = |k: &str| -> Result<Vec<Format>, YtError> {
-                    match sd.get(k) {
-                        None => Ok(vec![]),
-                        Some(a) => serde_json::from_value(a.clone())
-                            .map_err(|e| YtError::Parse(format!("{k}: {e}"))),
-                    }
-                };
-                let formats = list("formats")?;
-                let adaptive_formats = list("adaptiveFormats")?;
-                let hls = sd["hlsManifestUrl"].as_str().map(String::from);
-                Some(StreamingData {
-                    sabr_only: sd.get("serverAbrStreamingUrl").is_some()
-                        && hls.is_none()
-                        && formats.is_empty()
-                        && adaptive_formats.is_empty(),
-                    hls_manifest_url: hls,
-                    expires_in_seconds: sd["expiresInSeconds"]
-                        .as_str()
-                        .and_then(|s| s.parse().ok()),
-                    formats,
-                    adaptive_formats,
-                })
+        let streaming = raw.streaming_data.map(|sd| {
+            let (formats, s1) = lenient::<Format>(&sd.formats);
+            let (adaptive_formats, s2) = lenient::<Format>(&sd.adaptive_formats);
+            StreamingData {
+                sabr_only: sd.server_abr_streaming_url.is_some()
+                    && sd.hls_manifest_url.is_none()
+                    && formats.is_empty()
+                    && adaptive_formats.is_empty(),
+                hls_manifest_url: sd.hls_manifest_url,
+                expires_in_seconds: sd.expires_in_seconds,
+                formats,
+                adaptive_formats,
+                skipped_formats: s1 + s2,
             }
-        };
+        });
 
-        let captions = v["captions"]["playerCaptionsTracklistRenderer"]["captionTracks"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|t| {
-                        Some(CaptionTrack {
-                            base_url: t["baseUrl"].as_str()?.into(),
-                            language_code: t["languageCode"].as_str()?.into(),
-                            name: runs(&t["name"])
-                                .or_else(|| t["name"]["simpleText"].as_str().map(Into::into))
-                                .unwrap_or_default(),
-                            auto: t["kind"].as_str() == Some("asr"),
-                        })
-                    })
-                    .collect()
-            })
+        let tracks = raw
+            .captions
+            .map(|c| c.player_captions_tracklist_renderer.caption_tracks)
             .unwrap_or_default();
+        let captions = lenient::<RawCaption>(&tracks)
+            .0
+            .into_iter()
+            .map(|t| CaptionTrack {
+                base_url: t.base_url,
+                language_code: t.language_code,
+                name: t.name.get().unwrap_or_default(),
+                auto: t.kind.as_deref() == Some("asr"),
+            })
+            .collect();
 
-        Ok(PlayerResponse {
-            client: client.into(),
-            playability,
-            details,
-            streaming,
-            captions,
-        })
+        Ok((
+            PlayerResponse {
+                client: client.into(),
+                playability,
+                details,
+                streaming,
+                captions,
+            },
+            raw.response_context.visitor_data,
+        ))
     }
 
     /// `Err` for any non-OK playability, then for a missing/unusable streamingData.
@@ -349,36 +568,51 @@ pub struct SearchItem {
     pub video_id: String,
     pub title: String,
     pub channel: String,
-    /// "3:54"; `None` for live streams.
+    /// "3:54"; `None` for live streams and some other renderers.
     pub length: Option<String>,
     /// "1.2M views" or "7,679 watching".
     pub views: Option<String>,
     pub thumbnail: Option<String>,
+    /// A LIVE badge or LIVE time-status overlay is present.
     pub live: bool,
 }
 
-/// Pull `videoRenderer` items out of a `/search` response.
+/// Pull `videoRenderer` items out of a `/search` response. The renderer tree is
+/// polymorphic, so this walks a borrowed `Value` without cloning it.
 pub fn parse_search(v: &Value) -> Vec<SearchItem> {
+    fn text(p: &Value) -> Option<String> {
+        if let Some(s) = p["simpleText"].as_str() {
+            return Some(s.into());
+        }
+        let runs = p["runs"].as_array()?;
+        Some(runs.iter().filter_map(|x| x["text"].as_str()).collect())
+    }
+    fn is_live(r: &Value) -> bool {
+        let badge = r["badges"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|b| b["metadataBadgeRenderer"]["style"] == "BADGE_STYLE_TYPE_LIVE_NOW")
+        });
+        let overlay = r["thumbnailOverlays"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|o| o["thumbnailOverlayTimeStatusRenderer"]["style"] == "LIVE")
+        });
+        badge || overlay
+    }
     fn walk(o: &Value, out: &mut Vec<SearchItem>) {
         match o {
             Value::Object(m) => {
-                if let Some(r) = m.get("videoRenderer").filter(|r| r["videoId"].is_string()) {
-                    let text = |p: &Value| -> Option<String> {
-                        if let Some(s) = p["simpleText"].as_str() {
-                            return Some(s.into());
-                        }
-                        let runs = p["runs"].as_array()?;
-                        Some(runs.iter().filter_map(|x| x["text"].as_str()).collect())
-                    };
-                    let length = text(&r["lengthText"]);
+                if let Some((r, id)) = m
+                    .get("videoRenderer")
+                    .and_then(|r| Some((r, r["videoId"].as_str()?)))
+                {
                     out.push(SearchItem {
-                        video_id: r["videoId"].as_str().unwrap().into(),
+                        video_id: id.into(),
                         title: text(&r["title"]).unwrap_or_default(),
                         channel: text(&r["longBylineText"])
                             .or_else(|| text(&r["ownerText"]))
                             .unwrap_or_default(),
-                        live: length.is_none(),
-                        length,
+                        live: is_live(r),
+                        length: text(&r["lengthText"]),
                         views: text(&r["viewCountText"]),
                         thumbnail: r["thumbnail"]["thumbnails"]
                             .as_array()
@@ -399,9 +633,85 @@ pub fn parse_search(v: &Value) -> Vec<SearchItem> {
     out
 }
 
+/// Player and search JSON bodies.
+const JSON_CAP: usize = 2 * 1024 * 1024;
+/// HLS master and media playlists.
+const PLAYLIST_CAP: usize = 1024 * 1024;
+
+/// Hosts Mica may talk to (technical plan §3/§11). The app sandbox cannot filter by host,
+/// so this is the only enforcement.
+pub fn host_allowed(u: &Url) -> bool {
+    let host_ok = match u.host_str() {
+        Some("www.youtube.com" | "youtubei.googleapis.com" | "i.ytimg.com") => true,
+        Some(h) => h
+            .strip_suffix(".googlevideo.com")
+            .is_some_and(|sub| !sub.is_empty() && sub.split('.').all(|l| !l.is_empty())),
+        None => false,
+    };
+    u.scheme() == "https"
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+        && host_ok
+}
+
+/// HLS playlists and segments come only from `*.googlevideo.com` over https.
+pub fn media_url_allowed(u: &str) -> bool {
+    Url::parse(u).is_ok_and(|u| {
+        host_allowed(&u)
+            && u.host_str()
+                .is_some_and(|h| h.ends_with(".googlevideo.com"))
+    })
+}
+
+fn is_loopback(u: &Url) -> bool {
+    match u.host_str() {
+        Some("localhost") => true,
+        Some(h) => h
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback()),
+        None => false,
+    }
+}
+
+/// `visitorData` as sent in `X-Goog-Visitor-Id`: non-empty, at most 1024 visible ASCII bytes.
+/// (Real values were ~440 bytes on 2026-12-06, so the suggested 256 would reject them.)
+const MAX_VISITOR: usize = 1024;
+
+fn valid_visitor(v: &str) -> bool {
+    !v.is_empty() && v.len() <= MAX_VISITOR && v.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// Read a body, failing with `TooLarge` past `cap` bytes. Counts bytes after
+/// decompression, so a small gzip body cannot expand past the cap.
+async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, YtError> {
+    if resp.content_length().is_some_and(|n| n > cap as u64) {
+        return Err(YtError::TooLarge);
+    }
+    let mut out = Vec::new();
+    while let Some(c) = resp.chunk().await.map_err(YtError::from_reqwest)? {
+        if out.len() + c.len() > cap {
+            return Err(YtError::TooLarge);
+        }
+        out.extend_from_slice(&c);
+    }
+    Ok(out)
+}
+
+fn is_bot_check(pr: &PlayerResponse) -> bool {
+    matches!(
+        YtError::from_playability(&pr.playability),
+        Some(YtError::BotCheck(_))
+    )
+}
+
 pub struct Innertube {
     http: reqwest::Client,
     base: String,
+    /// Test mode: `base` is a loopback address and may be plain http.
+    loopback: bool,
     clients: Vec<ClientDef>,
     visitor: Mutex<Option<String>>,
 }
@@ -411,53 +721,128 @@ impl Innertube {
         Self::with(ClientDef::defaults(), "https://www.youtube.com".into())
     }
 
-    /// Custom client table and base URL (tests point `base` at a local server).
+    /// Custom client table and base URL. `base` must be an allowlisted https host, or a
+    /// loopback address (tests), which may be plain http.
     pub fn with(clients: Vec<ClientDef>, base: String) -> Result<Innertube, YtError> {
+        let u = Url::parse(&base).map_err(|_| YtError::UntrustedUrl)?;
+        let loopback = is_loopback(&u);
+        if !(host_allowed(&u) || loopback) {
+            return Err(YtError::UntrustedUrl);
+        }
+        let redirects = reqwest::redirect::Policy::custom(|a| {
+            if a.previous().len() > 3 {
+                a.error("too many redirects")
+            } else if host_allowed(a.url()) {
+                a.follow()
+            } else {
+                a.error("redirect to an untrusted host")
+            }
+        });
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
+            .https_only(!loopback)
+            .redirect(redirects)
+            .pool_max_idle_per_host(1)
+            .pool_idle_timeout(Duration::from_secs(30))
             .build()
             .map_err(YtError::from_reqwest)?;
         Ok(Innertube {
             http,
-            base,
+            base: base.trim_end_matches('/').to_owned(),
+            loopback,
             clients,
             visitor: Mutex::new(None),
         })
     }
 
-    /// Plain GET of a manifest or playlist.
+    fn url_allowed(&self, u: &Url) -> bool {
+        host_allowed(u) || (self.loopback && is_loopback(u))
+    }
+
+    /// GET of a manifest or playlist (≤ 1 MB). Only allowlisted https hosts.
     pub async fn get_text(&self, url: &str) -> Result<String, YtError> {
+        let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
+        if !self.url_allowed(&u) {
+            return Err(YtError::UntrustedUrl);
+        }
         let resp = self
             .http
-            .get(url)
+            .get(u)
             .send()
             .await
             .map_err(YtError::from_reqwest)?;
         match resp.status().as_u16() {
-            200..=299 => resp.text().await.map_err(YtError::from_reqwest),
-            429 => Err(YtError::RateLimited),
-            403 => Err(YtError::StreamForbidden),
-            s => Err(YtError::Http(s)),
+            200..=299 => {}
+            429 => return Err(YtError::RateLimited),
+            403 => return Err(YtError::StreamForbidden),
+            s => return Err(YtError::Http(s)),
         }
+        let body = read_capped(resp, PLAYLIST_CAP).await?;
+        String::from_utf8(body).map_err(|_| YtError::Parse("playlist: utf8".into()))
     }
 
     pub fn client(&self, key: &str) -> Option<&ClientDef> {
         self.clients.iter().find(|c| c.key == key)
     }
 
-    pub fn visitor_data(&self) -> Option<String> {
-        self.visitor.lock().unwrap().clone()
+    fn visitor_lock(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        // The guarded value is a plain Option<String>: a panic elsewhere cannot leave it
+        // half-written, so a poisoned lock is still safe to use.
+        self.visitor.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// POST an endpoint with the given client. Visitor data is learned from the first
-    /// response's `responseContext.visitorData` and sent from then on: without it every
-    /// player request is answered "Sign in to confirm you're not a bot" (verified 2026-12-06).
-    async fn call(&self, ep: &str, key: &str, mut body: Value) -> Result<Value, YtError> {
+    /// The visitor id learned from YouTube (persist it and restore with
+    /// [`set_visitor_data`](Self::set_visitor_data)).
+    pub fn visitor_data(&self) -> Option<String> {
+        self.visitor_lock().clone()
+    }
+
+    /// Restore a persisted visitor id: non-empty, ≤ 1024 bytes, visible ASCII only.
+    pub fn set_visitor_data(&self, v: String) -> Result<(), YtError> {
+        if !valid_visitor(&v) {
+            return Err(YtError::InvalidInput("visitor data"));
+        }
+        *self.visitor_lock() = Some(v);
+        Ok(())
+    }
+
+    /// Forget the cached visitor id only if it is still the one that failed: another
+    /// request may already have replaced it.
+    fn reset_visitor_if(&self, failed: &str) {
+        let mut g = self.visitor_lock();
+        if g.as_deref() == Some(failed) {
+            *g = None;
+        }
+    }
+
+    /// Learn the visitor id from a response when none was sent; never cache an empty or
+    /// malformed value (it would be sent forever).
+    fn learn_visitor(&self, sent: Option<&str>, vd: Option<&str>) {
+        if sent.is_some() {
+            return;
+        }
+        let learned = vd
+            .map(|vd| percent_decode_str(vd).decode_utf8_lossy().trim().to_owned())
+            .filter(|vd| valid_visitor(vd));
+        if let Some(vd) = learned {
+            self.visitor_lock().get_or_insert(vd);
+        }
+    }
+
+    /// POST an endpoint with the given client and visitor id; returns the capped body.
+    /// Without a visitor id every player request is answered "Sign in to confirm you're
+    /// not a bot" (verified 2026-12-06).
+    async fn call(
+        &self,
+        ep: &str,
+        key: &str,
+        visitor: Option<&str>,
+        mut body: Value,
+    ) -> Result<Vec<u8>, YtError> {
         let c = self
             .client(key)
-            .ok_or_else(|| YtError::Parse(format!("unknown client {key}")))?;
-        let visitor = self.visitor_data();
-        body["context"] = c.context(visitor.as_deref());
+            .ok_or(YtError::InvalidInput("unknown client"))?;
+        body["context"] = c.context(visitor);
         let mut req = self
             .http
             .post(format!("{}/youtubei/v1/{ep}?prettyPrint=false", self.base))
@@ -468,63 +853,57 @@ impl Innertube {
         if let Some(ua) = &c.user_agent {
             req = req.header("User-Agent", ua);
         }
-        if let Some(v) = &visitor {
+        if let Some(v) = visitor {
             req = req.header("X-Goog-Visitor-Id", v);
         }
         let resp = req.send().await.map_err(YtError::from_reqwest)?;
         match resp.status().as_u16() {
             200..=299 => {}
             429 => return Err(YtError::RateLimited),
-            403 => return Err(YtError::StreamForbidden),
+            // 403 here rejects the client (retryable), it is not a stream 403.
             s => return Err(YtError::Http(s)),
         }
-        let v: Value = resp.json().await.map_err(YtError::from_reqwest)?;
-        // Learn the visitor id once; never cache an empty value (it would be sent forever).
-        let learned = v["responseContext"]["visitorData"]
-            .as_str()
-            .filter(|_| visitor.is_none())
-            .map(|vd| percent_decode_str(vd).decode_utf8_lossy().trim().to_owned())
-            .filter(|vd| !vd.is_empty());
-        if let Some(vd) = learned {
-            self.visitor.lock().unwrap().get_or_insert(vd);
-        }
-        Ok(v)
+        read_capped(resp, JSON_CAP).await
     }
 
-    /// Raw player response for one client. Never turns playability into `Err`; use
-    /// [`PlayerResponse::into_playable`] for that. Retries once when the first call only
-    /// served to learn the visitor id.
-    pub async fn player(&self, video_id: &str, client: &str) -> Result<PlayerResponse, YtError> {
+    async fn player_once(
+        &self,
+        video_id: &str,
+        client: &str,
+        visitor: Option<&str>,
+    ) -> Result<PlayerResponse, YtError> {
         let body = json!({
             "videoId": video_id,
             "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
             "contentCheckOk": true,
             "racyCheckOk": true,
         });
-        let had_visitor = self.visitor_data().is_some();
-        let raw = self.call("player", client, body.clone()).await?;
-        let pr = PlayerResponse::parse(client, &raw)?;
-        if !matches!(
-            YtError::from_playability(&pr.playability),
-            Some(YtError::BotCheck(_))
-        ) {
+        let raw = self.call("player", client, visitor, body).await?;
+        let (pr, vd) = PlayerResponse::parse_with_visitor(client, &raw)?;
+        self.learn_visitor(visitor, vd.as_deref());
+        Ok(pr)
+    }
+
+    /// Raw player response for one client. Never turns playability into `Err`; use
+    /// [`PlayerResponse::into_playable`] for that. On a bot check: drops a stale visitor
+    /// id, and retries once with a freshly learned one.
+    pub async fn player(&self, video_id: &str, client: &str) -> Result<PlayerResponse, YtError> {
+        let mut sent = self.visitor_data();
+        let mut pr = self.player_once(video_id, client, sent.as_deref()).await?;
+        if !is_bot_check(&pr) {
             return Ok(pr);
         }
-        if had_visitor {
-            // A cached visitor id can go stale: drop it and learn a fresh one.
-            *self.visitor.lock().unwrap() = None;
-            let raw = self.call("player", client, body.clone()).await?;
-            let pr = PlayerResponse::parse(client, &raw)?;
-            if !matches!(
-                YtError::from_playability(&pr.playability),
-                Some(YtError::BotCheck(_))
-            ) {
+        if let Some(stale) = sent.take() {
+            self.reset_visitor_if(&stale);
+            sent = self.visitor_data();
+            pr = self.player_once(video_id, client, sent.as_deref()).await?;
+            if !is_bot_check(&pr) {
                 return Ok(pr);
             }
         }
-        if self.visitor_data().is_some() {
-            let raw = self.call("player", client, body).await?;
-            return PlayerResponse::parse(client, &raw);
+        let now = self.visitor_data();
+        if now.is_some() && now != sent {
+            return self.player_once(video_id, client, now.as_deref()).await;
         }
         Ok(pr)
     }
@@ -532,14 +911,69 @@ impl Innertube {
     /// Search through the plain WEB client (no PO token needed, verified 2026-12-06; the
     /// visionos and android_vr search responses carry no `videoRenderer` items).
     pub async fn search(&self, query: &str) -> Result<Vec<SearchItem>, YtError> {
-        // First call may only establish visitor data; search works without it.
-        let v = self
-            .call("search", "web", json!({ "query": query }))
+        let visitor = self.visitor_data();
+        let raw = self
+            .call(
+                "search",
+                "web",
+                visitor.as_deref(),
+                json!({ "query": query }),
+            )
             .await?;
+        let v: Value = serde_json::from_slice(&raw)
+            .map_err(|e| YtError::Parse(format!("search response: {}", category(&e))))?;
+        self.learn_visitor(
+            visitor.as_deref(),
+            v["responseContext"]["visitorData"].as_str(),
+        );
         let items = parse_search(&v);
         if items.is_empty() && v.get("contents").is_none() {
             return Err(YtError::Parse("search: no contents".into()));
         }
         Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_visitor_reset_only_clears_the_failed_value() {
+        let yt = Innertube::new().unwrap();
+        yt.set_visitor_data("fresh".into()).unwrap();
+        // A concurrent request failed with an older id: the fresh one must survive.
+        yt.reset_visitor_if("old");
+        assert_eq!(yt.visitor_data().as_deref(), Some("fresh"));
+        yt.reset_visitor_if("fresh");
+        assert_eq!(yt.visitor_data(), None);
+    }
+
+    #[test]
+    fn learned_visitor_is_validated() {
+        let yt = Innertube::new().unwrap();
+        yt.learn_visitor(None, Some("bad%0Avalue"));
+        assert_eq!(yt.visitor_data(), None);
+        yt.learn_visitor(None, Some("Cgt%3D"));
+        assert_eq!(yt.visitor_data().as_deref(), Some("Cgt="));
+    }
+
+    #[test]
+    fn allowlist() {
+        let ok = |s: &str| host_allowed(&Url::parse(s).unwrap());
+        assert!(ok("https://www.youtube.com/youtubei/v1/player"));
+        assert!(ok("https://rr1---sn-abc.googlevideo.com/videoplayback"));
+        assert!(ok(
+            "https://manifest.googlevideo.com/api/manifest/hls_variant"
+        ));
+        assert!(ok("https://i.ytimg.com/vi/x/mqdefault.jpg"));
+        assert!(!ok("http://www.youtube.com/"));
+        assert!(!ok("https://googlevideo.com/"));
+        assert!(!ok("https://x.googlevideo.com.evil.example/"));
+        assert!(!ok("https://youtube.com/"));
+        assert!(!ok("https://user@www.youtube.com/"));
+        assert!(!ok("https://www.youtube.com:444/"));
+        assert!(media_url_allowed("https://manifest.googlevideo.com/x"));
+        assert!(!media_url_allowed("https://www.youtube.com/x"));
     }
 }

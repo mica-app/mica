@@ -2,7 +2,11 @@
 
 use crate::error::YtError;
 use crate::hls;
-use crate::innertube::{CaptionTrack, Innertube, PlayerResponse, SearchItem, VideoDetails};
+use crate::innertube::{
+    CaptionTrack, Innertube, PlayerResponse, SearchItem, VideoDetails, media_url_allowed, url_host,
+};
+use std::fmt;
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteKind {
@@ -27,17 +31,53 @@ impl Route {
     }
 }
 
-/// What the player needs: an HLS master URL (not yet filtered) plus metadata.
-#[derive(Debug, Clone)]
+/// Where the HLS master comes from.
+#[derive(Clone)]
+pub enum Master {
+    /// YouTube's master (not yet filtered), already fetched: a route only counts as
+    /// working once its master downloads, so a 403 on it falls through to the next route.
+    Remote { url: String, text: String },
+    // Phase 2: `Local { text }` for a master synthesized from DASH formats and served
+    // by the resource loader.
+}
+
+impl fmt::Debug for Master {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Master::Remote { url, text } => f
+                .debug_struct("Remote")
+                .field("host", &url_host(url))
+                .field("bytes", &text.len())
+                .finish(),
+        }
+    }
+}
+
+/// What the player needs: the HLS master plus metadata.
+#[derive(Clone)]
 pub struct Playable {
     pub route: String,
-    pub hls_master_url: String,
-    /// The master playlist, already fetched: a route only counts as working once its
-    /// master downloads, so a 403 on the playlist falls through to the next route.
-    pub master: String,
+    pub master: Master,
+    /// When the player response was fetched; with `expires_in_seconds` this says when
+    /// the stream URLs stop working.
+    pub fetched_at: SystemTime,
     pub expires_in_seconds: Option<u64>,
     pub captions: Vec<CaptionTrack>,
     pub details: Option<VideoDetails>,
+}
+
+/// No signed URLs or master text in logs.
+impl fmt::Debug for Playable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Playable")
+            .field("route", &self.route)
+            .field("master", &self.master)
+            .field("fetched_at", &self.fetched_at)
+            .field("expires_in_seconds", &self.expires_in_seconds)
+            .field("captions", &self.captions)
+            .field("details", &self.details)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +146,7 @@ impl Extractor {
     }
 
     async fn try_route(&self, video_id: &str, r: &Route) -> Result<Playable, YtError> {
+        let fetched_at = SystemTime::now();
         let pr: PlayerResponse = self.yt.player(video_id, &r.client).await?.into_playable()?;
         let sd = pr.streaming.clone().ok_or(YtError::NoPlayableFormat)?;
         let url = match (&sd.hls_manifest_url, r.kind) {
@@ -130,14 +171,17 @@ impl Extractor {
                 return Err(YtError::Unimplemented("hls::synthesize"));
             }
         };
+        if !media_url_allowed(&url) {
+            return Err(YtError::UntrustedUrl);
+        }
         let master = self.yt.get_text(&url).await?;
         if !master.trim_start().starts_with("#EXTM3U") {
             return Err(YtError::Parse("master is not an HLS playlist".into()));
         }
         Ok(Playable {
             route: r.client.clone(),
-            master,
-            hls_master_url: url,
+            master: Master::Remote { url, text: master },
+            fetched_at,
             expires_in_seconds: sd.expires_in_seconds,
             captions: pr.captions,
             details: pr.details,
