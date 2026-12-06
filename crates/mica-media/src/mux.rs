@@ -137,9 +137,18 @@ impl Drop for Cancel {
         unsafe {
             if self.writer.status() == AVAssetWriterStatus::Writing {
                 self.writer.cancelWriting();
+                #[cfg(test)]
+                CANCELS.with(|c| c.set(c.get() + 1));
             }
         }
     }
+}
+
+// Test hooks: inject an append failure and count cancellations (per thread).
+#[cfg(test)]
+thread_local! {
+    static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CANCELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 const STALL: Duration = Duration::from_secs(30);
@@ -643,6 +652,10 @@ fn step(pipes: &mut [Pipe], writer: &AVAssetWriter) -> Result<bool> {
     if let Some((i, _)) = best
         && let Some(s) = pipes[i].pending.take()
     {
+        #[cfg(test)]
+        if FAIL_APPEND.with(|f| f.get()) {
+            return Err(Error::Writer("injected append failure".into()));
+        }
         // SAFETY: the input is ready and `s` is a valid sample of its media type.
         if !unsafe { pipes[i].input.appendSampleBuffer(&s) } {
             // SAFETY: error of a live writer.
@@ -1201,6 +1214,83 @@ mod tests {
         assert_eq!(duration_s(t(0, 1000, 1)), None);
         assert_eq!(duration_s(t(-5, 1000, 1)), None);
         assert_eq!(time_s(t(0, 1000, 1)), Some(0.0));
+    }
+
+    /// A real AAC file from the system `say`, so no media fixture is needed.
+    fn spoken_m4a(dir: &Path) -> PathBuf {
+        let p = dir.join("in.m4a");
+        let ok = std::process::Command::new("say")
+            .args([
+                "-o",
+                p.to_str().unwrap(),
+                "--data-format=aac",
+                "one two three",
+            ])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "say failed");
+        p
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mica-mux-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn meta(out: PathBuf) -> Meta {
+        Meta {
+            output: out,
+            container: Container::Mp4,
+            title: "t".into(),
+            artist: "a".into(),
+            description: "d".into(),
+            created: None,
+            url: None,
+            artwork_jpeg: None,
+            chapters: vec![Chapter {
+                start: 0.0,
+                title: "c".into(),
+            }],
+            subtitles: vec![Cue {
+                start: 0.2,
+                end: 0.8,
+                text: "s".into(),
+            }],
+            subtitle_lang: "eng".into(),
+        }
+    }
+
+    #[test]
+    fn audio_only_join_end_to_end() {
+        let d = scratch("ok");
+        let out = d.join("out.m4a");
+        let saved = Mux::join(None, &spoken_m4a(&d), &meta(out.clone())).unwrap();
+        assert_eq!(saved.path, out);
+        assert!(std::fs::metadata(&out).unwrap().len() > 1000);
+        let left: Vec<_> = std::fs::read_dir(&d).unwrap().collect();
+        assert_eq!(left.len(), 2, "only input and output remain");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failure_after_start_cancels_and_leaves_nothing() {
+        let d = scratch("fail");
+        let input = spoken_m4a(&d);
+        FAIL_APPEND.with(|f| f.set(true));
+        CANCELS.with(|c| c.set(0));
+        let r = Mux::join(None, &input, &meta(d.join("out.m4a")));
+        FAIL_APPEND.with(|f| f.set(false));
+        assert!(matches!(r, Err(Error::Writer(_))), "{r:?}");
+        assert_eq!(CANCELS.with(|c| c.get()), 1);
+        let left: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("in.m4a")]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
