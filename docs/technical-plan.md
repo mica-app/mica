@@ -44,7 +44,7 @@ Mica 1.0 ships on **2027-01-19** for Apple Silicon Macs on macOS 14 or later, wi
 | --- | --- | --- |
 | RAM idle | about 40 MB (raised from 35, owner 2026-12-06) | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
 | RAM playing 1080p, video's own frame rate (default quality; 1080p30 and 1080p60 both gated) | ≤ 100 MB (raised from 90, owner 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
-| RAM playing 1080p60 | Measured and reported, **not gated** | Same method; selectable in the quality menu |
+| RAM playing 1080p60 | ≤ 100 MB: gated since 2026-12-07, because the default is now the video's own frame rate (was: measured, not gated) | Same method |
 | RAM playing 720p30 | ≤ 65 MB (raised from 45 by the owner, 2026-12-06: measured 51–53 MB) | Same method |
 | RAM audio only | ≤ 30 MB (raised from 25, owner 2026-12-06) | Same method (no decoder process should spawn) |
 | Download size | `.dmg` ≤ 15 MB | Bytes of the signed `.dmg` |
@@ -59,7 +59,7 @@ Baseline from 2026-12-06 (Apple M4, local H.264 files, `measure.sh`): AVPlayer u
 
 At 1080p60 the decoder alone is 70 MB, which leaves about **20 MB** for the whole app. The app's own share has to cover its baseline, a 6–11 MB HLS buffer, the Watch page UI and whatever Home left behind. That only fits if entering Watch evicts the image cache and releases back-stack controllers (§9), and even then it is unproven.
 
-**Decided (owner, 2026-12-06):** the default quality is **1080p30** (HLS itag 270 or similar, **unverified** in the master), and the ≤ 100 MB playing gate applies to it. 1080p60 stays selectable in the quality menu, and the harness measures and reports it, but no gate applies. The 720p30 and audio-only gates are unchanged. Spike 1 still has to show that 1080p30 fits, because the 2026-12-06 run did not measure 1080p30.
+**Superseded 2026-12-07** (default is now the video's own frame rate; see §20). Original text: **Decided (owner, 2026-12-06):** the default quality is **1080p30** (HLS itag 270 or similar, **unverified** in the master), and the ≤ 100 MB playing gate applies to it. 1080p60 stays selectable in the quality menu, and the harness measures and reports it, but no gate applies. The 720p30 and audio-only gates are unchanged. Spike 1 still has to show that 1080p30 fits, because the 2026-12-06 run did not measure 1080p30.
 
 ---
 
@@ -126,7 +126,7 @@ pub struct Chain { links: Vec<Box<dyn Extractor>> } // implements Extractor: tri
 
 **Results to the UI.** Async work returns to the main thread through `dispatch2`'s main queue (`DispatchQueue::main().exec_async`), which wakes the AppKit run loop without polling. Each screen holds a `generation: u64`; results carry the generation they were requested with and are dropped if the screen has moved on. Long-lived streams (download progress, memory meter, feed refresh) go through one `tokio::sync::watch` per topic that the main thread samples at most 4 times a second, so a fast producer cannot flood the run loop.
 
-**QuickJS decision: in-process.** rustypipe runs YouTube's player code with `rquickjs` in-process (its `Cargo.toml` depends on `rquickjs = 0.9`), and Mica's forked deobfuscation module does the same on the current rquickjs. The primary playback route (`web_safari` HLS, §6) does not need signature or `n` deobfuscation (unverified for every video; spike 3 checks), so QuickJS runs only for route 2 and downloads, and only when the player script version changes. Rules: one runtime at a time, memory limit 16 MB, 2 s interrupt timeout, no host functions exposed, runtime dropped immediately after the deobfuscation functions are extracted, results cached by player version. QuickJS is an interpreter, so no JIT entitlement is needed. A sandboxed XPC helper would cost a second process (several MB resident) and an XPC bundle for little gain while the app itself is sandboxed; revisit only if spike 3 shows the transient peak breaks the idle gate or a QuickJS CVE appears.
+**Update 2026-12-06 (spike 3): the current routes need no signature or `n` deobfuscation, so QuickJS is dropped from 1.0; the text below is kept for if it returns.** **QuickJS decision: in-process.** rustypipe runs YouTube's player code with `rquickjs` in-process (its `Cargo.toml` depends on `rquickjs = 0.9`), and Mica's forked deobfuscation module does the same on the current rquickjs. The primary playback route (`web_safari` HLS, §6) does not need signature or `n` deobfuscation (unverified for every video; spike 3 checks), so QuickJS runs only for route 2 and downloads, and only when the player script version changes. Rules: one runtime at a time, memory limit 16 MB, 2 s interrupt timeout, no host functions exposed, runtime dropped immediately after the deobfuscation functions are extracted, results cached by player version. QuickJS is an interpreter, so no JIT entitlement is needed. A sandboxed XPC helper would cost a second process (several MB resident) and an XPC bundle for little gain while the app itself is sandboxed; revisit only if spike 3 shows the transient peak breaks the idle gate or a QuickJS CVE appears.
 
 **Memory implications.** Two tokio workers plus two blocking threads keep thread stacks touched to well under 1 MB. One `reqwest::Client` for everything: `pool_max_idle_per_host(1)`, `pool_idle_timeout(30 s)`, HTTP/2 where the server offers it. HTTP/2 is enabled explicitly (reqwest's `http2` feature; it was off until 2026-12-06 while this text already claimed it). Verified 2026-12-06: `www.youtube.com` and `manifest.googlevideo.com` negotiate HTTP/2; the `rr*.googlevideo.com` segment hosts answered HTTP/1.1. No global caches without a byte cap; every cache is listed in §9.
 
@@ -269,7 +269,7 @@ AVPlayer cannot play YouTube's split DASH formats, so every playback route must 
 
 | Order | Route | Why | Token needs (yt-dlp PO Token Guide) |
 | --- | --- | --- | --- |
-| 1 | `web_safari` player request → HLS master (`hlsManifestUrl`), filtered to H.264 + AAC | Native HLS up to 1080p60 (itags 231/311/312 seen 2026-12-06) | The guide says `web_safari` HLS formats currently need no GVS PO token |
+| 1 | `web_safari` player request → HLS master (`hlsManifestUrl`), filtered to H.264 + AAC. **Update 2026-12-06 (spike 3): `web_safari` stopped returning formats; the HLS master now comes from the `visionos` client (18/18 canary videos)** | Native HLS up to 1080p60 (itags 231/311/312 seen 2026-12-06) | The guide says `web_safari` HLS formats currently need no GVS PO token |
 | 2 | `android_vr` player request → DASH H.264 + AAC formats → **synthesized HLS** (local master and media playlists using `EXT-X-MAP` + `EXT-X-BYTERANGE` from each format's `sidx`) | Works when HLS is missing or blocked; same files used for downloads | Listed as needing no PO token; "made for kids" videos unavailable |
 1.0 ships routes 1 and 2 only. `web_embedded` (embeddable videos only) is a 1.x candidate. `tv` is not usable without cookies, because the guide says its formats are DRM'd without them, so it waits for 1.1's optional account. The client order and which routes are on come from the signed rules, so a route can be added or switched off without an app update when its code is already in the app.
 
@@ -365,7 +365,7 @@ A scheduled GitHub Actions job (macOS runner, 06:00 UTC) runs `mica-yt`'s live t
 ### HLS selection
 
 1. Fetch the master playlist (route 1) or synthesize one (routes 2–4).
-2. Filter: keep only `CODECS` with `avc1` and `mp4a`, and drop variants above the user's cap or the smart-quality cap. The cap compares the short side (`min(width, height)`), so portrait videos are capped like landscape ones. The default cap is 1080 lines at ≤ 30 fps (`hls::Cap::new`, `max_fps: Some(30)`), so 60 fps variants are present only when the user picks 1080p60 or 720p60 in the quality menu (`max_fps: None`). The master is untrusted input: every URI must be https on `*.googlevideo.com` or its variant/rendition is dropped, `EXT-X-KEY`/`SESSION-KEY`/`SESSION-DATA` are removed (YouTube HLS is unencrypted), malformed attribute lists are rejected (implemented 2026-12-06 in `mica-yt::hls`). Audio only uses `Cap { audio_only: true, .. }`: a master whose single variant is the AAC-LC rendition.
+2. Filter: keep only `CODECS` with `avc1` and `mp4a`, and drop variants above the user's cap or the smart-quality cap. The cap compares the short side (`min(width, height)`), so portrait videos are capped like landscape ones. The default cap is 1080 lines at the video's own frame rate (`hls::Cap::new`, `max_fps: None`, changed 2026-12-07); `max_fps: Some(30)` exists for an opt-in battery saver. The master is untrusted input: every URI must be https on `*.googlevideo.com` or its variant/rendition is dropped, `EXT-X-KEY`/`SESSION-KEY`/`SESSION-DATA` are removed (YouTube HLS is unencrypted), malformed attribute lists are rejected (implemented 2026-12-06 in `mica-yt::hls`). Audio only uses `Cap { audio_only: true, .. }`: a master whose single variant is the AAC-LC rendition.
 3. Serve the filtered master through an `AVAssetResourceLoaderDelegate` on a custom scheme (`mica-hls://<id>/master.m3u8`). Media playlist and segment URIs inside stay absolute `https://` so AVFoundation fetches them itself. Synthesized media playlists are also served by the delegate. **Unverified:** that AVPlayer fetches absolute HTTPS media playlists listed in a resource-loader master without routing them back to the delegate (spike 1).
 4. Manual quality = a master with one variant, swapped in with `replaceCurrentItem` at the current time.
 
@@ -564,7 +564,7 @@ The film window follows the focus-trap rule in §4.
 
 ---
 
-## 14. Phase 1 spikes (Dec 14–20), in order
+## 14. Phase 1 spikes (planned Dec 14–20; started early on 2026-12-06), in order
 
 | # | Spike | Pass | Fail → |
 | --- | --- | --- | --- |
@@ -581,7 +581,7 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 
 | # | Risk or decision | Recommendation |
 | --- | --- | --- |
-| 1 | 1080p60 HLS cannot fit 90 MB: the decoder alone used 70 MB, and the network buffer and UI live in-process | Decided: 1080p30 default and gated at 90 MB; 1080p60 selectable, measured, not gated |
+| 1 | 1080p60 HLS cannot fit 90 MB: the decoder alone used 70 MB, and the network buffer and UI live in-process | Superseded 2026-12-07: gate raised to 100 MB and the default is the video's own frame rate (1080p60 for 60 fps uploads), gated; 1080p60 from real YouTube still to be measured |
 | 2 | Idle 35 MB vs thumbnail memory (~15 MB for a full Home at 2× Retina, 32-bit) | Decode at 1.5×, 16:9 sources, 12 MB LRU cap; idle definition fixed by the owner (§1) |
 | 3 | YouTube removes token-free routes (PO tokens / SABR everywhere) | Canary + signed rules to switch clients quickly; in-process BotGuard via QuickJS as a 1.x decision only if forced. No yt-dlp (cut) |
 | 4 | rustypipe is effectively unmaintained: last release 2025-04-23, last code change 2025-06-18 (the 2026-08-03 commit is a licence-id change), CI failing, Renovate disabled | Own the Innertube client in `mica-yt` from day one, forking rustypipe modules where useful (extraction track, §6) |
@@ -663,7 +663,7 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 | Memory ceiling for optional features (owner, 2026-12-07) | Any combination of opt-in features (4K, upscaling, interpolation, downloads running) must stay under **500 MB** total (app + decoder + helpers). The normal gates (40/100/65/30 MB) stay for the default experience. Plus a dedicated optimisation pass aiming below the gates, not just under them | §1 |
 | Added to 1.0 (owner, 2026-12-07) | Hidden-window audio only, battery/idle behaviour, instant feel, disk caps, sleep timer, per-channel playback settings, word filters, viewing stats and limits, Takeout watch-history import, transcript search, on-device caption translation, Shortcuts and Spotlight, read-only live chat, Handoff (tracked in docs/review-followups.md). Chromecast: no | §4–§10 |
 | 1440p and 4K playback (2026-12-07) | In 1.0, offered in the quality menu (not the default) when the display is larger than 1080p and the Mac decodes the format in hardware. Likely only AV1 variants of the HLS master on Macs with AV1 decoding (M3 and later; spike 4 found AV1 4K playable and VP9 4K not on M4); M1/M2 stay at 1080p60. Exempt from the 100 MB gate because the user chooses it, but measured and reported | §1, §7 |
-| Live streams and new-upload alerts (2026-12-07) | In 1.0: live playback proven through the HLS route (including seeking back in the DVR window) and covered by the nightly live set; local macOS notifications when a subscribed channel with `notify` on uploads, from the RSS refresh. Live chat stays out of 1.0 | §6, §7, §10 |
+| Live streams and new-upload alerts (2026-12-07) | In 1.0: live playback proven through the HLS route (including seeking back in the DVR window) and covered by the nightly live set; local macOS notifications when a subscribed channel with `notify` on uploads, from the RSS refresh. Read-only live chat was added to 1.0 later the same day (row above) | §6, §7, §10 |
 | Deferred by owner (2026-12-07) | Made-for-kids playback (open bug from spike 3) and per-screen accessibility were offered for 1.0 and not chosen: made-for-kids stays a tracked open bug with a clear block screen; VoiceOver and keyboard work stays in Phase 5 | §6, §4 |
 | Website | A static download site (what Mica does, screenshots, the intro film, download, install and first-open steps, FAQ) on GitHub Pages; built near 1.0 (owner: later), ships with 1.0. Not a browser version of the client | §15 |
 | Platforms | Mac only for 1.0. Windows later, after Mac 1.0: shares mica-yt, mica-store and the download logic; needs its own interface and video player | §2 |
