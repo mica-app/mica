@@ -51,7 +51,7 @@ fn filter_keeps_only_avc1_up_to_cap() {
         vs.iter()
             .all(|v| v.codecs.contains("avc1") && v.height <= 1080)
     );
-    // 1080p60 only when the user picks it (max_fps None).
+    // The default keeps the video's own frame rate, so 1080p60 is kept.
     assert!(vs.iter().any(|v| v.height == 1080 && v.fps == Some(60.0)));
     assert!(!f.contains("vp09") && !f.contains("av01"));
     assert!(f.contains("GROUP-ID=\"233\"") && f.contains("GROUP-ID=\"234\""));
@@ -59,9 +59,26 @@ fn filter_keeps_only_avc1_up_to_cap() {
 }
 
 #[test]
-fn default_cap_drops_60fps() {
+fn default_cap_keeps_60fps() {
     let m = fx("master_aqz.m3u8");
-    let f = filter(&m, cap(1080, false)).unwrap();
+    let vs = hls::variants(&filter(&m, cap(1080, false)).unwrap());
+    assert!(
+        vs.iter().any(|v| v.height == 1080 && v.fps == Some(60.0)),
+        "{vs:?}"
+    );
+}
+
+#[test]
+fn battery_cap_30fps_drops_60fps() {
+    let m = fx("master_aqz.m3u8");
+    let f = filter(
+        &m,
+        Cap {
+            max_fps: Some(30),
+            ..cap(1080, false)
+        },
+    )
+    .unwrap();
     let vs = hls::variants(&f);
     assert!(!vs.is_empty());
     assert!(vs.iter().all(|v| v.fps.unwrap_or(0.0) <= 30.0), "{vs:?}");

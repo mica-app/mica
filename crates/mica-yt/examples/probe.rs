@@ -1,4 +1,4 @@
-//! `cargo run -p mica-yt --example probe -- [--cap 1080] [--fps60] [--check] <video id>...`
+//! `cargo run -p mica-yt --example probe -- [--cap 1080] [--fps30] [--check] <video id>...`
 //! Prints the chosen route, the HLS master host (never the full URL), and the variants left
 //! after `hls::filter`. `--check` also fetches the best variant's media playlist and its
 //! first segment (Range 0-1023) to prove the URLs are playable without deciphering.
@@ -9,14 +9,14 @@ use mica_yt::{Extractor, hls};
 async fn main() {
     let mut cap = 1080;
     let mut check = false;
-    let mut fps60 = false;
+    let mut fps30 = false;
     let mut ids = vec![];
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--cap" => cap = args.next().and_then(|v| v.parse().ok()).unwrap_or(1080),
             "--check" => check = true,
-            "--fps60" => fps60 = true,
+            "--fps30" => fps30 = true,
             _ => ids.push(a),
         }
     }
@@ -48,7 +48,7 @@ async fn main() {
         );
         let all = hls::variants(master).len();
         let c = hls::Cap {
-            max_fps: if fps60 { None } else { Some(30) },
+            max_fps: if fps30 { Some(30) } else { None },
             ..hls::Cap::new(cap)
         };
         let filtered = match hls::filter(master, c) {

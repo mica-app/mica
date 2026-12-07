@@ -13,8 +13,10 @@ pub struct Cap {
     /// Keep variants whose short side (min of width, height) is at most this, so portrait
     /// videos are capped the same way as landscape ones.
     pub max_height: u32,
-    /// Keep variants at most this frame rate. `None` keeps 60 fps (only when the user
-    /// picks it: 1080p60 costs more decoder memory than the gate allows by default).
+    /// Keep variants at most this frame rate. `None` (the default) plays each video at its
+    /// own frame rate, so 60 fps uploads stay 60 fps at 720p and 1080p (owner, 2026-12-07).
+    /// `Some(30)` is for the battery saver; YouTube has no 30 fps 720p+ variant of a 60 fps
+    /// upload, so it lowers the resolution of those videos.
     pub max_fps: Option<u32>,
     /// Keep SUBTITLES media groups (WebVTT) referenced by kept variants.
     pub keep_subtitles: bool,
@@ -23,11 +25,11 @@ pub struct Cap {
 }
 
 impl Cap {
-    /// `max_height`, at most 30 fps, no subtitles, video.
+    /// `max_height`, the video's own frame rate, no subtitles, video.
     pub fn new(max_height: u32) -> Cap {
         Cap {
             max_height,
-            max_fps: Some(30),
+            max_fps: None,
             keep_subtitles: false,
             audio_only: false,
         }

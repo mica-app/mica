@@ -22,7 +22,7 @@ An independent review found errors in the first draft. The owner then settled ev
 
 **Owner decisions (2026-12-06)**, recorded in §20:
 
-1. Default quality is **1080p30** and the playing gate (now 100 MB) stays. 1080p60 stays selectable in the quality menu and is measured but not gated.
+1. Default quality is **1080p at the video's own frame rate** (owner, 2026-12-07, replacing 1080p30): 60 fps uploads play at 1080p60, others at 24–30 fps. The 100 MB playing gate applies to both. YouTube has no 30 fps 720p+ variant of a 60 fps upload, so a 30 fps cap would drop those videos to 480p.
 2. **No Apple Developer account, ever.** Mica uses one permanent self-signed certificate for the life of the app, and there is no path to switch to a Developer ID later. The download page explains the first-open approval (§13).
 3. **Welcome film stays in 1.0.** Its memory is transient and released afterwards, and it is tested (§12).
 4. **Cut from 1.0:** mini player, saved setups, and automatic PiP. The manual PiP button stays.
@@ -43,7 +43,7 @@ Mica 1.0 ships on **2027-01-19** for Apple Silicon Macs on macOS 14 or later, wi
 | Gate | Budget | How it is measured |
 | --- | --- | --- |
 | RAM idle | about 40 MB (raised from 35, owner 2026-12-06) | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
-| RAM playing 1080p30 (default quality) | ≤ 100 MB (raised from 90, owner 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
+| RAM playing 1080p, video's own frame rate (default quality; 1080p30 and 1080p60 both gated) | ≤ 100 MB (raised from 90, owner 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
 | RAM playing 1080p60 | Measured and reported, **not gated** | Same method; selectable in the quality menu |
 | RAM playing 720p30 | ≤ 65 MB (raised from 45 by the owner, 2026-12-06: measured 51–53 MB) | Same method |
 | RAM audio only | ≤ 30 MB (raised from 25, owner 2026-12-06) | Same method (no decoder process should spawn) |
@@ -434,7 +434,7 @@ Leaving Watch (no mini player in 1.0, so playback stops unless PiP is open): rem
 | Screen | Budget | Main cost |
 | --- | --- | --- |
 | Home / Subscriptions / Search idle | 40 MB | Visible thumbnails (≤ 12 MB cap; about 10 MB for a full Retina Home at 1.5×) |
-| Watch, playing 1080p30 (default) | 100 MB total with decoder (gated); 1080p60 measured, not gated | Decoder (70 MB at 1080p60, lower at 30 fps, to be measured); HLS buffer 6–11 MB; Up next thumbnails at 168 pt wide; image cache emptied on entry |
+| Watch, playing 1080p at the video's own rate (default) | 100 MB total with decoder, gated at 30 and 60 fps | Decoder (70 MB at 1080p60, lower at 30 fps, to be measured); HLS buffer 6–11 MB; Up next thumbnails at 168 pt wide; image cache emptied on entry |
 | Watch, audio only | 30 MB | Buffer, one artwork image |
 | History, Downloads | 30 MB | Text and small thumbnails |
 | Settings window open (on top of idle) | +5 MB | Text, 8 icon tiles; freed when closed |
@@ -643,7 +643,7 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 
 | Topic | Decision | Where |
 | --- | --- | --- |
-| Default quality and RAM gate | 1080p30 default, gated at ≤ 100 MB; 1080p60 selectable, measured, not gated | §1, §7, §9, §14 |
+| Default quality and RAM gate | 1080p at the video's own frame rate (60 fps stays 60; changed from 1080p30 on 2026-12-07), gated at ≤ 100 MB for 30 and 60 fps. Battery saver may cap at 30 fps, which lowers 60 fps uploads to 480p, so it is opt-in | §1, §7, §9, §14 |
 | Apple Developer account | Never; one permanent self-signed certificate for the life of the app; the download page, `.dmg` and welcome setup explain first-open approval | §5, §13, §15 |
 | Welcome film | Kept in 1.0; memory is transient and released after setup; tested per §12 | §4, §12 |
 | Mini player | Cut from 1.0 | §4, §7 |
