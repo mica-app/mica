@@ -86,7 +86,7 @@ All are recorded in `docs/technical-plan.md` §20 with dates. Short form:
   - A web version: it needed a local helper or a hosted server.
   - A browser extension: it loses low memory, full downloads, AirPlay and the native feel.
   - A hosted Invidious-style server: bandwidth costs about 2 GB/h per 1080p viewer, YouTube blocks data-centre addresses, and it carries legal risk.
-- Free, GPL-3.0, on GitHub at `github.com/mica-app` (org exists; repo not pushed yet).
+- Free, GPL-3.0, public on GitHub at https://github.com/mica-app/mica since 2026-12-07.
 - **No Apple Developer account, ever.** One permanent self-signed certificate (30 years). The first open needs System Settings → Privacy & Security → Open Anyway, explained on the download page and in the `.dmg`. Sparkle 2 handles updates. No Homebrew cask.
 - A static download site on GitHub Pages, built near 1.0.
 
@@ -168,14 +168,14 @@ How the playing numbers split: at 1080p about 41–45 MB is the decoder process 
 
 ## Part 7: what exists right now
 
-- **main** (local only, not pushed):
+- **main** (public at https://github.com/mica-app/mica):
   - `mica-yt` (Innertube client, visitor data, search, player routes, the HLS filter with the safe-tag allowlist, the host allowlist, typed errors).
   - `mica-media` (the MP4 muxer, the Objective-C exception test).
   - The workspace, `xtask` skeleton, `fuzz/` crate, `deny.toml`, docs and design.
   - 54+ tests pass; clippy is clean.
-- **Branch `worktree-agent-a473e2583a216d6c5`:** the spike 1+2 Rust player with objc2 (HLS through a resource loader, the Home release experiment, a memory gate harness in `xtask`). It also has uncommitted work-in-progress in that helper's folder. It needs rebasing onto main and still has its own duplicate HLS filter.
-- **Branch `worktree-agent-a83ea982903951b31` (d962d1a, paused):** the real AppKit shell. Cinema-dark window, top bar, sidebar with a 72 pt rail, chips, a 3-column grid of live search results, thumbnails through ImageIO into an 8 MB LRU. Idle is 41 MB (its logo SVG was pulling in CoreImage and Metal, about 11 MB, so it now uses a PNG). It uses the system font, not Inter yet.
-- **Branch `worktree-agent-aaeb422208e747ad9` (ee70a5d, paused):** `mica-yt` feed parsing (browse, next, search, comments with replies and sorting, channel, chapters from descriptions, Shorts, YouTube's newer card format), with scrubbed fixtures. One chapters test fix hasn't been re-run, and the fixture tests have never run.
+- **Branch `worktree-agent-a473e2583a216d6c5`** (on GitHub as `wip/player-spike`): the spike 1+2 Rust player with objc2 (HLS through a resource loader, the Home release experiment, a memory gate harness in `xtask`). It also has uncommitted work-in-progress in that helper's folder. It needs rebasing onto main and still has its own duplicate HLS filter.
+- **Branch `worktree-agent-a83ea982903951b31`** (on GitHub as `wip/app-shell`, paused): the real AppKit shell. Cinema-dark window, top bar, sidebar with a 72 pt rail, chips, a 3-column grid of live search results, thumbnails through ImageIO into an 8 MB LRU. Idle is 41 MB (its logo SVG was pulling in CoreImage and Metal, about 11 MB, so it now uses a PNG). It uses the system font, not Inter yet.
+- **Branch `worktree-agent-aaeb422208e747ad9`** (on GitHub as `wip/youtube-feeds`, paused): `mica-yt` feed parsing (browse, next, search, comments with replies and sorting, channel, chapters from descriptions, Shorts, YouTube's newer card format), with scrubbed fixtures. One chapters test fix hasn't been re-run, and the fixture tests have never run.
 - **Design:**
   - `design/mica.html`: a clickable prototype of every screen, with about 72 features working.
   - 54 screenshots in `design/screens/`.
