@@ -659,6 +659,7 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 | Idle gate definition | Home open, first screen of thumbnails loaded, 60 s after launch, no video loaded, window 1440 × 900 | §1 |
 | Settings | Separate window like System Settings: 8 panes with coloured icon tiles, search across all settings, 900 × 660 default, size remembered, ⌘, | §4 |
 | RAM gates raised | Idle 40 MB, 1080p30 100 MB, 720p30 65 MB, audio only 30 MB (from 35/90/45/25; 720p measured 51–53 MB) | §1 |
+| Upscaling | Not in 1.0. Later (1.1 or after), opt-in only, and only after the playback memory gates are measured on more Macs; 30 fps videos are never frame-interpolated (owner, 2026-12-06 and 2026-12-07) | §7 |
 | Website | A static download site (what Mica does, screenshots, the intro film, download, install and first-open steps, FAQ) on GitHub Pages; built near 1.0 (owner: later), ships with 1.0. Not a browser version of the client | §15 |
 | Platforms | Mac only for 1.0. Windows later, after Mac 1.0: shares mica-yt, mica-store and the download logic; needs its own interface and video player | §2 |
 | Build order | Native Mac app directly (owner, 2026-12-07). A web version and a browser extension were both considered and dropped: the extension loses low memory, full downloads, AirPlay and the native feel, and a hosted site needs paid servers YouTube blocks. Windows gets its own standalone app after Mac 1.0. The mica-yt feed parsing written for the web version (browse, next, comments, channel, chapters) is kept for the app | §2, §19 |
