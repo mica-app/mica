@@ -43,8 +43,9 @@ Mica 1.0 ships on **2027-01-19** for Apple Silicon Macs on macOS 14 or later, wi
 | Gate | Budget | How it is measured |
 | --- | --- | --- |
 | RAM idle | about 40 MB (raised from 35, owner 2026-12-06) | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
-| RAM playing 1080p, video's own frame rate (default quality; 1080p30 and 1080p60 both gated) | ≤ 100 MB (raised from 90, owner 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
-| RAM playing 1080p60 | ≤ 100 MB: gated since 2026-12-07, because the default is now the video's own frame rate (was: measured, not gated) | Same method |
+| RAM playing 1080p, video's own frame rate (default quality; for 24–30 fps videos) | ≤ 100 MB (raised from 90, owner 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
+| RAM playing 1080p60 | ≤ 140 MB (owner delegated, 2026-12-07; was 100). Measured by the round 1 review: 118–138 MB in a bare player, of which the system decoder is 69–78 MB. Target lower after the optimisation items; revisit with AV1 numbers | Same method, app + decoder sampled at the same instant every 0.25 s |
+| Decoder health after stop | `VTDecoderXPCService` footprint ≤ 12 MB ten seconds after playback stops (launchd keeps the process; it need not exit) | `footprint` per decoder pid |
 | RAM playing 720p30 | ≤ 65 MB (raised from 45 by the owner, 2026-12-06: measured 51–53 MB) | Same method |
 | RAM audio only | ≤ 30 MB (raised from 25, owner 2026-12-06) | Same method (no decoder process should spawn) |
 | Download size | `.dmg` ≤ 15 MB | Bytes of the signed `.dmg` |
@@ -667,9 +668,24 @@ The rest of Phase 1 (window and sidebar, SQLite, settings, CI with all gates) ru
 | Deferred by owner (2026-12-07) | Made-for-kids playback (open bug from spike 3) and per-screen accessibility were offered for 1.0 and not chosen: made-for-kids stays a tracked open bug with a clear block screen; VoiceOver and keyboard work stays in Phase 5 | §6, §4 |
 | Website | A static download site (what Mica does, screenshots, the intro film, download, install and first-open steps, FAQ) on GitHub Pages; built near 1.0 (owner: later), ships with 1.0. Not a browser version of the client | §15 |
 | Platforms | Mac only for 1.0. Windows later, after Mac 1.0: shares mica-yt, mica-store and the download logic; needs its own interface and video player | §2 |
+| Gates and minimum macOS (owner delegated, 2026-12-07) | 1080p60 gate 140 MB, 24–30 fps gate 100 MB (§1). Minimum macOS stays **14 (Sonoma)**: everything core works there. Features needing a newer macOS appear only where they work and are hidden elsewhere with no broken buttons: Smooth motion and on-device caption translation need macOS 26; Sharpen uses MetalFX with a YUV-to-RGB step on 14+ | §1, §13 |
+| Curated 1.0 additions from the round 1 review (owner delegated, 2026-12-07) | Stable volume (YouTube's loudness tags drive `AVPlayer.volume`; on by default), "1080p Enhanced bitrate" as a quality-menu item, link intake (paste anywhere, drag a URL, `mica://`, Services), hold Space for 2×, full SponsorBlock categories behind a "More categories" disclosure (default stays sponsor only), copy text from video (Vision), study bookmarks with Markdown export, OPML import and export. **1.1:** most-replayed graph, multiview, silence skip, community posts, external-display dim | §7, §10 |
+| Product organisation rules (owner delegated, 2026-12-07) | §21: five homes only, no new sidebar destinations, quiet defaults, progressive disclosure | §21 |
 | Build order | Native Mac app directly (owner, 2026-12-07). A web version and a browser extension were both considered and dropped: the extension loses low memory, full downloads, AirPlay and the native feel, and a hosted site needs paid servers YouTube blocks. Windows gets its own standalone app after Mac 1.0. The mica-yt feed parsing written for the web version (browse, next, comments, channel, chapters) is kept for the app | §2, §19 |
 
 `DESIGN.md` and the prototype still show the cut items: the mini-player row in the player menu, saved setups in Customize, auto-PiP in Settings, the yt-dlp row in Advanced, the boost slider on streams, and Settings as an in-content screen instead of its own window. They need a matching update in a separate change.
+
+
+## 21. Product organisation rules (2026-12-07)
+
+The owner asked that Mica stay easy to understand however many features it gains. These rules bind every screen and every new feature.
+
+1. **Five homes only:** the sidebar (destinations), the player menu, Settings (8 panes with search across all settings), the ⌘K command bar, and right-click menus. Every feature lives in exactly one home and is findable from ⌘K and Settings search. **No new sidebar destinations in 1.0.**
+2. **Quiet defaults.** New features are off unless they are invisible conveniences (stable volume, hold Space for 2×, link intake). Anything with a visible cost is off.
+3. **Progressive disclosure.** Advanced options sit behind "More" or a disclosure. A Settings group shows at most 7 rows before "Show more". The player menu has at most 8 top-level items; quality, speed, captions and audio are submenus.
+4. **One-line rule.** A feature most people would not understand in five seconds gets one plain line in Settings and no other UI.
+5. **Teaching budget.** The first-run walkthrough teaches at most 6 things. A release's "What's new" sheet lists at most 3.
+6. **Audit before 1.0.** Count interactive elements per screen and items per menu; any screen above 12 above the fold, or menu above 8, needs a written reason or a cut.
 
 ---
 

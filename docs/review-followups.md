@@ -50,3 +50,39 @@ Findings on code that does not exist yet. Each is a hard requirement in `docs/te
 | [ ] | Shortcuts app actions (play Watch later, search, open video) and Spotlight indexing of downloads and history (owner, 2026-12-07) | Phase 4 extras | §4 | Shortcut runs; Spotlight finds a download |
 | [ ] | Read-only live chat and live chat replay (owner, 2026-12-07) | Phase 4 extras | §6, §7 | Chat shows for a live and a replay fixture |
 | [ ] | Handoff: continue the same video at the same moment on iPhone/iPad (opens it on youtube.com or the YouTube app there) (owner, 2026-12-07) | Phase 4 extras | §4 | Handoff offer appears on a nearby iPhone |
+| [ ] | O-1 Synthesize fMP4 byte-range HLS from DASH AV1 (itag 399) on AV1-decoding Macs; separate default 1080p from "1080p Enhanced bitrate"; measure app and decoder for AV1 vs H.264 at 1080p60 (round 1) | Phase 2 player track | §6, §7 | Decoder and app MB per codec in docs/spikes |
+| [ ] | O-2 `malloc_zone_pressure_relief` on a 2 s delayed timer after playback teardown (round 1) | Phase 2 player track | §7, §9 | App footprint 10 s after stop within 5 MB of idle |
+| [ ] | O-3 Thumbnails as 32-bit BGRA IOSurfaces with purgeable eviction and `kCGImageSourceShouldCache: false`, no 16-bit repack (round 1: 9 cards cost 14 MB) | Phase 2 browse track | §9 | Idle gate with 9 cards ≤ 30 MB |
+| [ ] | O-4 Stream `search`, `browse`, `next` JSON with a serde Visitor, no `serde_json::Value` trees (round 1: 15–28 MB spikes) | Phase 2 extraction track | §6 | Transient peak on cold Home drops ≥ 10 MB |
+| [ ] | O-5 Sort variants best-first on main and set `startsOnFirstEligibleVariant = true` (round 1: 25 s blurry start) | Phase 1 (mica-yt::hls) | §7 | Test: first variant is the highest kept; first-minute indicated bitrate check |
+| [ ] | O-6 Draw sidebar and toolbar icons from CGPath, not SF Symbols; remove mask constraints in cards (round 1: CoreSVG allocations) | Phase 2 browse track | §4 | Empty-shell footprint drops ≥ 3 MB |
+| [ ] | O-7 VTFrameProcessor on macOS 26+ for Sharpen and Smooth motion; MetalFX plus YUV-to-RGB on 14–15; hide what a macOS version cannot do | Phase 2 player track | §7 | Feature visibility matrix tested per macOS |
+| [ ] | O-8 Generate the intro music live (AVAudioEngine) instead of shipping a 1 MB file; use AVAudioUnitReverb | Phase 4 extras | §9, §13, §19 | No audio asset in the bundle; intro memory ≤ 60 MB |
+| [ ] | O-9 Lazy tx3g sample creation in `Mux::join`; `shouldOptimizeForNetworkUse = true` | Phase 3 downloads | §8 | 3 h captions join peak ≥ 15 MB lower |
+| [ ] | O-10 Gate the 1 Hz meter and 2 s hang watchdog on window visibility so idle Mica enters App Nap (round 1) | Phase 5 polish | §9, §17 | 0 wakeups per minute idle |
+| [ ] | O-11 Render cold Home < 50 ms from a cached SQLite snapshot, refresh in the background with ETag (round 1) | Phase 2 browse track | §1, §5 | `xtask gate start` < 0.5 s |
+| [ ] | E-1 Fix the two failing never-run feed tests (Music videos, truncated comments); view counts, channel ids, 16:9 thumbnails (round 1) | Phase 1 | §6 | `cargo test -p mica-yt` green |
+| [ ] | E-2 Choose the audio rendition by DEFAULT=YES and LANGUAGE, never the first EXT-X-MEDIA, so hidden-window audio never switches language (round 1) | Phase 1 (mica-yt::hls) | §7 | Test on a multi-language master |
+| [ ] | E-3 Fix the intro: wrong shortcut for PiP, wrong feature locations, accent and icon mismatches (round 1: design/welcome.html lines 400, 449, 481, 537, 688) | Phase 4 extras | §4 | Walkthrough text matches mica.html and DESIGN.md |
+| [ ] | E-4 Window minimum 720 × 480, not 1000 × 640 (round 1) | Phase 2 browse track | §4 | Split view works on a 13-inch MacBook |
+| [ ] | E-5 Accent and Settings-tile colours meet 4.5:1 with their foreground: darken or use dark glyphs for Blue, Teal, Green and 6 of 8 tiles (round 1) | Phase 1 (tokens) | §4, §1 | `xtask gate contrast` green |
+| [ ] | E-6 Refresh expired HLS URLs after sleep (about 5.5 h) with a silent reload at the same position (round 1) | Phase 2 player track | §6, §7 | Simulated expiry resumes without a black screen |
+| [ ] | E-7 Startup autoreleasepool and catch_unwind on every Objective-C callback in mica-app (round 1) | Phase 1 | §17 | Panic-in-callback test aborts cleanly |
+| [ ] | E-8 `--self-test` must never start system PiP on screen (round 1) | Phase 1 (self-test) | §12 | Test mode stubs PiP |
+| [ ] | E-9 Test the Sparkle update path on an un-notarised build early (Gatekeeper re-block, container continuity) (round 1) | Phase 3 release | §13 | Two local builds update in place with no prompt |
+| [ ] | W-2 Fix the RAM harness: peak of the simultaneous sum, no yt-dlp, decoder judged by footprint (round 1) | Phase 1 (xtask) | §12 | Harness reproduces a known number within 5 % |
+| [ ] | W-6 Fallback Home topic channels use Innertube browse cached in SQLite, not RSS (round 1) | Phase 2 browse track | §6 | Home renders with no subscriptions |
+| [ ] | W-7 Plan §11 network list and the prototype's Privacy pane list every host (images, add-on thumbnail host) (round 1) | Phase 1 docs | §11 | List matches `host_allowed` |
+| [ ] | W-8 Add `MicaMux.xpc` to the inside-out codesign order (round 1) | Phase 3 release | §13 | `codesign --verify --strict` passes |
+| [ ] | W-9 Default download folder is Downloads/Mica in the prototype and DESIGN.md, not Movies (round 1) | Phase 1 docs | §8, §11 | Prototype matches entitlements |
+| [ ] | W-10 Correct stale numbers: clippy warnings, welcome scene count, screenshot count, language codes (round 1) | Phase 1 docs | n/a | Docs match the code |
+| [ ] | F-1 Stable volume from YT-EXT-ABSOLUTE-LOUDNESS (attenuate AVPlayer.volume; prefer the DRC rendition); on by default (round 1) | Phase 2 player track | §7 | Loud fixture lowered to target; no memory cost |
+| [ ] | F-5 "1080p Enhanced bitrate" as a quality-menu item (round 1) | Phase 2 player track | §7 | Menu lists it when the master offers it |
+| [ ] | F-4 Link intake: paste anywhere, drag a URL, `mica://`, Services (round 1) | Phase 2 browse track | §4 | Each route opens the right Watch page |
+| [ ] | F-8 Hold Space for 2× speed with a small pill (round 1) | Phase 2 player track | §7 | Tap still toggles play |
+| [ ] | F-3 Full SponsorBlock categories behind "More categories"; default stays sponsor only; "Jump to highlight" (round 1) | Phase 4 extras | §10 | Settings shows 1 row until expanded |
+| [ ] | F-2 Copy text from video via Vision on the paused frame, in the player menu (round 1) | Phase 4 extras | §7 | Recognises text in a fixture frame; no idle cost |
+| [ ] | F-6 Study bookmarks: key B drops a note at the current time; Markdown export; found in ⌘K (round 1) | Phase 4 extras | §5, §7 | Unit test on export |
+| [ ] | F-10 OPML subscription import and export (round 1) | Phase 3 library | §5 | Fixture round trip |
+| [ ] | 1.1 backlog: most-replayed graph, multiview, silence skip on downloads, community posts, external-display dim (round 1 F-7, F-11, F-9, F-10) | 1.1 | n/a | n/a |
+| [ ] | Intro scene for Sharpen and Smooth motion is shown only on macOS versions that support the features | Phase 4 extras | §7 | Scene hidden on macOS 14 and 15 for Smooth motion |
