@@ -18,7 +18,7 @@ A free, GPL-3.0, native macOS YouTube client in Rust (AppKit through objc2, AVPl
 6. **Models:** Sonnet for bulk work, Opus for design-heavy work. Never Fable unless the user asks.
 7. **Review:** the orchestrator (Claude) reviews every change itself before merging. Do not use CodeRabbit (owner decision, 2026-12-06).
 8. Work in your own git worktree and branch; the orchestrator merges to `main`.
-9. **Disk space:** never keep large test media. Download or generate test videos into `target/`, delete them (and any joined outputs) as soon as the measurement is recorded, and report sizes, not files. Keep the Mac at 20 GB free or more; check `df -h /` before downloading anything over 500 MB.
+9. **Disk space and Google Drive (owner, 2026-12-07):** keep the Mac at 20 GB free or more (`df -h /` before anything over 500 MB). Large things that aren't code go to Google Drive, not the Mac: `~/Library/CloudStorage/GoogleDrive-*/My Drive/Claude/Mica/` with `test-media/`, `measurements/`, `screenshots/`, `builds/`, `backups/`. Drive streams files, so they cost no local space and open on demand (internet needed). Write there directly, or move and then delete the local copy. **Never** put in Drive: git repos or worktrees, `target/` or other build caches (delete or rebuild them), anything a build or test writes to continuously, or secrets, keys and tokens.
 
 ## Commands
 - Build: `cargo build` · Test: `cargo test` · Lint: `cargo clippy --all-targets -- -D warnings` · Format: `cargo fmt --all`
