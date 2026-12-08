@@ -1201,6 +1201,31 @@ pub const SPECS: &[SettingSpec] = &[
         Now
     ),
     row!(
+        "cursor",
+        Appearance,
+        "Cursor",
+        "The pointer inside Mica: your Mac's own, or one drawn in Mica's colours.",
+        &["pointer", "mouse", "arrow", "hand"],
+        Choice(&[
+            ("system", "System"),
+            ("mica", "Mica"),
+            ("mica_large", "Mica large"),
+            ("outline", "Outline")
+        ]),
+        Some("cursor"),
+        Now
+    ),
+    row!(
+        "cursor_size",
+        Appearance,
+        "Cursor size",
+        "Makes the Mica and Outline cursors bigger. The System cursor follows your Mac.",
+        &["pointer", "mouse", "large", "accessibility"],
+        Choice(&[("normal", "Normal"), ("large", "Large")]),
+        Some("cursor_size"),
+        Now
+    ),
+    row!(
         "transparency",
         Appearance,
         "Transparency",

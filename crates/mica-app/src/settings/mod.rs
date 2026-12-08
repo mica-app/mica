@@ -410,6 +410,7 @@ impl Controller {
         };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(ns_string!("Settings"));
+        crate::hover::attach(mtm, &window);
         window.setContentMinSize(NSSize::new(720.0, 520.0));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.setContentView(Some(&*self.chrome(mtm)));

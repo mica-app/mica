@@ -995,6 +995,7 @@ impl Delegate {
         self.style_chips();
         self.style_filters();
         self.watch_swipes();
+        crate::hover::attach(mtm, &window);
         self.watch_settings();
         self.start_memory_meter();
 
