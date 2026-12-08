@@ -21,6 +21,22 @@ A free, GPL-3.0, native macOS YouTube client in Rust (AppKit through objc2, AVPl
 9. **Disk space and Google Drive (owner, 2026-12-07):** keep the Mac at 20 GB free or more (`df -h /` before anything over 500 MB). Large things that aren't code go to Google Drive, not the Mac: `~/Library/CloudStorage/GoogleDrive-*/My Drive/Claude/Mica/` with `test-media/`, `measurements/`, `screenshots/`, `builds/`, `backups/`. Drive streams files, so they cost no local space and open on demand (internet needed). Write there directly, or move and then delete the local copy. **Never** put in Drive: git repos or worktrees, `target/` or other build caches (delete or rebuild them), anything a build or test writes to continuously, or secrets, keys and tokens.
 10. **GitHub (owner, 2026-12-07):** the code lives at https://github.com/mica-app/mica (public). The orchestrator pushes `main` after every merge and pushes paused or in-progress work as `wip/<name>` branches. Commits use the author `AashrithKrishna <223795050+AashrithKrishna@users.noreply.github.com>` (already set in this repo's git config); never commit a personal email address, home-folder paths, IP addresses, signed stream links, visitor ids or tokens. Helpers don't push.
 
+## Quality toolkit and review gate (owner, 2026-12-08: use ECC fully, keep speed and quality)
+
+**Tier 1, every commit (helpers, automatic):** `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Use the installed skills while writing: `superpowers:test-driven-development` and `ecc:rust-testing` for logic, `ecc:rust-patterns` for ownership and errors, `ecc:rust-build-resolver` on build errors, `superpowers:systematic-debugging` on bugs, `superpowers:verification-before-completion` before saying anything is done or fixed.
+
+**Tier 2, before reporting a milestone (helpers, self-check):** run `ecc:code-simplifier` on your own diff, `ecc:silent-failure-hunter` on error handling, and `ecc:comment-analyzer` to remove comments that restate code or have gone stale.
+
+**Tier 3, merge gate (orchestrator, in parallel with the next task):** `ecc:rust-reviewer` on every merge; add `ecc:security-reviewer` for anything touching the network, untrusted data, files or entitlements; `ecc:performance-optimizer` plus the `xtask` gates for memory-, startup- or energy-sensitive code; `ecc:type-design-analyzer` for new public types; `ecc:pr-test-analyzer` for test quality. UI: the impeccable native audit, `vectorlab-ux-skills:anti-slop`, `design-skills:accessibility-audit`. Copy: `humanizer`.
+
+**Tier 4, end of each build:** the full panel above over the whole milestone diff. Must-fix findings are fixed before the merge.
+
+**Slop rules (code):** no comments that restate the code; no speculative options, wrappers or abstractions; no types without an invariant to enforce; no `unwrap`/`expect` on network, file or FFI results; no dead code; typed errors (`thiserror`); tests assert behaviour, not implementation; specific names. **UI:** no nested cards, no decorative glow or halo, no stock gradients, everything from `DESIGN.md` tokens; the impeccable hook's findings are fixed or answered.
+
+**Speed rules:** reviewers run as background agents on Sonnet while the next task proceeds; they read only the diff (`git diff main...<branch>`), not the whole repository; findings are triaged into must-fix (correctness, security, gate regressions), should-fix and nit, and nits are ignored unless free; one review pass per diff unless must-fix changes were made.
+
+**Third-party plugins and skills:** only from the Anthropic directory, or after the orchestrator has read the source. Nothing from random GitHub repositories: they can ship hooks and scripts that run on the owner's Mac.
+
 ## Commands
 - Build: `cargo build` · Test: `cargo test` · Lint: `cargo clippy --all-targets -- -D warnings` · Format: `cargo fmt --all`
 - Release gates (as they land): `cargo xtask gate ram|size|start|contrast`
