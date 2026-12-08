@@ -35,6 +35,8 @@ A free, GPL-3.0, native macOS YouTube client in Rust (AppKit through objc2, AVPl
 
 **Speed rules:** reviewers run as background agents on Sonnet while the next task proceeds; they read only the diff (`git diff main...<branch>`), not the whole repository; findings are triaged into must-fix (correctness, security, gate regressions), should-fix and nit, and nits are ignored unless free; one review pass per diff unless must-fix changes were made.
 
+**Merge check (orchestrator, learned 2026-12-08):** after every merge, before any push, run `cargo check --workspace` and the tests of every crate the merge touched, on the merged tree. Two branches that pass separately can break each other (the feed-hardening rename of `web_json` broke the window code, and main did not compile for about 20 minutes). Helpers run `cargo check --workspace` after every rebase.
+
 **Third-party plugins and skills:** only from the Anthropic directory, or after the orchestrator has read the source. Nothing from random GitHub repositories: they can ship hooks and scripts that run on the owner's Mac.
 
 ## Commands
