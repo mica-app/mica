@@ -1931,7 +1931,9 @@ impl Delegate {
     // ---- Search suggestions ----
 
     fn remember_search(&self, q: &str) {
-        if state::get::<SearchHistoryPaused>() {
+        if state::get::<SearchHistoryPaused>()
+            || state::get::<mica_core::settings::PrivateSession>()
+        {
             return;
         }
         let q = q.to_owned();
