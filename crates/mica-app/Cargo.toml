@@ -38,3 +38,6 @@ libc = "0.2"
 [features]
 # Hooks for hidden-window screenshot runs; the release bundle is built without them.
 test-hooks = []
+
+[build-dependencies]
+serde_json = "1"

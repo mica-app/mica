@@ -29,18 +29,29 @@ Six built-in palettes: three themes, each in dark and light. Cinema dark is the 
 | --- | --- | --- | --- |
 | Amber | #E8A33D | #111417 | **Cinema** |
 | Highlighter | #D7F25B | #1E2220 | **Paper** |
-| Blue | #0A84FF | #FFFFFF | **Classic Mac** |
-| Teal | #1F9E8F | #FFFFFF | |
-| Green | #3FA34D | #FFFFFF | |
+| Blue | #0A84FF | #111417 | **Classic Mac** |
+| Teal | #1F9E8F | #111417 | |
+| Green | #3FA34D | #111417 | |
 | Yellow | #F2C230 | #16181A | |
 
+Text and glyphs on an accent fill use `on-acc`, at least 4.5 : 1. Blue, Teal and Green use the dark `#111417`: white on them is only 3.2–3.7 : 1.
+
 Accent is used only for: progress bars, toggles that are on, the selected accent ring, chapter timestamps, new-video dots, the memory meter fill, primary buttons in the welcome film, focus rings and text selection. Subscribe buttons use `ink` on `bg`, like YouTube's black/white button.
+
+**Settings pane tiles** (white glyph on the fill, each at least 4.5 : 1):
+
+| Pane | Fill | Pane | Fill |
+| --- | --- | --- | --- |
+| General (graphite) | #6B7680 | Privacy (teal) | #1A8276 |
+| Playback (blue) | #0072E5 | Appearance (gold) | #8D721B |
+| Downloads (green) | #33843E | Shortcuts (slate) | #5E6E8A |
+| Add-ons (amber) | #A26813 | Advanced (dark grey) | #4A525C |
 
 **Fixed colours** (same in every theme, because they sit on video): duration and time badges `rgba(10,12,14,.82)` with `#F4F5F3` text; player controls `#F4F5F3`; player scrim `linear-gradient(transparent, rgba(5,7,8,.85))`; sponsor segment on the scrubber `#2FBF71`.
 
 **Banned everywhere:** red (YouTube's mark), pink, rose, blush, magenta, salmon, peach, purple, indigo, including tints. Placeholder thumbnail palettes in the prototype follow the same rule.
 
-**Contrast:** body and meta text ≥ 4.5 : 1 on `bg` and `soft` in all six palettes; checked automatically from these tokens in CI.
+**Contrast:** body and meta text ≥ 4.5 : 1 on `bg` and `soft` in all six palettes, and `on-acc` and tile glyphs ≥ 4.5 : 1 on their fills. `design/tokens.json` holds these values; the app build fails if a pair falls short, and `cargo xtask gate contrast` also checks that this file and the tokens agree.
 
 ## 3. Type
 
@@ -124,4 +135,4 @@ WCAG 2.2 AA. Every control has a label and role; video cards read as "title, cha
 - `design/welcome.html`: first-launch film and setup.
 - `design/icons.html`, `design/icons/*.svg`: icon set.
 - `design/screens/*.png`: 37 reference screenshots at 1440 × 900.
-- `design/tokens.json` (to be generated in Phase 1 from this file): the build turns it into Rust constants so the app and this document cannot drift.
+- `design/tokens.json`: these tokens as data (see §2, Contrast).

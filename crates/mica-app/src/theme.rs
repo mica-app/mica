@@ -1,33 +1,65 @@
-//! Cinema dark tokens from DESIGN.md §2–4.
-//! shortcut: hand-copied constants, one palette; replace with code generated from
-//! design/tokens.json (plan §4 "Theming from tokens") when that file lands.
+//! Design tokens generated from design/tokens.json (DESIGN.md §2–4) by build.rs, and the
+//! Cinema dark values the screens use today.
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
 use objc2_core_foundation::CGFloat;
 
-pub const BG: u32 = 0x111417;
-pub const INK: u32 = 0xE9ECEE;
-pub const MUTE: u32 = 0x9AA3AA;
-pub const LINE: u32 = 0x252A2F;
-pub const SOFT: u32 = 0x1E2226;
-pub const ACC: u32 = 0xE8A33D;
+// shortcut: most generated tokens are unused until palettes and accents can be switched;
+// remove this allow then.
+#[allow(dead_code)]
+pub mod tokens {
+    include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
+}
+
+use tokens::{ACCENTS, PALETTES, layout, radius};
+
+const fn palette(theme: &str, mode: &str) -> tokens::Palette {
+    let mut i = 0;
+    while i < PALETTES.len() {
+        let (t, m, p) = PALETTES[i];
+        if t.eq_ignore_ascii_case(theme) && m.eq_ignore_ascii_case(mode) {
+            return p;
+        }
+        i += 1;
+    }
+    panic!("no such palette in design/tokens.json")
+}
+
+const fn accent(name: &str) -> tokens::Accent {
+    let mut i = 0;
+    while i < ACCENTS.len() {
+        if ACCENTS[i].name.eq_ignore_ascii_case(name) {
+            return ACCENTS[i];
+        }
+        i += 1;
+    }
+    panic!("no such accent in design/tokens.json")
+}
+
+const CINEMA_DARK: tokens::Palette = palette("cinema", "dark");
+pub const BG: u32 = CINEMA_DARK.bg;
+pub const INK: u32 = CINEMA_DARK.ink;
+pub const MUTE: u32 = CINEMA_DARK.mute;
+pub const LINE: u32 = CINEMA_DARK.line;
+pub const SOFT: u32 = CINEMA_DARK.soft;
+pub const ACC: u32 = accent("amber").acc;
 /// Duration badge text and fill (fixed colours, they sit on video).
-pub const BADGE_INK: u32 = 0xF4F5F3;
-pub const BADGE_BG: (u32, CGFloat) = (0x0A0C0E, 0.82);
+pub const BADGE_INK: u32 = tokens::fixed::BADGE_INK;
+pub const BADGE_BG: (u32, CGFloat) = (tokens::fixed::BADGE_BG, tokens::fixed::BADGE_BG_ALPHA);
 
 /// Avatar placeholders until channel avatars load: muted, from the allowed hues only
 /// (blue, teal, green, olive, amber, slate; never red, pink or purple).
 pub const AVATARS: [u32; 6] = [0x5B7A90, 0x3F7F78, 0x5E8A62, 0x8A8656, 0xA0784A, 0x6A7480];
 
-pub const TOP_BAR: CGFloat = 56.0;
-pub const SIDEBAR: CGFloat = 240.0;
-pub const RAIL: CGFloat = 72.0;
-pub const PAD: CGFloat = 24.0;
-pub const GAP_X: CGFloat = 16.0;
-pub const GAP_Y: CGFloat = 40.0;
-pub const CARD_RADIUS: CGFloat = 12.0;
-pub const CHIP_H: CGFloat = 32.0;
+pub const TOP_BAR: CGFloat = layout::TOP_BAR;
+pub const SIDEBAR: CGFloat = layout::SIDEBAR;
+pub const RAIL: CGFloat = layout::RAIL;
+pub const PAD: CGFloat = layout::CONTENT_PAD;
+pub const GAP_X: CGFloat = layout::GRID_GAP_X;
+pub const GAP_Y: CGFloat = layout::GRID_GAP_Y;
+pub const CARD_RADIUS: CGFloat = radius::CARD;
+pub const CHIP_H: CGFloat = layout::CHIP_HEIGHT;
 
 pub fn color(hex: u32) -> Retained<NSColor> {
     color_a(hex, 1.0)
