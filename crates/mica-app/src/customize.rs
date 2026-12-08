@@ -17,7 +17,8 @@ use crate::ui::{flip, label, pill_button, rect};
 
 const WIDTH: f64 = 340.0;
 const ROW: f64 = 72.0;
-const IDS: [&str; 6] = [
+const IDS: [&str; 7] = [
+    "layout_preset",
     "theme",
     "appearance",
     "accent",
@@ -246,10 +247,12 @@ impl Drawer {
             _ => None,
         };
         let Some(value) = value else { return };
-        if !crate::state::settings().set_raw(key, value.clone()) {
+        if !crate::settings::write_setting(key, &value) {
             return;
         }
-        crate::state::follow_settings();
+        if key == "layout_preset" {
+            unsafe { self.performSelector_withObject_afterDelay(sel!(redraw:), None, 0.25) };
+        }
         if let Some(n) = value.as_u64()
             && let Some((_, l)) = self
                 .ivars()

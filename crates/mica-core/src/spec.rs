@@ -1258,6 +1258,48 @@ pub const SPECS: &[SettingSpec] = &[
     ),
 ];
 
+/// The settings a layout preset sets (the user can change any of them afterwards).
+pub fn preset(name: &str) -> Vec<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    match name {
+        "lean" => vec![
+            ("videos_per_row", json!(4)),
+            ("density", json!("compact")),
+            ("sidebar_collapsed", json!(true)),
+            ("show_avatar", json!(false)),
+            ("show_views", json!(false)),
+            ("title_lines", json!(1)),
+            ("chips_bar", json!(true)),
+            ("hide_watched", json!(false)),
+        ],
+        "focus" => vec![
+            ("videos_per_row", json!(3)),
+            ("density", json!("roomy")),
+            ("sidebar_collapsed", json!(true)),
+            ("show_avatar", json!(true)),
+            ("show_views", json!(false)),
+            ("title_lines", json!(2)),
+            ("chips_bar", json!(false)),
+            ("home_topics", json!(false)),
+            ("hide_watched", json!(true)),
+            ("shorts_on_home", json!("hide")),
+        ],
+        "browse" => vec![
+            ("videos_per_row", json!(3)),
+            ("density", json!("regular")),
+            ("sidebar_collapsed", json!(false)),
+            ("show_avatar", json!(true)),
+            ("show_views", json!(true)),
+            ("title_lines", json!(2)),
+            ("chips_bar", json!(true)),
+            ("home_topics", json!(true)),
+            ("hide_watched", json!(false)),
+            ("shorts_on_home", json!("show")),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 pub fn find(id: &str) -> Option<&'static SettingSpec> {
     SPECS.iter().find(|s| s.id == id)
 }
@@ -1390,6 +1432,18 @@ mod tests {
             assert!(in_pane(p).count() >= 1);
         }
         assert!(in_pane(Pane::Appearance).count() > 7);
+    }
+
+    #[test]
+    fn presets_only_set_real_settings_with_valid_values() {
+        for name in ["lean", "browse", "focus"] {
+            let p = preset(name);
+            assert!(!p.is_empty(), "{name}");
+            for (k, v) in p {
+                assert!(valid_value(k, &v), "{name}: {k}");
+            }
+        }
+        assert!(preset("nope").is_empty());
     }
 
     #[test]

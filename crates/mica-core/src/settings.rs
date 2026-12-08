@@ -179,6 +179,15 @@ impl Settings {
         });
     }
 
+    /// Tell followers to re-read everything, after a burst of writes whose single latest
+    /// change would hide the earlier ones (a layout preset).
+    pub fn notify_all(&self) {
+        self.tx.send_modify(|c| {
+            c.key = RELOADED;
+            c.version += 1;
+        });
+    }
+
     /// The receiver sees only the latest change, so a fast producer cannot flood it.
     pub fn subscribe(&self) -> watch::Receiver<Change> {
         self.tx.subscribe()

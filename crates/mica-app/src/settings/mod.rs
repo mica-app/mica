@@ -28,7 +28,31 @@ enum View {
     Search(String),
 }
 
+/// Rows a pane shows before "Show more" (plan §21).
+const VISIBLE_ROWS: usize = 7;
+
+/// Write one setting from a control: a layout preset also sets its group, and the network
+/// policy follows. False if the value was refused.
+pub(crate) fn write_setting(key: &str, value: &Value) -> bool {
+    let s = crate::state::settings();
+    if !s.set_raw(key, value.clone()) {
+        eprintln!("mica: setting {key} rejected the value from its control");
+        return false;
+    }
+    if key == "layout_preset"
+        && let Some(name) = value.as_str()
+    {
+        for (k, v) in spec::preset(name) {
+            s.set_raw(k, v);
+        }
+        s.notify_all();
+    }
+    crate::state::follow_settings();
+    true
+}
+
 pub struct Ivars {
+    expanded: Cell<bool>,
     window: OnceCell<Retained<NSWindow>>,
     view: RefCell<View>,
     flash: RefCell<Option<&'static str>>,
@@ -161,6 +185,14 @@ define_class!(
             guard(|| self.refresh_colours())
         }
 
+        #[unsafe(method(showMore:))]
+        fn show_more(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                self.ivars().expanded.set(true);
+                self.render();
+            })
+        }
+
         #[unsafe(method(refreshCache:))]
         fn refresh_cache(&self, _s: Option<&AnyObject>) {
             guard(|| self.render())
@@ -275,6 +307,7 @@ impl Controller {
             labels: RefCell::new(HashMap::new()),
             matches: RefCell::new(Vec::new()),
             closing: Cell::new(false),
+            expanded: Cell::new(false),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.build(mtm);
@@ -393,6 +426,13 @@ impl Controller {
 
     fn open(&self, pane: Pane, row: Option<&'static str>) {
         *self.ivars().view.borrow_mut() = View::Pane(pane);
+        // A row past the seventh opens the pane already expanded, so it can be found.
+        let past = row.is_some_and(|id| {
+            spec::in_pane(pane)
+                .position(|s| s.id == id)
+                .is_some_and(|i| i >= VISIBLE_ROWS)
+        });
+        self.ivars().expanded.set(past);
         if let Some(f) = self.ivars().field.get() {
             f.setStringValue(ns_string!(""));
         }
@@ -447,8 +487,29 @@ impl Controller {
                 if pane == Pane::Shortcuts {
                     y = self.shortcuts(mtm, &doc, x0, y, cw);
                 } else {
-                    let rows: Vec<_> = spec::in_pane(pane).collect();
-                    y = self.card(mtm, &doc, &rows, x0, y, cw);
+                    let all: Vec<_> = spec::in_pane(pane).collect();
+                    let hidden = if self.ivars().expanded.get() {
+                        0
+                    } else {
+                        all.len().saturating_sub(VISIBLE_ROWS)
+                    };
+                    let rows = &all[..all.len() - hidden];
+                    y = self.card(mtm, &doc, rows, x0, y, cw);
+                    if hidden > 0 {
+                        let more = pill_button(
+                            mtm,
+                            &format!("Show more ({hidden})"),
+                            Some(self.as_ref()),
+                            sel!(showMore:),
+                            false,
+                        );
+                        more.setFrame(rect(x0, y - 8.0, 180.0, 34.0));
+                        more.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                            "Show {hidden} more settings"
+                        ))));
+                        doc.addSubview(&more);
+                        y += 48.0;
+                    }
                 }
             }
             View::Search(q) => {
@@ -673,11 +734,13 @@ impl Controller {
             _ => None,
         };
         let Some(value) = value else { return };
-        if !crate::state::settings().set_raw(key, value.clone()) {
-            eprintln!("mica: setting {key} rejected the value from its control");
+        if !write_setting(key, &value) {
             return;
         }
-        crate::state::follow_settings();
+        if key == "layout_preset" {
+            // The preset changed other rows: show their new values.
+            self.render();
+        }
         if let (Some(l), Some(n)) = (self.ivars().labels.borrow().get(s.id), value.as_u64()) {
             l.setStringValue(&NSString::from_str(&n.to_string()));
         }
