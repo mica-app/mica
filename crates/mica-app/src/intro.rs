@@ -1,1 +1,611 @@
-//! placeholder
+//! First-run intro, interim: the bundled `welcome.html` in a `WKWebView` in its own window
+//! (docs/ui-build-1.md "First-run intro"). No network, no persistence, destroyed on close.
+//!
+//! The page posts one JSON message when it finishes; this module validates it and writes the
+//! choices through a [`SettingsSink`]. The Takeout/OPML file panel is native; the chosen path goes
+//! to a callback and is never parsed here.
+use crate::sink::SettingsSink;
+
+pub const KEY_INTRO_DONE: &str = "intro_done";
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum MessageError {
+    #[error("message is not valid JSON")]
+    Json,
+    #[error("message has no known type")]
+    UnknownType,
+}
+
+/// What the page can ask the host to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Message {
+    /// Open the native file panel; `source` is "takeout" or "file".
+    PickFile,
+    /// The intro finished or was skipped; these are the settings to store.
+    Finish(Vec<(&'static str, String)>),
+}
+
+fn allowed<'a>(v: &'a serde_json::Value, key: &str, options: &[&str]) -> Option<&'a str> {
+    v.get(key)?.as_str().filter(|s| options.contains(s))
+}
+
+/// Settings keys written when the intro ends. Values outside the known sets are dropped, so the
+/// page can never write anything the settings do not understand.
+pub fn parse_message(json: &str) -> Result<Message, MessageError> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| MessageError::Json)?;
+    match v.get("type").and_then(|t| t.as_str()) {
+        Some("pickFile") => Ok(Message::PickFile),
+        Some("finish") => Ok(Message::Finish(finish_settings(&v))),
+        _ => Err(MessageError::UnknownType),
+    }
+}
+
+fn finish_settings(v: &serde_json::Value) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    let mut text = |key: &'static str, field: &str, options: &[&str]| {
+        if let Some(s) = allowed(v, field, options) {
+            out.push((key, s.to_owned()));
+        }
+    };
+    text("layout_preset", "preset", &["lean", "browse", "focus"]);
+    text("theme", "theme", &["cinema", "paper", "classic"]);
+    text("appearance", "mode", &["dark", "light", "auto"]);
+    text(
+        "accent",
+        "accent",
+        &["amber", "highlighter", "blue", "teal", "green", "yellow"],
+    );
+    text(
+        "app_icon",
+        "icon",
+        &["reel-less", "sheet", "frame", "flake", "paper", "mono"],
+    );
+    text(
+        "import_source",
+        "source",
+        &["takeout", "file", "fresh", "later"],
+    );
+    text("shorts", "shorts", &["show", "fewer", "hide"]);
+    // Opt-in features are off unless the page says exactly `true` (plan section 10).
+    for (key, field) in [
+        ("dislike_counts", "dislikes"),
+        ("dearrow", "dearrow"),
+        ("memory_meter", "memory_meter"),
+    ] {
+        let on = v.get(field).and_then(|b| b.as_bool()) == Some(true);
+        out.push((key, if on { "1" } else { "0" }.to_owned()));
+    }
+    out.push((KEY_INTRO_DONE, "1".to_owned()));
+    out
+}
+
+/// True until the intro has been finished or skipped once.
+pub fn is_first_launch(settings: &dyn SettingsSink) -> bool {
+    settings.get(KEY_INTRO_DONE).as_deref() != Some("1")
+}
+
+/// Blocks every request, then re-allows `file:` (WebKit content blocker rules).
+const BLOCK_ALL_BUT_FILE: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}}]"#;
+
+#[cfg(target_os = "macos")]
+pub use mac::{IntroError, Options, is_open, run_script, show, snapshot_png, teardown};
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
+    use std::ptr::NonNull;
+    use std::rc::Rc;
+
+    use block2::{DynBlock, RcBlock};
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+    use objc2_app_kit::{
+        NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSModalResponse,
+        NSOpenPanel, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    };
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_foundation::{
+        NSBundle, NSDictionary, NSError, NSNotification, NSObject, NSObjectProtocol, NSString,
+        NSTimer, NSURL,
+    };
+    use objc2_web_kit::{
+        WKContentRuleList, WKContentRuleListStore, WKNavigationAction, WKNavigationActionPolicy,
+        WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler, WKUserContentController,
+        WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
+        WKWebsiteDataStore,
+    };
+
+    #[derive(Debug, thiserror::Error)]
+    pub enum IntroError {
+        #[error("intro resources not found (expected Contents/Resources/intro/welcome.html)")]
+        NoResources,
+    }
+
+    #[derive(Clone, Default)]
+    pub struct Options {
+        /// Force Reduce Motion (test flag `--reduce-motion`); the system setting is read by the page.
+        pub reduce_motion: bool,
+        /// Test mode: an invisible, click-through window that is never activated.
+        pub hidden_test_window: bool,
+        /// Content size in points; defaults to 1100 x 720.
+        pub size: Option<(f64, f64)>,
+    }
+
+    struct Ivars {
+        settings: Rc<dyn SettingsSink>,
+        on_import: Rc<dyn Fn(String)>,
+        window: RefCell<Option<Retained<NSWindow>>>,
+        webview: RefCell<Option<Retained<WKWebView>>>,
+        done: Cell<bool>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MicaIntroDelegate"]
+        #[ivars = Ivars]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl WKScriptMessageHandler for Delegate {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            fn did_receive(&self, _c: &WKUserContentController, message: &WKScriptMessage) {
+                let body = unsafe { message.body() };
+                let Some(json) = body.downcast_ref::<NSString>() else {
+                    eprintln!("intro: ignoring a message that is not a string");
+                    return;
+                };
+                self.handle(&json.to_string());
+            }
+        }
+
+        unsafe impl WKNavigationDelegate for Delegate {
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn decide(
+                &self,
+                _web_view: &WKWebView,
+                action: &WKNavigationAction,
+                handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+            ) {
+                let is_file = unsafe { action.request().URL() }
+                    .and_then(|u| u.scheme())
+                    .is_some_and(|s| s.to_string() == "file");
+                handler.call((if is_file {
+                    WKNavigationActionPolicy::Allow
+                } else {
+                    WKNavigationActionPolicy::Cancel
+                },));
+            }
+        }
+
+        unsafe impl NSWindowDelegate for Delegate {
+            #[unsafe(method(windowWillClose:))]
+            fn will_close(&self, _n: &NSNotification) {
+                // Closing with the red button counts as skipping.
+                if !self.ivars().done.get() {
+                    self.ivars().settings.set(KEY_INTRO_DONE, "1");
+                    self.ivars().done.set(true);
+                    schedule_teardown();
+                }
+            }
+        }
+    );
+
+    impl Delegate {
+        fn handle(&self, json: &str) {
+            match parse_message(json) {
+                Ok(Message::PickFile) => self.pick_file(),
+                Ok(Message::Finish(pairs)) => {
+                    if self.ivars().done.replace(true) {
+                        return;
+                    }
+                    for (k, v) in &pairs {
+                        self.ivars().settings.set(k, v);
+                    }
+                    schedule_teardown();
+                }
+                Err(e) => eprintln!("intro: ignoring a message: {e}"),
+            }
+        }
+
+        fn pick_file(&self) {
+            let mtm = self.mtm();
+            let (Some(window), Some(web)) = (
+                self.ivars().window.borrow().clone(),
+                self.ivars().webview.borrow().clone(),
+            ) else {
+                return;
+            };
+            let panel = NSOpenPanel::openPanel(mtm);
+            panel.setCanChooseFiles(true);
+            panel.setCanChooseDirectories(false);
+            panel.setAllowsMultipleSelection(false);
+            #[allow(deprecated)]
+            panel.setAllowedFileTypes(Some(&objc2_foundation::NSArray::from_retained_slice(&[
+                NSString::from_str("csv"),
+                NSString::from_str("opml"),
+                NSString::from_str("xml"),
+            ])));
+            let on_import = self.ivars().on_import.clone();
+            let keep = panel.clone();
+            let block = RcBlock::new(move |response: NSModalResponse| {
+                if response != objc2_app_kit::NSModalResponseOK {
+                    return;
+                }
+                let Some(path) = keep.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
+                    return;
+                };
+                let name = std::path::Path::new(&path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                on_import(path);
+                if let Ok(arg) = serde_json::to_string(&serde_json::json!({ "name": name })) {
+                    let js = NSString::from_str(&format!("window.micaPicked({arg})"));
+                    unsafe { web.evaluateJavaScript_completionHandler(&js, None) };
+                }
+            });
+            panel.beginSheetModalForWindow_completionHandler(&window, &block);
+        }
+    }
+
+    /// What `show` keeps alive; dropped by `teardown` so the web view and its processes go away.
+    pub struct Window {
+        delegate: Retained<Delegate>,
+        window: Retained<NSWindow>,
+        web: Retained<WKWebView>,
+    }
+
+    impl Window {
+        pub fn web_view(&self) -> &WKWebView {
+            &self.web
+        }
+    }
+
+    thread_local! {
+        static LIVE: RefCell<Option<Window>> = const { RefCell::new(None) };
+    }
+
+    /// True while the intro window exists.
+    pub fn is_open() -> bool {
+        LIVE.with(|l| l.borrow().is_some())
+    }
+
+    /// Run `f` with the live intro window (test harness hook).
+    pub fn with_live<R>(f: impl FnOnce(&Window) -> R) -> Option<R> {
+        LIVE.with(|l| l.borrow().as_ref().map(f))
+    }
+
+    fn resource_dir() -> Result<PathBuf, IntroError> {
+        let bundled = NSBundle::mainBundle()
+            .resourcePath()
+            .map(|p| PathBuf::from(p.to_string()).join("intro"));
+        // Development runs (cargo run, examples) read the resources from the source tree.
+        #[cfg(debug_assertions)]
+        let dev = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/intro"));
+        #[cfg(not(debug_assertions))]
+        let dev: Option<PathBuf> = None;
+        [bundled, dev]
+            .into_iter()
+            .flatten()
+            .find(|d| d.join("welcome.html").is_file())
+            .ok_or(IntroError::NoResources)
+    }
+
+    /// Open the intro (replay from Help calls this too). Does nothing if it is already open.
+    pub fn show(
+        mtm: MainThreadMarker,
+        settings: Rc<dyn SettingsSink>,
+        on_import: Rc<dyn Fn(String)>,
+        options: Options,
+    ) -> Result<(), IntroError> {
+        if is_open() {
+            return Ok(());
+        }
+        let dir = resource_dir()?;
+        let (w, h) = options.size.unwrap_or((1100.0, 720.0));
+        let frame = CGRect::new(CGPoint::ZERO, CGSize::new(w, h));
+
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                mtm.alloc(),
+                frame,
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Miniaturizable
+                    | NSWindowStyleMask::Resizable,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&NSString::from_str("Welcome to Mica"));
+        window.setBackgroundColor(Some(&NSColor::blackColor()));
+
+        let config = unsafe { WKWebViewConfiguration::new(mtm) };
+        unsafe {
+            config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+        }
+        let controller = unsafe { config.userContentController() };
+        if options.reduce_motion {
+            let script = unsafe {
+                WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    mtm.alloc(),
+                    &NSString::from_str("window.__micaReduce=true;"),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                )
+            };
+            unsafe { controller.addUserScript(&script) };
+        }
+
+        let this = mtm.alloc::<Delegate>().set_ivars(Ivars {
+            settings,
+            on_import,
+            window: RefCell::new(None),
+            webview: RefCell::new(None),
+            done: Cell::new(false),
+        });
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
+        unsafe {
+            controller.addScriptMessageHandler_name(
+                ProtocolObject::from_ref(&*delegate),
+                &NSString::from_str("mica"),
+            );
+        }
+
+        let web = unsafe { WKWebView::initWithFrame_configuration(mtm.alloc(), frame, &config) };
+        unsafe { web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
+        if options.hidden_test_window {
+            // Test windows are never on screen, so WebKit would treat the page as hidden and stop
+            // rendering. This private WKWebView setting (checked at runtime) keeps it rendering.
+            let sel = objc2::sel!(_setWindowOcclusionDetectionEnabled:);
+            if web.respondsToSelector(sel) {
+                let _: () = unsafe { msg_send![&*web, _setWindowOcclusionDetectionEnabled: false] };
+            } else {
+                eprintln!("intro: occlusion setting unavailable; test pages stay hidden");
+            }
+        }
+        window.setContentView(Some(&web));
+        window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        *delegate.ivars().window.borrow_mut() = Some(window.clone());
+        *delegate.ivars().webview.borrow_mut() = Some(web.clone());
+
+        if options.hidden_test_window {
+            window.setAlphaValue(1.0);
+            window.setLevel(-2_147_483_630); // below the desktop picture
+            window.setIgnoresMouseEvents(true);
+            window.orderBack(None);
+        } else {
+            window.center();
+            window.makeKeyAndOrderFront(None);
+        }
+
+        // Fail closed: the page loads only after the block-everything-but-file rule list is active.
+        let load_web = web.clone();
+        let load_controller = controller.clone();
+        let load_dir = dir.clone();
+        let handler = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+            let Some(list) = NonNull::new(list) else {
+                let why = unsafe { error.as_ref() }
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_default();
+                eprintln!("intro: could not compile the network block list ({why}); not loading");
+                schedule_teardown();
+                return;
+            };
+            unsafe {
+                load_controller.addContentRuleList(list.as_ref());
+                let page = NSURL::fileURLWithPath(&NSString::from_str(
+                    &load_dir.join("welcome.html").to_string_lossy(),
+                ));
+                let root = NSURL::fileURLWithPath(&NSString::from_str(&load_dir.to_string_lossy()));
+                load_web.loadFileURL_allowingReadAccessToURL(&page, &root);
+            }
+        });
+        let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
+            eprintln!("intro: no content rule list store; not loading");
+            return Ok(());
+        };
+        unsafe {
+            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                Some(&NSString::from_str("mica-intro-file-only")),
+                Some(&NSString::from_str(BLOCK_ALL_BUT_FILE)),
+                Some(&handler),
+            );
+        }
+
+        LIVE.with(|l| {
+            *l.borrow_mut() = Some(Window {
+                delegate,
+                window,
+                web,
+            })
+        });
+        Ok(())
+    }
+
+    /// Defer so the web view is not destroyed inside its own script-message callback.
+    fn schedule_teardown() {
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| teardown());
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, false, &block) };
+    }
+
+    /// Destroy the web view, its handlers, rule lists and window so WebKit's helper processes exit.
+    pub fn teardown() {
+        let Some(live) = LIVE.with(|l| l.borrow_mut().take()) else {
+            return;
+        };
+        let Window {
+            delegate,
+            window,
+            web,
+        } = live;
+        let config = unsafe { web.configuration() };
+        #[allow(deprecated)] // the pool is shared per app now; that is what we want to terminate
+        let pool = unsafe { config.processPool() };
+        let store = unsafe { config.websiteDataStore() };
+        unsafe {
+            web.stopLoading();
+            let c = web.configuration().userContentController();
+            c.removeScriptMessageHandlerForName(&NSString::from_str("mica"));
+            c.removeAllUserScripts();
+            c.removeAllContentRuleLists();
+            web.setNavigationDelegate(None);
+        }
+        window.setDelegate(None);
+        delegate.ivars().done.set(true);
+        *delegate.ivars().window.borrow_mut() = None;
+        *delegate.ivars().webview.borrow_mut() = None;
+        window.setContentView(None);
+        window.orderOut(None);
+        window.close();
+        // WebKit keeps idle helper processes alive for a while after the last web view is gone.
+        // These two SPI calls (checked at runtime) end them now; Mica has no other web view, so the shared pool is only the intro.
+        let pool_sel = objc2::sel!(_terminateAllWebContentProcesses);
+        if pool.class().responds_to(pool_sel) {
+            let _: () = unsafe { objc2::msg_send![&*pool, _terminateAllWebContentProcesses] };
+        } else {
+            eprintln!("intro: web content processes will exit on their own");
+        }
+        let net_sel = objc2::sel!(_terminateNetworkProcess);
+        if store.class().responds_to(net_sel) {
+            let _: () = unsafe { objc2::msg_send![&*store, _terminateNetworkProcess] };
+        } else {
+            eprintln!("intro: the network process will exit on its own");
+        }
+    }
+
+    /// Snapshot the page to a PNG file (test harness).
+    pub fn snapshot_png(path: String) {
+        with_live(|w| {
+            let done = RcBlock::new(
+                move |image: *mut objc2_app_kit::NSImage, _e: *mut NSError| {
+                    let Some(image) = (unsafe { image.as_ref() }) else {
+                        eprintln!("snapshot failed: {path}");
+                        return;
+                    };
+                    let Some(tiff) = image.TIFFRepresentation() else {
+                        return;
+                    };
+                    let Some(rep) = NSBitmapImageRep::imageRepWithData(&tiff) else {
+                        return;
+                    };
+                    let png = unsafe {
+                        rep.representationUsingType_properties(
+                            NSBitmapImageFileType::PNG,
+                            &NSDictionary::new(),
+                        )
+                    };
+                    if let Some(png) = png
+                        && let Err(e) = std::fs::write(&path, png.to_vec())
+                    {
+                        eprintln!("snapshot write failed: {e}");
+                    }
+                },
+            );
+            unsafe {
+                w.web
+                    .takeSnapshotWithConfiguration_completionHandler(None, &done)
+            };
+        });
+    }
+
+    /// Run a fixed script in the page; used only by the demo to step through scenes.
+    pub fn run_script(js: &str) {
+        with_live(|w| {
+            let report = RcBlock::new(
+                |result: *mut objc2::runtime::AnyObject, error: *mut NSError| {
+                    if let Some(e) = unsafe { error.as_ref() } {
+                        eprintln!("script error: {}", e.localizedDescription());
+                    } else if let Some(r) = unsafe { result.as_ref() } {
+                        let d: Retained<NSString> = unsafe { msg_send![r, description] };
+                        eprintln!("script result: {d}");
+                    }
+                },
+            );
+            unsafe {
+                w.web
+                    .evaluateJavaScript_completionHandler(&NSString::from_str(js), Some(&report))
+            };
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sink::MemorySettings;
+
+    fn finish(json: &str) -> Vec<(&'static str, String)> {
+        match parse_message(json) {
+            Ok(Message::Finish(p)) => p,
+            other => panic!("expected finish, got {other:?}"),
+        }
+    }
+
+    fn get<'a>(p: &'a [(&'static str, String)], k: &str) -> Option<&'a str> {
+        p.iter().find(|(key, _)| *key == k).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn maps_a_full_finish_message() {
+        let p = finish(
+            r#"{"type":"finish","preset":"focus","theme":"paper","mode":"auto","accent":"teal","icon":"flake","source":"takeout","shorts":"hide","dislikes":true,"dearrow":false,"memory_meter":true}"#,
+        );
+        assert_eq!(get(&p, "layout_preset"), Some("focus"));
+        assert_eq!(get(&p, "theme"), Some("paper"));
+        assert_eq!(get(&p, "appearance"), Some("auto"));
+        assert_eq!(get(&p, "accent"), Some("teal"));
+        assert_eq!(get(&p, "app_icon"), Some("flake"));
+        assert_eq!(get(&p, "import_source"), Some("takeout"));
+        assert_eq!(get(&p, "shorts"), Some("hide"));
+        assert_eq!(get(&p, "dislike_counts"), Some("1"));
+        assert_eq!(get(&p, "dearrow"), Some("0"));
+        assert_eq!(get(&p, "memory_meter"), Some("1"));
+        assert_eq!(get(&p, KEY_INTRO_DONE), Some("1"));
+    }
+
+    #[test]
+    fn dislikes_default_to_off_and_bad_values_are_dropped() {
+        let p = finish(r#"{"type":"finish","accent":"red","preset":"x","dislikes":"yes"}"#);
+        assert_eq!(get(&p, "dislike_counts"), Some("0"));
+        assert_eq!(get(&p, "dearrow"), Some("0"));
+        assert_eq!(get(&p, "memory_meter"), Some("0"));
+        assert_eq!(get(&p, "accent"), None);
+        assert_eq!(get(&p, "layout_preset"), None);
+        assert_eq!(get(&p, KEY_INTRO_DONE), Some("1"));
+    }
+
+    #[test]
+    fn parses_other_messages_and_rejects_garbage() {
+        assert_eq!(
+            parse_message(r#"{"type":"pickFile","source":"file"}"#),
+            Ok(Message::PickFile)
+        );
+        assert_eq!(parse_message("nope"), Err(MessageError::Json));
+        assert_eq!(
+            parse_message(r#"{"type":"eval"}"#),
+            Err(MessageError::UnknownType)
+        );
+    }
+
+    #[test]
+    fn first_launch_until_intro_done() {
+        let s = MemorySettings::default();
+        assert!(is_first_launch(&s));
+        s.set(KEY_INTRO_DONE, "1");
+        assert!(!is_first_launch(&s));
+    }
+
+    #[test]
+    fn block_list_is_valid_json_with_file_exception() {
+        let v: serde_json::Value = serde_json::from_str(BLOCK_ALL_BUT_FILE).unwrap();
+        assert_eq!(v[0]["action"]["type"], "block");
+        assert_eq!(v[1]["action"]["type"], "ignore-previous-rules");
+    }
+}
