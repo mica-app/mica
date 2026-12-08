@@ -270,3 +270,18 @@ async fn web_json_parses_the_body_and_learns_the_visitor() {
     let e = yt(base).web_json("next", serde_json::json!({})).await;
     assert!(matches!(e, Err(YtError::Parse(_))), "{e:?}");
 }
+
+#[tokio::test]
+async fn get_image_accepts_images_and_rejects_other_bytes() {
+    let (base, _s) = serve(2, |req| {
+        if req.contains("/good") {
+            ok(b"\x89PNG\r\n\x1a\nrest".to_vec())
+        } else {
+            ok("<html>not an image</html>")
+        }
+    });
+    let client = yt(base.clone());
+    assert!(client.get_image(&format!("{base}/good")).await.is_ok());
+    let e = client.get_image(&format!("{base}/bad")).await;
+    assert!(matches!(e, Err(YtError::Parse(_))), "{e:?}");
+}

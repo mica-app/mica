@@ -3,6 +3,8 @@
 //! models (`lockupViewModel`, `shortsLockupViewModel`, comment entity payloads) in the same
 //! responses, so every list is collected by walking the tree for any known item shape.
 
+use crate::innertube::image_url_allowed;
+use reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -160,22 +162,28 @@ const BANNER_W: u64 = 2048;
 /// else the largest. With `wide`, only 16:9 images count (4:3 `hqdefault`/`sddefault`
 /// carry letterbox bars).
 fn pick_image(list: &Value, want: u64, wide: bool) -> Option<String> {
-    let w = |t: &Value| t["width"].as_u64().unwrap_or(0);
-    let h = |t: &Value| t["height"].as_u64().unwrap_or(0);
-    let ok = |t: &&Value| {
-        t["url"].is_string()
-            && (!wide
-                || (w(t) > 0
-                    && (u128::from(w(t)) * 9).abs_diff(u128::from(h(t)) * 16)
-                        <= u128::from(w(t) / 2)))
-    };
-    let a: Vec<&Value> = list.as_array()?.iter().filter(ok).collect();
-    a.iter()
-        .filter(|t| w(t) >= want)
-        .min_by_key(|t| w(t))
-        .or_else(|| a.iter().max_by_key(|t| w(t)))
-        .and_then(|t| t["url"].as_str())
-        .map(absolute)
+    // One pass: the smallest image that covers `want`, and the largest as the fallback.
+    let mut covering: Option<(u64, String)> = None;
+    let mut largest: Option<(u64, String)> = None;
+    for t in list.as_array()? {
+        let w = t["width"].as_u64().unwrap_or(0);
+        let h = t["height"].as_u64().unwrap_or(0);
+        let sixteen_nine =
+            w > 0 && (u128::from(w) * 9).abs_diff(u128::from(h) * 16) <= u128::from(w / 2);
+        if wide && !sixteen_nine {
+            continue;
+        }
+        let Some(url) = t["url"].as_str().and_then(absolute) else {
+            continue;
+        };
+        if w >= want && covering.as_ref().is_none_or(|(cw, _)| w < *cw) {
+            covering = Some((w, url.clone()));
+        }
+        if largest.as_ref().is_none_or(|(lw, _)| w > *lw) {
+            largest = Some((w, url));
+        }
+    }
+    covering.or(largest).map(|(_, url)| url)
 }
 
 /// A 16:9 card thumbnail for a cell `want` px wide. Cells up to 320 px get `mqdefault`
@@ -189,12 +197,14 @@ fn card_thumb(list: &Value, id: &str, want: u64) -> Option<String> {
     pick_image(list, want, true).or_else(mq)
 }
 
-/// Avatars come as `//yt3.ggpht.com/...` in some renderers.
-fn absolute(u: &str) -> String {
-    match u.strip_prefix("//") {
+/// An image URL on an image host, else `None`. Avatars come as `//yt3.ggpht.com/...` in
+/// some renderers.
+fn absolute(u: &str) -> Option<String> {
+    let u = match u.strip_prefix("//") {
         Some(r) => format!("https://{r}"),
         None => u.into(),
-    }
+    };
+    image_url_allowed(&Url::parse(&u).ok()?).then_some(u)
 }
 
 /// First value of `key` anywhere under `v`: depth-first, array elements in order, object
@@ -615,7 +625,9 @@ pub fn parse_comments(v: &Value) -> CommentPage {
             id: id.into(),
             author: p["author"]["displayName"].as_str().unwrap_or("").into(),
             author_id: p["author"]["channelId"].as_str().map(Into::into),
-            avatar: p["author"]["avatarThumbnailUrl"].as_str().map(absolute),
+            avatar: p["author"]["avatarThumbnailUrl"]
+                .as_str()
+                .and_then(absolute),
             text: p["properties"]["content"]["content"]
                 .as_str()
                 .unwrap_or("")
@@ -872,6 +884,20 @@ mod tests {
             ]
         );
         assert_eq!(p.continuation.as_deref(), Some("TOKEN_more"));
+    }
+
+    #[test]
+    fn images_on_other_hosts_are_dropped() {
+        let l = src(&[("https://www.youtube.com/a.jpg", 100, 100)]);
+        assert_eq!(pick_image(&l, 72, false), None);
+        let l = src(&[
+            ("https://i.ytimg.com:99/a.jpg", 100, 100),
+            ("//yt3.googleusercontent.com/b", 50, 50),
+        ]);
+        assert_eq!(
+            pick_image(&l, 72, false),
+            Some("https://yt3.googleusercontent.com/b".into())
+        );
     }
 
     #[test]
