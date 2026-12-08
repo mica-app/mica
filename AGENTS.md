@@ -41,6 +41,15 @@ A free, GPL-3.0, native macOS YouTube client in Rust (AppKit through objc2, AVPl
 
 **Third-party plugins and skills:** only from the Anthropic directory, or after the orchestrator has read the source. Nothing from random GitHub repositories: they can ship hooks and scripts that run on the owner's Mac.
 
+## Speed rules for builds and handoffs (from the timing audit, 2026-12-08)
+
+Measured in a 73-minute window: 53% waiting on events, 26% the orchestrator writing, 21% waiting on builds and tests. A helper also sat idle for 15 minutes because it stopped after each report and had to be resumed.
+
+- **Builds:** `export RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=3` (sccache shares compiled dependencies across all worktrees, and skipping incremental caches saves disk). Never run a build or test over 60 seconds in the foreground when other work is waiting: run it in the background.
+- **Continuous mode (helpers):** work through your whole remaining list without handing back. After each milestone, once your self-checks pass, make a commit whose message starts with `READY:` and keep going. The orchestrator merges READY commits while you work (`git rebase main` regularly and keep `cargo check --workspace` green). Hand back only when the list is done or you are blocked; cap one run at about 45 minutes of work.
+- **At most 3 builders at once** (reviewers are short and do not count). More than that overloads the Mac and slows everyone.
+- **Orchestrator:** no approval questions on matters the owner already delegated; decide, act and report. Helper briefs point to AGENTS.md and the docs instead of repeating them. Bookkeeping (Linear, plan) is batched per milestone.
+
 ## Commands
 - Build: `cargo build` · Test: `cargo test` · Lint: `cargo clippy --all-targets -- -D warnings` · Format: `cargo fmt --all`
 - Release gates (as they land): `cargo xtask gate ram|size|start|contrast`

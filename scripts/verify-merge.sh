@@ -7,7 +7,8 @@ set -u
 B="${1:?usage: scripts/verify-merge.sh <branch>}"
 cd "$(git rev-parse --show-toplevel)" || exit 2
 START=$(git rev-parse HEAD)
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}" CARGO_INCREMENTAL=0
+command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache
 
 fail() { echo "FAIL: $1"; git merge --abort 2>/dev/null; git reset --hard -q "$START"; exit 1; }
 
@@ -21,14 +22,13 @@ fi
 echo "== merge"
 git merge --no-edit "$B" >/dev/null 2>&1 || fail "merge conflict: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
 
-echo "== cargo check --workspace"
-cargo check --workspace 2>&1 | grep -E '^error' && fail "workspace does not compile"
+echo "== cargo clippy (also compiles the whole workspace)"
+CL=$(cargo clippy --workspace --all-targets -- -D warnings 2>&1)
+echo "$CL" | grep -E '^error' | head -5 && fail "does not compile or clippy findings"
 echo "== cargo test --workspace"
-cargo test --workspace 2>&1 | tee /tmp/verify-merge-test.log | grep -E '^test result|FAILED|panicked' | head -20
+cargo test --workspace --no-fail-fast 2>&1 | tee /tmp/verify-merge-test.log | grep -E '^test result|FAILED|panicked' | head -20
 grep -qE 'FAILED|panicked' /tmp/verify-merge-test.log && fail "tests failed"
 echo "== cargo fmt --check"
 cargo fmt --all -- --check >/dev/null 2>&1 || fail "format check failed"
-echo "== cargo clippy"
-cargo clippy --workspace --all-targets -- -D warnings 2>&1 | grep -E '^(error|warning: unused)' | grep -v 'manifest' && fail "clippy findings"
 
 echo "OK: $B merged at $(git rev-parse --short HEAD); not pushed"
