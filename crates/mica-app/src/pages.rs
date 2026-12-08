@@ -19,6 +19,8 @@ pub enum GridKind {
     #[default]
     Videos,
     Playlists,
+    /// 9:16 cards, five across (DESIGN.md "Shorts row").
+    Shorts,
 }
 
 pub(crate) fn item_from_row(v: &VideoRow) -> VideoItem {
@@ -182,6 +184,7 @@ impl Delegate {
                 self.load_subscriptions()
             }
             "Shorts" => {
+                self.ivars().grid_kind.set(GridKind::Shorts);
                 self.load_grid_with("No Shorts right now.", async {
                     crate::data::search("#shorts").await.map(|f| {
                         f.shorts

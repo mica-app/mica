@@ -225,6 +225,25 @@ pub(crate) fn cols_for(grid_w: f64) -> usize {
     }
 }
 
+/// Shorts: five across from 860 pt, three from 520, else two (the prototype's row).
+pub(crate) fn short_width(grid_w: f64) -> f64 {
+    let n: f64 = if grid_w >= 860.0 {
+        5.0
+    } else if grid_w >= 520.0 {
+        3.0
+    } else {
+        2.0
+    };
+    ((grid_w - 2.0 * PAD - (n - 1.0) * GAP_X) / n)
+        .floor()
+        .max(120.0)
+}
+
+/// A 9:16 thumbnail, two lines of title and the views line.
+pub(crate) fn short_height(w: f64) -> f64 {
+    (w * 16.0 / 9.0).round() + 10.0 + TITLE_2_LINES + 22.0
+}
+
 pub(crate) fn col_width(grid_w: f64) -> f64 {
     let n = cols_for(grid_w) as f64;
     ((grid_w - 2.0 * PAD - (n - 1.0) * GAP_X) / n)
@@ -235,7 +254,13 @@ pub(crate) fn col_width(grid_w: f64) -> f64 {
 /// Position a card's subviews for its current width (see `CardItem` for the order).
 pub(crate) fn layout_card(view: &NSView) {
     let w = view.frame().size.width;
-    let th = (w * 9.0 / 16.0).round();
+    // Shorts cards are sized taller than wide by the grid (see `short_height`).
+    let tall = view.frame().size.height > w * 1.3;
+    let th = if tall {
+        (w * 16.0 / 9.0).round()
+    } else {
+        (w * 9.0 / 16.0).round()
+    };
     let subs = view.subviews();
     let sub = |k: usize| subs.iter().nth(k);
     let (Some(thumb), Some(avatar), Some(title), Some(channel), Some(meta), Some(link)) =
@@ -255,6 +280,17 @@ pub(crate) fn layout_card(view: &NSView) {
         badge.setFrame(rect(w - 8.0 - bw, th - 8.0 - 20.0, bw, 20.0));
     }
     avatar.setFrame(rect(0.0, th + 12.0, 36.0, 36.0));
+    if tall {
+        // Shorts: title and views only, full width (DESIGN.md "Shorts row").
+        avatar.setHidden(true);
+        channel.setHidden(true);
+        link.setFrame(rect(0.0, 0.0, 0.0, 0.0));
+        let h = text_height(&title, w).min(TITLE_2_LINES);
+        title.setFrame(rect(0.0, th + 10.0, w, h));
+        meta.setFrame(rect(0.0, th + 14.0 + h, w, 18.0));
+        return;
+    }
+    channel.setHidden(false);
     let tw = w - 48.0 - 8.0;
     let mut y = th + 12.0;
     let h = text_height(&title, tw).min(TITLE_2_LINES);

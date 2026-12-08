@@ -338,7 +338,12 @@ define_class!(
         #[unsafe(method(collectionView:layout:sizeForItemAtIndexPath:))]
         fn size_for(&self, cv: &NSCollectionView, _l: &NSCollectionViewLayout, _p: &NSIndexPath) -> NSSize {
             guard(|| {
-                let col = col_width(cv.frame().size.width);
+                let w = cv.frame().size.width;
+                if self.ivars().grid_kind.get() == crate::pages::GridKind::Shorts {
+                    let col = short_width(w);
+                    return NSSize::new(col, short_height(col));
+                }
+                let col = col_width(w);
                 NSSize::new(col, card_height(col))
             })
         }
