@@ -667,8 +667,8 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
-    fn cache_bytes(&self) -> Result<i64> {
+    /// Bytes held by the HTTP cache (shown in Settings → Advanced).
+    pub fn cache_bytes(&self) -> Result<i64> {
         self.read(|c| {
             Ok(c.query_row(
                 "SELECT coalesce(sum(length(body)), 0) FROM http_cache",

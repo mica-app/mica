@@ -114,6 +114,11 @@ fn rank(all: &[Item], query: &str) -> Vec<Item> {
         .collect()
 }
 
+/// The highlighted row after moving by `d`, wrapping at both ends.
+fn moved(selected: usize, d: isize, rows: usize) -> usize {
+    (selected as isize + d).rem_euclid(rows.max(1) as isize) as usize
+}
+
 pub struct Ivars {
     panel: OnceCell<Retained<NSPanel>>,
     field: OnceCell<Retained<NSTextField>>,
@@ -336,10 +341,9 @@ impl Palette {
         if n == 0 {
             return;
         }
-        let cur = self.ivars().selected.get() as isize;
         self.ivars()
             .selected
-            .set((cur + d).rem_euclid(n as isize) as usize);
+            .set(moved(self.ivars().selected.get(), d, n));
         self.draw_rows();
     }
 
@@ -462,6 +466,18 @@ mod tests {
         assert!(!a.iter().any(|i| i.kind == Kind::Command("go.back")));
         assert!(!a.iter().any(|i| i.kind == Kind::Command("playback.mute")));
         assert!(a.iter().any(|i| i.kind == Kind::Command("go.home")));
+    }
+
+    #[test]
+    fn arrows_wrap_and_return_opens_the_highlighted_row() {
+        assert_eq!(moved(0, 1, 3), 1);
+        assert_eq!(moved(2, 1, 3), 0);
+        assert_eq!(moved(0, -1, 3), 2);
+        assert_eq!(moved(0, 1, 0), 0);
+        // What Return runs is the row at the selected index.
+        let shown = rank(&all(), "settings");
+        assert!(shown.len() > 1);
+        assert_eq!(shown.get(moved(0, 1, shown.len())), shown.get(1));
     }
 
     #[test]

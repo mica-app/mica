@@ -83,6 +83,20 @@ define_class!(
     unsafe impl NSSearchFieldDelegate for Controller {}
 
     unsafe impl NSControlTextEditingDelegate for Controller {
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn do_command(&self, _c: &NSControl, _t: &NSTextView, cmd: objc2::runtime::Sel) -> bool {
+            guard(|| {
+                if cmd != sel!(insertNewline:) {
+                    return false;
+                }
+                let first = self.ivars().matches.borrow().first().copied();
+                if let (View::Search(_), Some(s)) = (&*self.ivars().view.borrow(), first) {
+                    self.open(s.pane, Some(s.id));
+                }
+                true
+            })
+        }
+
         #[unsafe(method(controlTextDidChange:))]
         fn text_changed(&self, _n: &NSNotification) {
             guard(|| {
@@ -145,6 +159,11 @@ define_class!(
         #[unsafe(method(refreshColours:))]
         fn refresh_colours_sel(&self, _s: Option<&AnyObject>) {
             guard(|| self.refresh_colours())
+        }
+
+        #[unsafe(method(refreshCache:))]
+        fn refresh_cache(&self, _s: Option<&AnyObject>) {
+            guard(|| self.render())
         }
 
         #[unsafe(method(endFlash:))]
@@ -325,7 +344,7 @@ impl Controller {
             t.addSubview(&ic);
             b.addSubview(&t);
             let l = label(mtm, pane.title(), 14.0, false, p.ink);
-            l.setFrame(rect(40.0, 8.0, NAV_W - 70.0, 18.0));
+            l.setFrame(rect(40.0, 5.0, NAV_W - 70.0, 24.0));
             b.addSubview(&l);
             b.setAccessibilityLabel(Some(&NSString::from_str(pane.title())));
             b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
@@ -421,7 +440,7 @@ impl Controller {
         match view {
             View::Pane(pane) => {
                 let t = label(mtm, pane.title(), 20.0, true, p.ink);
-                t.setFrame(rect(x0, y, cw, 28.0));
+                t.setFrame(rect(x0, y, cw, 32.0));
                 t.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
                 doc.addSubview(&t);
                 y += 44.0;
@@ -530,13 +549,14 @@ impl Controller {
         };
         let text_w = w - ctl_w - 48.0;
         let t = label(mtm, s.title, 14.0, true, p.ink);
-        t.setFrame(rect(16.0, 12.0, text_w, 18.0));
+        t.setFrame(rect(16.0, 8.0, text_w, 24.0));
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
+            None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),
             None => s.description.to_owned(),
         };
         let d = wrapping(mtm, &desc, 12.0, false, p.mute, 2);
-        d.setFrame(rect(16.0, 32.0, text_w, 28.0));
+        d.setFrame(rect(16.0, 34.0, text_w, 28.0));
         r.addSubview(&t);
         r.addSubview(&d);
         let cx = w - 16.0 - ctl_w;
@@ -611,19 +631,23 @@ impl Controller {
         r.addSubview(&ctl);
     }
 
-    /// The command list with its keys. Read-only for now (rebinding is not built).
+    /// The command list with its keys. Read-only: the registry has no override layer yet.
     fn shortcuts(&self, mtm: MainThreadMarker, doc: &FlipView, x: f64, y: f64, w: f64) -> f64 {
         let p = pal();
         let cmds: Vec<_> = COMMANDS.iter().filter(|c| !c.keys.is_empty()).collect();
+        let note = label(mtm, "Rebinding arrives soon.", 12.0, false, p.mute);
+        note.setFrame(rect(x, y - 8.0, w, 22.0));
+        doc.addSubview(&note);
+        let y = y + 26.0;
         let card = flip(mtm, Some(p.soft), 12.0);
         card.setFrame(rect(x, y, w, cmds.len() as f64 * 40.0));
         for (i, c) in cmds.iter().enumerate() {
             let t = label(mtm, c.title, 14.0, false, p.ink);
-            t.setFrame(rect(16.0, i as f64 * 40.0 + 10.0, w * 0.5, 18.0));
+            t.setFrame(rect(16.0, i as f64 * 40.0 + 7.0, w * 0.5, 26.0));
             let keys: Vec<_> = c.keys.iter().map(|k| pretty_keys(k)).collect();
             let k = label(mtm, &keys.join("   "), 14.0, true, p.mute);
             k.setAlignment(NSTextAlignment::Right);
-            k.setFrame(rect(w * 0.5, i as f64 * 40.0 + 10.0, w * 0.5 - 16.0, 18.0));
+            k.setFrame(rect(w * 0.5, i as f64 * 40.0 + 7.0, w * 0.5 - 16.0, 26.0));
             card.addSubview(&t);
             card.addSubview(&k);
         }
@@ -688,10 +712,20 @@ impl Controller {
             "export_everything" => export(mtm),
             "clear_cache" => {
                 crate::state::write(|s| s.clear_http_cache());
+                // The write runs on the store's thread; show the size once it has had a moment.
+                unsafe {
+                    self.performSelector_withObject_afterDelay(sel!(refreshCache:), None, 0.4)
+                };
             }
             _ => {}
         }
     }
+}
+
+/// "12 MB" for the HTTP cache; "0 MB" when the store cannot be read.
+fn cache_size() -> String {
+    let bytes = crate::state::read_now(|s| s.cache_bytes()).unwrap_or(0);
+    format!("{} MB", (bytes + 500_000) / 1_000_000)
 }
 
 pub(crate) fn export(mtm: MainThreadMarker) {
