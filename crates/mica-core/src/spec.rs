@@ -1073,7 +1073,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sidebar", "hide", "shorts"],
         Toggle,
         Some("sidebar_show_shorts"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_show_subscriptions",
@@ -1083,7 +1083,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sidebar", "hide", "subscriptions"],
         Toggle,
         Some("sidebar_show_subscriptions"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_show_history",
@@ -1093,7 +1093,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sidebar", "hide", "history"],
         Toggle,
         Some("sidebar_show_history"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_show_playlists",
@@ -1103,7 +1103,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sidebar", "hide", "playlists"],
         Toggle,
         Some("sidebar_show_playlists"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_show_watch_later",
@@ -1113,7 +1113,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sidebar", "hide", "watch later"],
         Toggle,
         Some("sidebar_show_watch_later"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_show_downloads",
@@ -1123,7 +1123,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sidebar", "hide", "downloads"],
         Toggle,
         Some("sidebar_show_downloads"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_show_explore",
@@ -1133,7 +1133,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sidebar", "hide", "explore"],
         Toggle,
         Some("sidebar_show_explore"),
-        Soon
+        Now
     ),
     row!(
         "contrast_boost",

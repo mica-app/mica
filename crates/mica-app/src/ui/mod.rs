@@ -100,6 +100,21 @@ pub(crate) const SIDE: [Side; 19] = [
     Side::Rule,
 ];
 
+/// Whether the sidebar editor hides this destination (Home, Settings and Help always show).
+fn side_hidden(name: &str) -> bool {
+    use mica_core::settings as s;
+    match name {
+        "Shorts" => !state::get::<s::SidebarShowShorts>(),
+        "Subscriptions" => !state::get::<s::SidebarShowSubscriptions>(),
+        "History" => !state::get::<s::SidebarShowHistory>(),
+        "Playlists" => !state::get::<s::SidebarShowPlaylists>(),
+        "Watch later" => !state::get::<s::SidebarShowWatchLater>(),
+        "Downloads" => !state::get::<s::SidebarShowDownloads>(),
+        "Trending" | "Music" | "Gaming" | "News" => !state::get::<s::SidebarShowExplore>(),
+        _ => false,
+    }
+}
+
 fn side_index(name: &str) -> Option<usize> {
     SIDE.iter()
         .position(|e| matches!(e, Side::Item(n, ..) if *n == name))
@@ -869,6 +884,7 @@ impl Delegate {
             "theme" | "appearance" | "accent" | "text_size" | "font" | "*" => self.rebuild(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
+            k if k.starts_with("sidebar_show_") => self.relayout(),
             "show_avatar" | "show_views" | "show_age" | "show_duration" | "thumb_radius"
             | "title_lines" => {
                 self.views().grid.reloadData();
@@ -1318,8 +1334,8 @@ impl Delegate {
             let subs = row.subviews();
             let sub = |k: usize| subs.iter().nth(k);
             match entry {
-                Side::Item(_, _, in_rail) => {
-                    let visible = !collapsed || in_rail;
+                Side::Item(name, _, in_rail) => {
+                    let visible = (!collapsed || in_rail) && !side_hidden(name);
                     row.setHidden(!visible);
                     if !visible {
                         continue;
@@ -1351,9 +1367,9 @@ impl Delegate {
                         y += 40.0;
                     }
                 }
-                Side::Header(_) => {
-                    row.setHidden(collapsed);
-                    if !collapsed {
+                Side::Header(name) => {
+                    row.setHidden(collapsed || (name == "Explore" && side_hidden("Trending")));
+                    if !collapsed && !(name == "Explore" && side_hidden("Trending")) {
                         row.setFrame(rect(12.0, y, SIDEBAR - 24.0, 34.0));
                         if let Some(t) = sub(0) {
                             t.setFrame(rect(12.0, 8.0, SIDEBAR - 48.0, 20.0));
