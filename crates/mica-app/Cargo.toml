@@ -8,11 +8,6 @@ license.workspace = true
 name = "mica"
 path = "src/main.rs"
 
-[features]
-# Test windows: MICA_TEST_WINDOW, MICA_TEST_ROUTE, MICA_TEST_SIZE, MICA_DATA_DIR. Off in
-# release bundles (security review); on for screenshot and memory runs.
-test-hooks = []
-
 [dependencies]
 mica-core = { path = "../mica-core" }
 mica-yt = { path = "../mica-yt" }

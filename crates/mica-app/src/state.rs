@@ -1,55 +1,27 @@
-//! The app's persistent state: the SQLite store (mica-store), typed settings and the
-//! network policy (mica-core). Opened once at launch; store calls run on the blocking
-//! pool, never on the main thread (plan §3).
+//! Access to the store and settings opened by `startup`, and the network policy
+//! (mica-core). Store calls run on the blocking pool, never on the main thread (plan §3),
+//! except the tiny reads in [`read_now`].
 
-use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
-use mica_core::settings::{MemoryBackend, Setting};
+use mica_core::settings::Setting;
 use mica_core::{Http, Settings};
-use mica_store::{Store, StoreError, StoreSettings};
+use mica_store::{Store, StoreError};
 
 use crate::ui::Delegate;
 
-static STORE: OnceLock<Option<Arc<Store>>> = OnceLock::new();
-static SETTINGS: OnceLock<Settings> = OnceLock::new();
 static HTTP: OnceLock<Option<Http>> = OnceLock::new();
 
-/// `~/Library/Application Support/Mica` (the sandbox container's copy once sandboxed).
-fn data_dir() -> Option<PathBuf> {
-    #[cfg(any(debug_assertions, feature = "test-hooks"))]
-    if let Some(d) = std::env::var_os("MICA_DATA_DIR") {
-        return Some(PathBuf::from(d));
-    }
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/Mica"))
-}
-
-/// Open the store and settings. Without a store Mica still runs, with settings in
-/// memory and nothing saved; the reason is logged once.
+/// Point the network policy at the settings (the store and settings themselves are
+/// opened by `startup`).
 pub fn init() {
-    let store = STORE.get_or_init(|| {
-        let dir = data_dir()?;
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            eprintln!("mica: data folder: {}", e.kind());
-            return None;
-        }
-        Store::open(&dir.join("mica.sqlite"))
-            .inspect_err(|e| eprintln!("mica: database: {}", store_kind(e)))
-            .ok()
-            .map(Arc::new)
-    });
-    SETTINGS.get_or_init(|| match store {
-        Some(s) => Settings::new(StoreSettings(s.clone())),
-        None => Settings::new(MemoryBackend::default()),
-    });
     if let Some(h) = http() {
         h.policy().follow(settings());
     }
 }
 
 pub fn settings() -> &'static Settings {
-    SETTINGS.get_or_init(|| Settings::new(MemoryBackend::default()))
+    crate::startup::settings()
 }
 
 pub fn get<S: Setting>() -> S::Value {
@@ -70,7 +42,7 @@ pub fn http() -> Option<&'static Http> {
 fn store_kind(e: &StoreError) -> &'static str {
     match e {
         StoreError::NewerVersion { .. } => "made by a newer Mica",
-        _ => "could not be opened",
+        _ => "query failed",
     }
 }
 
@@ -80,7 +52,7 @@ pub fn with_store<R: Send + 'static>(
     f: impl FnOnce(&Store) -> Result<R, StoreError> + Send + 'static,
     done: impl FnOnce(&Delegate, Option<R>) + Send + 'static,
 ) {
-    let Some(s) = STORE.get().and_then(Option::as_ref).cloned() else {
+    let Some(s) = crate::startup::store().cloned() else {
         crate::on_main(move |d| done(d, None));
         return;
     };
@@ -107,6 +79,6 @@ pub fn write(f: impl FnOnce(&Store) -> Result<(), StoreError> + Send + 'static) 
 /// answer before the next keystroke (search suggestions). Store reads use their own
 /// connection and do not wait for queued writes.
 pub fn read_now<R>(f: impl FnOnce(&Store) -> Result<R, StoreError>) -> Option<R> {
-    let s = STORE.get().and_then(Option::as_ref)?;
+    let s = crate::startup::store()?;
     f(s).ok()
 }

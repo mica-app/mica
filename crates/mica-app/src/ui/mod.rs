@@ -221,6 +221,19 @@ define_class!(
             })
         }
 
+        /// Queued settings and history writes reach the disk before quitting (a quit right
+        /// after the intro could lose its last choices).
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _n: &NSNotification) {
+            guard(|| {
+                if let Some(s) = crate::startup::store()
+                    && s.flush().is_err()
+                {
+                    eprintln!("mica: some changes may not have been saved");
+                }
+            })
+        }
+
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn last_window_closed(&self, _app: &NSApplication) -> bool {
             true
