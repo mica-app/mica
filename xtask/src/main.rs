@@ -20,7 +20,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("bundle") => bundle().map(|app| println!("{}", app.display())),
-        Some("run") => bundle().and_then(|app| run("open", &["-g", "-j", path_str(&app)?])),
+        Some("run") => {
+            bundle().and_then(|app| run("/usr/bin/open", &["-g", "-j", path_str(&app)?]))
+        }
         _ => Err("usage: cargo xtask bundle | run".into()),
     };
     if let Err(e) = r {
@@ -62,9 +64,11 @@ fn io<T>(what: &str, r: std::io::Result<T>) -> Result<T> {
 
 fn bundle() -> Result<PathBuf> {
     let root = root();
-    let jobs = std::env::var("MICA_JOBS").unwrap_or_else(|_| "2".into());
+    // Light builds by default: the owner works on this Mac while helpers build.
+    let jobs = std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "2".into());
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     run(
-        "cargo",
+        &cargo,
         &["build", "--release", "-p", "mica-app", "-j", &jobs],
     )?;
 
@@ -107,7 +111,7 @@ fn bundle() -> Result<PathBuf> {
     // Never --deep: it signs nested code with the wrong options.
     let a = path_str(&app)?;
     run(
-        "codesign",
+        "/usr/bin/codesign",
         &[
             "--force",
             "--options",
@@ -118,7 +122,10 @@ fn bundle() -> Result<PathBuf> {
             a,
         ],
     )?;
-    run("codesign", &["--verify", "--strict", "--verbose=2", a])?;
+    run(
+        "/usr/bin/codesign",
+        &["--verify", "--strict", "--verbose=2", a],
+    )?;
     Ok(app)
 }
 
@@ -126,7 +133,11 @@ fn copy_dir(from: &Path, to: &Path) -> Result {
     for e in io("read resources", fs::read_dir(from))? {
         let e = io("read resources", e)?;
         let (src, dst) = (e.path(), to.join(e.file_name()));
-        if io("read resources", e.file_type())?.is_dir() {
+        let kind = io("read resources", e.file_type())?;
+        if kind.is_symlink() {
+            // A link could pull files from outside the resources folder into the app.
+            eprintln!("xtask: warning: skipping symlink {}", src.display());
+        } else if kind.is_dir() {
             io("create resources", fs::create_dir_all(&dst))?;
             copy_dir(&src, &dst)?;
         } else {
@@ -152,7 +163,7 @@ fn app_icon(root: &Path, target: &Path) -> Result<PathBuf> {
     }
     io("create iconset", fs::create_dir_all(&set))?;
     let (s, o) = (path_str(&svg)?, path_str(&out)?);
-    run("qlmanage", &["-t", "-s", "1024", "-o", o, s])?;
+    run("/usr/bin/qlmanage", &["-t", "-s", "1024", "-o", o, s])?;
     let master = out.join(format!(
         "{}.png",
         svg.file_name().and_then(|n| n.to_str()).unwrap_or("")
@@ -175,12 +186,12 @@ fn app_icon(root: &Path, target: &Path) -> Result<PathBuf> {
         let dst = set.join(format!("icon_{name}.png"));
         let px = px.to_string();
         run(
-            "sips",
+            "/usr/bin/sips",
             &["-z", &px, &px, path_str(&master)?, "--out", path_str(&dst)?],
         )?;
     }
     run(
-        "iconutil",
+        "/usr/bin/iconutil",
         &["-c", "icns", path_str(&set)?, "-o", path_str(&icns)?],
     )?;
     Ok(icns)
