@@ -12,6 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 mica-yt = { path = "../crates/mica-yt" }
 mica-media = { path = "../crates/mica-media" }
+mica-store = { path = "../crates/mica-store" }
 
 # Its own workspace: `cargo fuzz` builds it with nightly and sanitizer flags.
 [workspace]
@@ -33,6 +34,13 @@ bench = false
 [[bin]]
 name = "player_response"
 path = "fuzz_targets/player_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import_subscriptions"
+path = "fuzz_targets/import_subscriptions.rs"
 test = false
 doc = false
 bench = false

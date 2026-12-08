@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shape of FreeTube, NewPipe and old YouTube OPML exports; public channels only. -->
+<opml version="1.1">
+  <body>
+    <outline text="YouTube Subscriptions" title="YouTube Subscriptions">
+      <outline text="Fireship" title="Fireship" type="rss" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=UCsBjURrPoezykLs9EqgamOA"/>
+      <outline title='Rick &amp; Astley&apos;s &lt;music&gt;' type="rss" xmlUrl="https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw"/>
+      <outline text="News" type="rss" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=UCYfdidRxbB8Qhf0Nx7ioOYw&amp;x=1"/>
+      <outline text="A blog" type="rss" xmlUrl="https://example.org/feed.xml"/>
+      <outline text="Broken" type="rss" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=UCshort"/>
+      <outline text="Fireship again" type="rss" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=UCsBjURrPoezykLs9EqgamOA"/>
+    </outline>
+  </body>
+</opml>

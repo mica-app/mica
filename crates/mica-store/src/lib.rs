@@ -7,6 +7,7 @@
 
 mod data;
 pub mod export;
+pub mod import;
 
 pub use data::{
     CachedBody, ChannelRow, ERROR_LOG_MAX, ErrorEntry, HTTP_CACHE_MAX_BYTES, HistoryRow,
