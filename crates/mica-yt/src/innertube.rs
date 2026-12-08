@@ -734,6 +734,24 @@ fn is_bot_check(pr: &PlayerResponse) -> bool {
     )
 }
 
+/// The WEB endpoints that return feeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Endpoint {
+    Browse,
+    Next,
+    Search,
+}
+
+impl Endpoint {
+    fn path(self) -> &'static str {
+        match self {
+            Endpoint::Browse => "browse",
+            Endpoint::Next => "next",
+            Endpoint::Search => "search",
+        }
+    }
+}
+
 pub struct Innertube {
     http: reqwest::Client,
     base: String,
@@ -983,18 +1001,11 @@ impl Innertube {
 
     /// POST `browse`, `next` or `search` through the plain WEB client (no PO token needed
     /// for these) and return the parsed body. Learns the visitor id like `player` does.
-    pub async fn web_json(&self, ep: &str, body: Value) -> Result<Value, YtError> {
-        self.feed_json("web", ep, body).await
-    }
-
-    /// Like [`web_json`](Self::web_json) with another client from the table.
-    pub async fn feed_json(&self, client: &str, ep: &str, body: Value) -> Result<Value, YtError> {
-        if !matches!(ep, "browse" | "next" | "search") {
-            return Err(YtError::InvalidInput("endpoint"));
-        }
+    pub async fn web_json(&self, endpoint: Endpoint, body: Value) -> Result<Value, YtError> {
+        let ep = endpoint.path();
         let visitor = self.visitor_data();
         let raw = self
-            .call_capped(ep, client, visitor.as_deref(), body, FEED_CAP)
+            .call_capped(ep, "web", visitor.as_deref(), body, FEED_CAP)
             .await?;
         // Parse off the async workers, and free the raw body as soon as the tree exists.
         let v: Value = tokio::task::spawn_blocking(move || serde_json::from_slice(&raw))
