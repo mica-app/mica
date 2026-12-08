@@ -280,6 +280,58 @@ choice!(Quality {
     P720,
     P480
 });
+choice!(CardSize {
+    Small,
+    Medium,
+    Large
+});
+choice!(FollowSystem { System, Reduced });
+choice!(WindowBackground { Solid, Soft });
+choice!(ClickAction { Page, Play, Queue });
+choice!(LinkOpen { Mica, Browser });
+choice!(Retention {
+    Forever,
+    Year,
+    Days90,
+    Days30
+});
+choice!(SearchSort {
+    Relevance,
+    Date,
+    Views
+});
+choice!(SearchFilter {
+    All,
+    Videos,
+    Channels,
+    Playlists
+});
+choice!(SegmentAction {
+    Skip,
+    Ask,
+    Mute,
+    Ignore
+});
+choice!(PlaybackSpeed {
+    Slower,
+    Normal,
+    Faster,
+    Fast,
+    Double
+});
+choice!(DownloadFormat { Mp4, M4a });
+choice!(StorageLimit {
+    Gb10,
+    Gb20,
+    Gb50,
+    Unlimited
+});
+choice!(SleepDefault {
+    Off,
+    Min15,
+    Min30,
+    Min60
+});
 choice!(StartScreen {
     Home,
     Subscriptions,
@@ -295,7 +347,7 @@ settings! {
     /// Base text size in points.
     TextSize: u8 = "text_size", 14, 12..=18;
     Density: DensityName = "density", DensityName::Regular;
-    VideosPerRow: u8 = "videos_per_row", 3, 3..=5;
+    VideosPerRow: u8 = "videos_per_row", 3, 2..=6;
     ShortsOnHome: ShortsMode = "shorts_on_home", ShortsMode::Show;
     LaunchAnimation: LaunchStyle = "launch_animation", LaunchStyle::Quick;
     OpenOn: StartScreen = "open_on", StartScreen::Home;
@@ -320,6 +372,78 @@ settings! {
     DownloadAudioOnly: bool = "download_audio_only", false;
     /// YouTube content region: "system" or a two-letter code.
     Region: String = "region", "system".to_owned();
+    // Layout (docs/customization-catalogue.md).
+    Card: CardSize = "card_size", CardSize::Medium;
+    TitleLines: u8 = "title_lines", 2, 1..=3;
+    ShowAvatar: bool = "show_avatar", true;
+    ShowViews: bool = "show_views", true;
+    ShowAge: bool = "show_age", true;
+    ShowDuration: bool = "show_duration", true;
+    ShowProgress: bool = "show_progress", true;
+    ThumbRadius: u8 = "thumb_radius", 12, 0..=20;
+    ListView: bool = "list_view", false;
+    HideWatched: bool = "hide_watched", false;
+    HomeContinue: bool = "home_continue", true;
+    HomeSubscriptions: bool = "home_subscriptions", true;
+    HomeTopics: bool = "home_topics", true;
+    ChipsBar: bool = "chips_bar", true;
+    // Sidebar.
+    SidebarBadges: bool = "sidebar_badges", true;
+    SidebarMoreCount: u8 = "sidebar_more_count", 6, 3..=12;
+    SidebarShowShorts: bool = "sidebar_show_shorts", true;
+    SidebarShowSubscriptions: bool = "sidebar_show_subscriptions", true;
+    SidebarShowHistory: bool = "sidebar_show_history", true;
+    SidebarShowPlaylists: bool = "sidebar_show_playlists", true;
+    SidebarShowWatchLater: bool = "sidebar_show_watch_later", true;
+    SidebarShowDownloads: bool = "sidebar_show_downloads", true;
+    SidebarShowExplore: bool = "sidebar_show_explore", true;
+    // Look.
+    ContrastBoost: bool = "contrast_boost", false;
+    Motion: FollowSystem = "motion", FollowSystem::System;
+    Transparency: FollowSystem = "transparency", FollowSystem::System;
+    Backdrop: WindowBackground = "window_background", WindowBackground::Solid;
+    ToolbarDownloads: bool = "toolbar_downloads", true;
+    ToolbarCustomize: bool = "toolbar_customize", true;
+    // Behaviour.
+    Click: ClickAction = "click_action", ClickAction::Page;
+    Links: LinkOpen = "link_open", LinkOpen::Mica;
+    ConfirmDestructive: bool = "confirm_destructive", true;
+    HistoryRetention: Retention = "history_retention", Retention::Forever;
+    SearchRetention: Retention = "search_retention", Retention::Forever;
+    DefaultSort: SearchSort = "search_sort", SearchSort::Relevance;
+    DefaultFilter: SearchFilter = "search_filter", SearchFilter::All;
+    NotificationsBell: bool = "notifications_bell", false;
+    NotificationSound: bool = "notification_sound", false;
+    PrivateSession: bool = "private_session", false;
+    CrashReports: bool = "crash_reports", false;
+    TryOtherWays: bool = "try_other_ways", true;
+    Language: String = "language", "system".to_owned();
+    MenuBarItem: bool = "menu_bar_item", false;
+    // Playback.
+    SmartQuality: bool = "smart_quality", true;
+    DefaultSpeed: PlaybackSpeed = "default_speed", PlaybackSpeed::Normal;
+    SpeedPerChannel: bool = "speed_per_channel", true;
+    OriginalAudio: bool = "original_audio", true;
+    BackgroundPlay: bool = "background_play", true;
+    StableVolume: bool = "stable_volume", true;
+    HoldSpace2x: bool = "hold_space_2x", true;
+    SkipSeconds: u8 = "skip_seconds", 10, 5..=30;
+    SleepDefaultTime: SleepDefault = "sleep_default", SleepDefault::Off;
+    PipAuto: bool = "pip_auto", false;
+    // Downloads.
+    DownloadFormatPref: DownloadFormat = "download_format", DownloadFormat::Mp4;
+    Storage: StorageLimit = "storage_limit", StorageLimit::Gb20;
+    EmbedMetadata: bool = "embed_metadata", true;
+    EmbedChapters: bool = "embed_chapters", true;
+    EmbedSubtitles: bool = "embed_subtitles", true;
+    WifiOnly: bool = "wifi_only", false;
+    // Add-ons: what to do per sponsor segment kind.
+    SegSponsor: SegmentAction = "segment_sponsor", SegmentAction::Skip;
+    SegSelfPromo: SegmentAction = "segment_self_promo", SegmentAction::Skip;
+    SegInteraction: SegmentAction = "segment_interaction", SegmentAction::Skip;
+    SegIntro: SegmentAction = "segment_intro", SegmentAction::Ask;
+    SegOutro: SegmentAction = "segment_outro", SegmentAction::Ignore;
+    SegOffTopic: SegmentAction = "segment_off_topic", SegmentAction::Ignore;
     /// Off by default: nothing typed leaves the Mac unless the user opts in.
     SearchSuggestionsOnline: bool = "search_suggestions_online", false;
 }
@@ -462,8 +586,8 @@ mod tests {
         b.save("text_size", "99");
         b.save("videos_per_row", "1");
         let s = Settings::new(b);
-        assert_eq!((s.get::<TextSize>(), s.get::<VideosPerRow>()), (18, 3));
+        assert_eq!((s.get::<TextSize>(), s.get::<VideosPerRow>()), (18, 2));
         s.set::<VideosPerRow>(9);
-        assert_eq!(s.get::<VideosPerRow>(), 5);
+        assert_eq!(s.get::<VideosPerRow>(), 6);
     }
 }

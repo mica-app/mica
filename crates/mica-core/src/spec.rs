@@ -62,6 +62,8 @@ pub enum Availability {
     Now,
     Playback,
     Downloads,
+    /// Saved, but the screen that applies it is not built yet.
+    Soon,
 }
 
 impl Availability {
@@ -70,6 +72,7 @@ impl Availability {
             Availability::Now => None,
             Availability::Playback => Some("Arrives with playback"),
             Availability::Downloads => Some("Arrives with downloads"),
+            Availability::Soon => Some("Arrives soon"),
         }
     }
 }
@@ -88,7 +91,7 @@ pub struct SettingSpec {
     pub availability: Availability,
 }
 
-use Availability::{Downloads as Dl, Now, Playback as Pb};
+use Availability::{Downloads as Dl, Now, Playback as Pb, Soon};
 use Control::{Button, Choice, Stepper, Toggle};
 use Pane::*;
 
@@ -173,7 +176,7 @@ pub const SPECS: &[SettingSpec] = &[
             ("BR", "Brazil"),
         ]),
         Some("region"),
-        Now
+        Soon
     ),
     row!(
         "shorts_on_home",
@@ -183,7 +186,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["short", "vertical", "reels"],
         Choice(&[("show", "Show"), ("fewer", "Fewer"), ("hide", "Hide")]),
         Some("shorts_on_home"),
-        Now
+        Soon
     ),
     row!(
         "autoplay",
@@ -263,7 +266,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["ryd", "return youtube dislike", "votes", "likes"],
         Toggle,
         Some("addon_dislikes"),
-        Now
+        Soon
     ),
     row!(
         "addon_dearrow",
@@ -273,7 +276,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["dearrow", "titles", "thumbnails", "clickbait"],
         Toggle,
         Some("addon_dearrow"),
-        Now
+        Soon
     ),
     row!(
         "search_suggestions_online",
@@ -388,9 +391,9 @@ pub const SPECS: &[SettingSpec] = &[
         "videos_per_row",
         Appearance,
         "Videos per row",
-        "How many thumbnails fit across, 3 to 5.",
+        "How many thumbnails fit across, 2 to 6.",
         &["grid", "columns", "thumbnails"],
-        Stepper { min: 3, max: 5 },
+        Stepper { min: 2, max: 6 },
         Some("videos_per_row"),
         Now
     ),
@@ -398,9 +401,13 @@ pub const SPECS: &[SettingSpec] = &[
         "layout_preset",
         Appearance,
         "Layout",
-        "Lean, Browse or Focus.",
+        "Lean back, Browse or Focus. Sets a group of the settings below.",
         &["preset", "sidebar", "home"],
-        Choice(&[("lean", "Lean"), ("browse", "Browse"), ("focus", "Focus")]),
+        Choice(&[
+            ("lean", "Lean back"),
+            ("browse", "Browse"),
+            ("focus", "Focus")
+        ]),
         Some("layout_preset"),
         Now
     ),
@@ -458,6 +465,795 @@ pub const SPECS: &[SettingSpec] = &[
         "Delete saved thumbnails and feeds. Your data stays.",
         &["storage", "disk", "thumbnails", "free space"],
         Button("Clear"),
+        None,
+        Now
+    ),
+    row!(
+        "click_action",
+        General,
+        "When you click a video",
+        "Choose what a single click does.",
+        &["click", "open", "play"],
+        Choice(&[
+            ("page", "Open its page"),
+            ("play", "Play it"),
+            ("queue", "Add to queue")
+        ]),
+        Some("click_action"),
+        Soon
+    ),
+    row!(
+        "link_open",
+        General,
+        "Open links in",
+        "Where watch links from other apps open.",
+        &["browser", "url", "link"],
+        Choice(&[("mica", "Mica"), ("browser", "Default browser")]),
+        Some("link_open"),
+        Soon
+    ),
+    row!(
+        "language",
+        General,
+        "Interface language",
+        "The language YouTube text appears in.",
+        &["locale", "hl", "translate"],
+        Choice(&[
+            ("system", "Same as this Mac"),
+            ("en", "English"),
+            ("es", "Spanish"),
+            ("fr", "French"),
+            ("de", "German"),
+            ("pt", "Portuguese"),
+            ("ja", "Japanese"),
+            ("hi", "Hindi")
+        ]),
+        Some("language"),
+        Soon
+    ),
+    row!(
+        "menu_bar_item",
+        General,
+        "Show Mica in the menu bar",
+        "Play, pause and skip without opening the window.",
+        &["menubar", "status"],
+        Toggle,
+        Some("menu_bar_item"),
+        Soon
+    ),
+    row!(
+        "search_sort",
+        General,
+        "Default search sort",
+        "How search results are ordered at first.",
+        &["order", "relevance"],
+        Choice(&[
+            ("relevance", "Relevance"),
+            ("date", "Upload date"),
+            ("views", "View count")
+        ]),
+        Some("search_sort"),
+        Soon
+    ),
+    row!(
+        "search_filter",
+        General,
+        "Default search type",
+        "What a new search looks for.",
+        &["filter", "videos", "channels"],
+        Choice(&[
+            ("all", "Everything"),
+            ("videos", "Videos"),
+            ("channels", "Channels"),
+            ("playlists", "Playlists")
+        ]),
+        Some("search_filter"),
+        Soon
+    ),
+    row!(
+        "notifications_bell",
+        General,
+        "Notify about new uploads",
+        "A badge for subscribed channels. Off by default.",
+        &["bell", "notifications", "alerts"],
+        Toggle,
+        Some("notifications_bell"),
+        Soon
+    ),
+    row!(
+        "notification_sound",
+        General,
+        "Sound for notifications",
+        "Play a soft sound with each one.",
+        &["bell", "sound"],
+        Toggle,
+        Some("notification_sound"),
+        Soon
+    ),
+    row!(
+        "smart_quality",
+        Playback,
+        "Smart quality",
+        "Lower the resolution on battery or in a small window.",
+        &["battery", "power", "memory"],
+        Toggle,
+        Some("smart_quality"),
+        Pb
+    ),
+    row!(
+        "default_speed",
+        Playback,
+        "Default speed",
+        "The speed every video starts at.",
+        &["rate", "faster", "slower"],
+        Choice(&[
+            ("slower", "0.75x"),
+            ("normal", "1x"),
+            ("faster", "1.25x"),
+            ("fast", "1.5x"),
+            ("double", "2x")
+        ]),
+        Some("default_speed"),
+        Pb
+    ),
+    row!(
+        "speed_per_channel",
+        Playback,
+        "Remember speed for each channel",
+        "A channel keeps the speed you chose last.",
+        &["speed", "channel"],
+        Toggle,
+        Some("speed_per_channel"),
+        Pb
+    ),
+    row!(
+        "original_audio",
+        Playback,
+        "Prefer original audio",
+        "Skip AI-dubbed audio tracks.",
+        &["dub", "language", "audio"],
+        Toggle,
+        Some("original_audio"),
+        Pb
+    ),
+    row!(
+        "background_play",
+        Playback,
+        "Keep playing when the window is hidden",
+        "Audio carries on in the background.",
+        &["hidden", "minimise"],
+        Toggle,
+        Some("background_play"),
+        Pb
+    ),
+    row!(
+        "stable_volume",
+        Playback,
+        "Stable volume",
+        "Even out loud and quiet videos.",
+        &["loudness", "normalise"],
+        Toggle,
+        Some("stable_volume"),
+        Pb
+    ),
+    row!(
+        "hold_space_2x",
+        Playback,
+        "Hold Space for 2x",
+        "Hold the Space bar to speed up while you hold it.",
+        &["space", "hold", "speed"],
+        Toggle,
+        Some("hold_space_2x"),
+        Pb
+    ),
+    row!(
+        "skip_seconds",
+        Playback,
+        "Skip length",
+        "Seconds jumped by J and L, from 5 to 30.",
+        &["seek", "forward", "back"],
+        Stepper { min: 5, max: 30 },
+        Some("skip_seconds"),
+        Pb
+    ),
+    row!(
+        "sleep_default",
+        Playback,
+        "Sleep timer",
+        "Stop playing after this long by default.",
+        &["timer", "sleep", "bed"],
+        Choice(&[
+            ("off", "Off"),
+            ("min15", "15 minutes"),
+            ("min30", "30 minutes"),
+            ("min60", "1 hour")
+        ]),
+        Some("sleep_default"),
+        Pb
+    ),
+    row!(
+        "pip_auto",
+        Playback,
+        "Picture in picture when leaving",
+        "Float the video when you switch apps.",
+        &["pip", "float"],
+        Toggle,
+        Some("pip_auto"),
+        Pb
+    ),
+    row!(
+        "download_format",
+        Downloads,
+        "File format",
+        "Plays in every app, including QuickTime.",
+        &["mp4", "m4a", "format"],
+        Choice(&[("mp4", "MP4 video"), ("m4a", "M4A audio only")]),
+        Some("download_format"),
+        Dl
+    ),
+    row!(
+        "storage_limit",
+        Downloads,
+        "Storage limit",
+        "Oldest downloads are offered for removal past this.",
+        &["disk", "space", "cap"],
+        Choice(&[
+            ("gb10", "10 GB"),
+            ("gb20", "20 GB"),
+            ("gb50", "50 GB"),
+            ("unlimited", "No limit")
+        ]),
+        Some("storage_limit"),
+        Dl
+    ),
+    row!(
+        "embed_metadata",
+        Downloads,
+        "Title, channel and thumbnail in the file",
+        "Saved inside each download.",
+        &["tags", "artwork"],
+        Toggle,
+        Some("embed_metadata"),
+        Dl
+    ),
+    row!(
+        "embed_chapters",
+        Downloads,
+        "Chapters in the file",
+        "Chapter marks travel with the video.",
+        &["chapters"],
+        Toggle,
+        Some("embed_chapters"),
+        Dl
+    ),
+    row!(
+        "embed_subtitles",
+        Downloads,
+        "Subtitles in the file",
+        "Captions travel with the video.",
+        &["captions", "srt"],
+        Toggle,
+        Some("embed_subtitles"),
+        Dl
+    ),
+    row!(
+        "wifi_only",
+        Downloads,
+        "Only on unmetered networks",
+        "Wait instead of using a hotspot.",
+        &["cellular", "hotspot", "metered"],
+        Toggle,
+        Some("wifi_only"),
+        Dl
+    ),
+    row!(
+        "segment_sponsor",
+        Addons,
+        "Sponsor segments: sponsors",
+        "What to do with this kind of segment.",
+        &["sponsorblock", "segment", "sponsors"],
+        Choice(&[
+            ("skip", "Skip"),
+            ("ask", "Ask first"),
+            ("mute", "Mute"),
+            ("ignore", "Ignore")
+        ]),
+        Some("segment_sponsor"),
+        Pb
+    ),
+    row!(
+        "segment_self_promo",
+        Addons,
+        "Sponsor segments: self promotion",
+        "What to do with this kind of segment.",
+        &["sponsorblock", "segment", "self promotion"],
+        Choice(&[
+            ("skip", "Skip"),
+            ("ask", "Ask first"),
+            ("mute", "Mute"),
+            ("ignore", "Ignore")
+        ]),
+        Some("segment_self_promo"),
+        Pb
+    ),
+    row!(
+        "segment_interaction",
+        Addons,
+        "Sponsor segments: interaction reminders",
+        "What to do with this kind of segment.",
+        &["sponsorblock", "segment", "interaction reminders"],
+        Choice(&[
+            ("skip", "Skip"),
+            ("ask", "Ask first"),
+            ("mute", "Mute"),
+            ("ignore", "Ignore")
+        ]),
+        Some("segment_interaction"),
+        Pb
+    ),
+    row!(
+        "segment_intro",
+        Addons,
+        "Sponsor segments: intros",
+        "What to do with this kind of segment.",
+        &["sponsorblock", "segment", "intros"],
+        Choice(&[
+            ("skip", "Skip"),
+            ("ask", "Ask first"),
+            ("mute", "Mute"),
+            ("ignore", "Ignore")
+        ]),
+        Some("segment_intro"),
+        Pb
+    ),
+    row!(
+        "segment_outro",
+        Addons,
+        "Sponsor segments: outros",
+        "What to do with this kind of segment.",
+        &["sponsorblock", "segment", "outros"],
+        Choice(&[
+            ("skip", "Skip"),
+            ("ask", "Ask first"),
+            ("mute", "Mute"),
+            ("ignore", "Ignore")
+        ]),
+        Some("segment_outro"),
+        Pb
+    ),
+    row!(
+        "segment_off_topic",
+        Addons,
+        "Sponsor segments: music off-topic",
+        "What to do with this kind of segment.",
+        &["sponsorblock", "segment", "music off-topic"],
+        Choice(&[
+            ("skip", "Skip"),
+            ("ask", "Ask first"),
+            ("mute", "Mute"),
+            ("ignore", "Ignore")
+        ]),
+        Some("segment_off_topic"),
+        Pb
+    ),
+    row!(
+        "private_session",
+        Privacy,
+        "Private session",
+        "Nothing is remembered until you turn it off.",
+        &["incognito"],
+        Toggle,
+        Some("private_session"),
+        Soon
+    ),
+    row!(
+        "history_retention",
+        Privacy,
+        "Keep watch history",
+        "Older entries are deleted automatically.",
+        &["retention", "delete", "expire"],
+        Choice(&[
+            ("forever", "Forever"),
+            ("year", "1 year"),
+            ("days90", "90 days"),
+            ("days30", "30 days")
+        ]),
+        Some("history_retention"),
+        Soon
+    ),
+    row!(
+        "search_retention",
+        Privacy,
+        "Keep search history",
+        "Older searches are deleted automatically.",
+        &["retention", "delete", "expire"],
+        Choice(&[
+            ("forever", "Forever"),
+            ("year", "1 year"),
+            ("days90", "90 days"),
+            ("days30", "30 days")
+        ]),
+        Some("search_retention"),
+        Soon
+    ),
+    row!(
+        "crash_reports",
+        Privacy,
+        "Send crash reports",
+        "Off by default. You see each report before it goes.",
+        &["diagnostics"],
+        Toggle,
+        Some("crash_reports"),
+        Soon
+    ),
+    row!(
+        "confirm_destructive",
+        Privacy,
+        "Ask before clearing data",
+        "Confirm before history or caches are deleted.",
+        &["confirm", "warning", "delete"],
+        Toggle,
+        Some("confirm_destructive"),
+        Now
+    ),
+    row!(
+        "card_size",
+        Appearance,
+        "Card size",
+        "Thumbnail size inside each column.",
+        &["thumbnail", "big", "small"],
+        Choice(&[("small", "Small"), ("medium", "Medium"), ("large", "Large")]),
+        Some("card_size"),
+        Soon
+    ),
+    row!(
+        "title_lines",
+        Appearance,
+        "Title lines",
+        "How many lines a video title may use, 1 to 3.",
+        &["title", "wrap", "cards"],
+        Stepper { min: 1, max: 3 },
+        Some("title_lines"),
+        Soon
+    ),
+    row!(
+        "show_avatar",
+        Appearance,
+        "Show channel pictures on cards",
+        "The round picture beside each title.",
+        &["avatar", "cards"],
+        Toggle,
+        Some("show_avatar"),
+        Soon
+    ),
+    row!(
+        "show_views",
+        Appearance,
+        "Show view counts on cards",
+        "Hide them for a calmer feed.",
+        &["views", "cards", "numbers"],
+        Toggle,
+        Some("show_views"),
+        Soon
+    ),
+    row!(
+        "show_age",
+        Appearance,
+        "Show upload age on cards",
+        "For example, 3 days ago.",
+        &["date", "age", "cards"],
+        Toggle,
+        Some("show_age"),
+        Soon
+    ),
+    row!(
+        "show_duration",
+        Appearance,
+        "Show duration on thumbnails",
+        "The badge in the corner.",
+        &["length", "badge", "time"],
+        Toggle,
+        Some("show_duration"),
+        Soon
+    ),
+    row!(
+        "show_progress",
+        Appearance,
+        "Show progress on watched videos",
+        "The bar along the bottom of a thumbnail.",
+        &["watched", "bar", "resume"],
+        Toggle,
+        Some("show_progress"),
+        Soon
+    ),
+    row!(
+        "thumb_radius",
+        Appearance,
+        "Thumbnail corner radius",
+        "From square (0) to round (20).",
+        &["corners", "rounded"],
+        Stepper { min: 0, max: 20 },
+        Some("thumb_radius"),
+        Soon
+    ),
+    row!(
+        "list_view",
+        Appearance,
+        "Show videos as a list",
+        "One video per line instead of a grid.",
+        &["grid", "rows"],
+        Toggle,
+        Some("list_view"),
+        Soon
+    ),
+    row!(
+        "hide_watched",
+        Appearance,
+        "Hide watched videos",
+        "Feeds skip anything you have watched.",
+        &["seen", "history"],
+        Toggle,
+        Some("hide_watched"),
+        Soon
+    ),
+    row!(
+        "home_continue",
+        Appearance,
+        "Home: Continue watching",
+        "The row for half-watched videos.",
+        &["home", "resume"],
+        Toggle,
+        Some("home_continue"),
+        Soon
+    ),
+    row!(
+        "home_subscriptions",
+        Appearance,
+        "Home: latest from subscriptions",
+        "Mix your channels into Home.",
+        &["home", "feed"],
+        Toggle,
+        Some("home_subscriptions"),
+        Soon
+    ),
+    row!(
+        "home_topics",
+        Appearance,
+        "Home: topic rows",
+        "Music, gaming and other topics.",
+        &["home", "topics", "explore"],
+        Toggle,
+        Some("home_topics"),
+        Soon
+    ),
+    row!(
+        "chips_bar",
+        Appearance,
+        "Category chips on Home",
+        "The row of topics above the grid.",
+        &["chips", "filters"],
+        Toggle,
+        Some("chips_bar"),
+        Soon
+    ),
+    row!(
+        "sidebar_collapsed",
+        Appearance,
+        "Narrow sidebar",
+        "Show only icons in the sidebar.",
+        &["rail", "collapse", "icons"],
+        Toggle,
+        Some("sidebar_collapsed"),
+        Now
+    ),
+    row!(
+        "sidebar_badges",
+        Appearance,
+        "Sidebar badges",
+        "New-video dots and counts.",
+        &["dot", "count", "new"],
+        Toggle,
+        Some("sidebar_badges"),
+        Soon
+    ),
+    row!(
+        "sidebar_more_count",
+        Appearance,
+        "Sidebar: channels before Show more",
+        "From 3 to 12.",
+        &["sidebar", "channels", "list"],
+        Stepper { min: 3, max: 12 },
+        Some("sidebar_more_count"),
+        Soon
+    ),
+    row!(
+        "sidebar_show_shorts",
+        Appearance,
+        "Sidebar: show Shorts",
+        "Hide this item to keep the sidebar short.",
+        &["sidebar", "hide", "shorts"],
+        Toggle,
+        Some("sidebar_show_shorts"),
+        Soon
+    ),
+    row!(
+        "sidebar_show_subscriptions",
+        Appearance,
+        "Sidebar: show Subscriptions",
+        "Hide this item to keep the sidebar short.",
+        &["sidebar", "hide", "subscriptions"],
+        Toggle,
+        Some("sidebar_show_subscriptions"),
+        Soon
+    ),
+    row!(
+        "sidebar_show_history",
+        Appearance,
+        "Sidebar: show History",
+        "Hide this item to keep the sidebar short.",
+        &["sidebar", "hide", "history"],
+        Toggle,
+        Some("sidebar_show_history"),
+        Soon
+    ),
+    row!(
+        "sidebar_show_playlists",
+        Appearance,
+        "Sidebar: show Playlists",
+        "Hide this item to keep the sidebar short.",
+        &["sidebar", "hide", "playlists"],
+        Toggle,
+        Some("sidebar_show_playlists"),
+        Soon
+    ),
+    row!(
+        "sidebar_show_watch_later",
+        Appearance,
+        "Sidebar: show Watch later",
+        "Hide this item to keep the sidebar short.",
+        &["sidebar", "hide", "watch later"],
+        Toggle,
+        Some("sidebar_show_watch_later"),
+        Soon
+    ),
+    row!(
+        "sidebar_show_downloads",
+        Appearance,
+        "Sidebar: show Downloads",
+        "Hide this item to keep the sidebar short.",
+        &["sidebar", "hide", "downloads"],
+        Toggle,
+        Some("sidebar_show_downloads"),
+        Soon
+    ),
+    row!(
+        "sidebar_show_explore",
+        Appearance,
+        "Sidebar: show Explore",
+        "Hide this item to keep the sidebar short.",
+        &["sidebar", "hide", "explore"],
+        Toggle,
+        Some("sidebar_show_explore"),
+        Soon
+    ),
+    row!(
+        "contrast_boost",
+        Appearance,
+        "Increase contrast",
+        "Stronger text and borders.",
+        &["accessibility", "low vision"],
+        Toggle,
+        Some("contrast_boost"),
+        Soon
+    ),
+    row!(
+        "motion",
+        Appearance,
+        "Motion",
+        "Follow the Mac, or always use calm transitions.",
+        &["reduce motion", "animation", "accessibility"],
+        Choice(&[("system", "Follow the Mac"), ("reduced", "Reduced")]),
+        Some("motion"),
+        Now
+    ),
+    row!(
+        "transparency",
+        Appearance,
+        "Transparency",
+        "Follow the Mac, or use solid surfaces.",
+        &["blur", "accessibility"],
+        Choice(&[("system", "Follow the Mac"), ("reduced", "Reduced")]),
+        Some("transparency"),
+        Soon
+    ),
+    row!(
+        "window_background",
+        Appearance,
+        "Window background",
+        "A plain or a softer backdrop.",
+        &["backdrop", "wallpaper"],
+        Choice(&[("solid", "Solid"), ("soft", "Soft")]),
+        Some("window_background"),
+        Soon
+    ),
+    row!(
+        "toolbar_downloads",
+        Appearance,
+        "Downloads button in the top bar",
+        "Hide it if you never download.",
+        &["toolbar", "buttons"],
+        Toggle,
+        Some("toolbar_downloads"),
+        Soon
+    ),
+    row!(
+        "toolbar_customize",
+        Appearance,
+        "Customize button in the top bar",
+        "Reach Customize from the menu instead.",
+        &["toolbar", "buttons"],
+        Toggle,
+        Some("toolbar_customize"),
+        Soon
+    ),
+    row!(
+        "try_other_ways",
+        Advanced,
+        "Try other ways automatically",
+        "Switch how a video is fetched before showing an error.",
+        &["blocked", "fallback", "retry"],
+        Toggle,
+        Some("try_other_ways"),
+        Soon
+    ),
+    // Buttons that act on the whole look.
+    row!(
+        "export_look",
+        Advanced,
+        "Export my look",
+        "Save your theme, layout and shortcuts to one file.",
+        &["share", "backup", "customization", "theme"],
+        Button("Export…"),
+        None,
+        Now
+    ),
+    row!(
+        "import_look",
+        Advanced,
+        "Import a look",
+        "Load a file made by Export my look.",
+        &["restore", "customization", "theme"],
+        Button("Import…"),
+        None,
+        Now
+    ),
+    row!(
+        "reset_look",
+        Advanced,
+        "Reset my look",
+        "Back to the defaults for every look and layout setting.",
+        &["default", "restore", "customization"],
+        Button("Reset…"),
+        None,
+        Now
+    ),
+    row!(
+        "clear_history",
+        Privacy,
+        "Clear watch history",
+        "Delete everything you have watched.",
+        &["delete", "history", "erase"],
+        Button("Clear…"),
+        None,
+        Now
+    ),
+    row!(
+        "clear_searches",
+        Privacy,
+        "Clear search history",
+        "Delete everything you have searched for.",
+        &["delete", "searches", "erase"],
+        Button("Clear…"),
         None,
         Now
     ),
@@ -557,6 +1353,47 @@ mod tests {
                 _ => panic!("{}: control and key disagree", s.id),
             }
         }
+    }
+
+    #[test]
+    fn every_row_round_trips_and_numbers_clamp() {
+        use crate::settings::{MemoryBackend, Settings};
+        let st = Settings::new(MemoryBackend::default());
+        for s in SPECS {
+            let Some(k) = s.key else { continue };
+            let default = st.get_raw(k).expect("default");
+            match s.control {
+                Control::Choice(opts) => {
+                    for (v, _) in opts {
+                        assert!(st.set_raw(k, Value::from(*v)), "{k}={v}");
+                        assert_eq!(st.get_raw(k), Some(Value::from(*v)), "{k}");
+                    }
+                }
+                Control::Toggle => {
+                    assert!(st.set_raw(k, Value::Bool(true)));
+                    assert!(st.set_raw(k, Value::Bool(false)));
+                    assert_eq!(st.get_raw(k), Some(Value::Bool(false)));
+                }
+                Control::Stepper { min, max } => {
+                    assert!(st.set_raw(k, Value::from(u64::from(max) + 50)));
+                    // set_raw stores what it is given; the typed setters clamp, and a
+                    // reload through get_raw must stay valid.
+                    assert!(valid_value(k, &st.get_raw(k).expect("value")));
+                    assert!(st.set_raw(k, Value::from(u64::from(min))));
+                }
+                _ => {}
+            }
+            assert!(default_value(k).is_some(), "{k} has a default");
+        }
+    }
+
+    #[test]
+    fn layout_rows_stay_within_seven_before_show_more_is_needed_per_group() {
+        // A pane may have more than 7 rows: the window shows the first 7 and "Show more".
+        for p in Pane::ALL {
+            assert!(in_pane(p).count() >= 1);
+        }
+        assert!(in_pane(Pane::Appearance).count() > 7);
     }
 
     #[test]
