@@ -223,6 +223,10 @@ impl Store {
     pub fn export_v1(&self, app_version: &str) -> Result<ExportV1> {
         let app_version = app_version.to_owned();
         self.read(|c| {
+            // One read transaction: every table comes from the same snapshot.
+            let _snapshot =
+                rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Deferred)
+                    .map_err(|e| StoreError::Io(format!("export snapshot: {e}")))?;
             let subscriptions = rows(
                 c,
                 "SELECT s.channel_id, ch.title, ch.handle, ch.avatar_url, s.added_at, s.source,

@@ -74,11 +74,14 @@ impl Body {
     }
 }
 
+/// Features the user must switch on before their host is reachable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Addon {
+pub enum OptIn {
     SponsorBlock,
     Dislikes,
     DeArrow,
+    /// Online search suggestions: sends what is typed to YouTube, so off by default.
+    SearchSuggestions,
 }
 
 /// Hosts always allowed (§11 network destinations).
@@ -98,25 +101,39 @@ pub struct Policy {
     sponsorblock: AtomicBool,
     dislikes: AtomicBool,
     dearrow: AtomicBool,
+    suggestions: AtomicBool,
     #[cfg(test)]
     loopback_ports: Vec<u16>,
 }
 
 impl Policy {
-    fn flag(&self, a: Addon) -> &AtomicBool {
+    fn flag(&self, a: OptIn) -> &AtomicBool {
         match a {
-            Addon::SponsorBlock => &self.sponsorblock,
-            Addon::Dislikes => &self.dislikes,
-            Addon::DeArrow => &self.dearrow,
+            OptIn::SponsorBlock => &self.sponsorblock,
+            OptIn::Dislikes => &self.dislikes,
+            OptIn::DeArrow => &self.dearrow,
+            OptIn::SearchSuggestions => &self.suggestions,
         }
     }
 
-    pub fn set_addon(&self, a: Addon, on: bool) {
+    pub fn set(&self, a: OptIn, on: bool) {
         self.flag(a).store(on, Ordering::Relaxed);
     }
 
-    pub fn addon(&self, a: Addon) -> bool {
+    pub fn is_on(&self, a: OptIn) -> bool {
         self.flag(a).load(Ordering::Relaxed)
+    }
+
+    /// Call at launch and on every settings change: settings are the one place this
+    /// state lives.
+    pub fn follow(&self, s: &crate::Settings) {
+        use crate::settings::{
+            ClickbaitFilter, DislikeCounts, SearchSuggestionsOnline, SponsorSkip,
+        };
+        self.set(OptIn::SponsorBlock, s.get::<SponsorSkip>());
+        self.set(OptIn::Dislikes, s.get::<DislikeCounts>());
+        self.set(OptIn::DeArrow, s.get::<ClickbaitFilter>());
+        self.set(OptIn::SearchSuggestions, s.get::<SearchSuggestionsOnline>());
     }
 
     fn host_ok(&self, h: &str) -> bool {
@@ -124,8 +141,9 @@ impl Policy {
             || h.strip_suffix(".googlevideo.com")
                 .is_some_and(|s| !s.is_empty() && s.split('.').all(|l| !l.is_empty()))
             || (h == "sponsor.ajay.app"
-                && (self.addon(Addon::SponsorBlock) || self.addon(Addon::DeArrow)))
-            || (h == "returnyoutubedislikeapi.com" && self.addon(Addon::Dislikes))
+                && (self.is_on(OptIn::SponsorBlock) || self.is_on(OptIn::DeArrow)))
+            || (h == "returnyoutubedislikeapi.com" && self.is_on(OptIn::Dislikes))
+            || (h == "suggestqueries-clients6.youtube.com" && self.is_on(OptIn::SearchSuggestions))
     }
 
     pub fn allows(&self, u: &Url) -> bool {
@@ -304,15 +322,32 @@ mod tests {
         let sb = url("https://sponsor.ajay.app/api/skipSegments/abcd");
         let ryd = url("https://returnyoutubedislikeapi.com/votes?videoId=x");
         assert!(!p.allows(&sb) && !p.allows(&ryd));
-        p.set_addon(Addon::SponsorBlock, true);
+        p.set(OptIn::SponsorBlock, true);
         assert!(p.allows(&sb) && !p.allows(&ryd));
-        p.set_addon(Addon::SponsorBlock, false);
-        p.set_addon(Addon::DeArrow, true);
+        p.set(OptIn::SponsorBlock, false);
+        p.set(OptIn::DeArrow, true);
         assert!(p.allows(&sb));
-        p.set_addon(Addon::Dislikes, true);
+        p.set(OptIn::Dislikes, true);
         assert!(p.allows(&ryd));
-        p.set_addon(Addon::Dislikes, false);
+        p.set(OptIn::Dislikes, false);
         assert!(!p.allows(&ryd));
+    }
+
+    #[test]
+    fn online_suggestions_only_while_opted_in() {
+        use crate::settings::{MemoryBackend, SearchSuggestionsOnline, SponsorSkip};
+        let u = url("https://suggestqueries-clients6.youtube.com/complete/search?q=ab");
+        let p = Policy::default();
+        let s = crate::Settings::new(MemoryBackend::default());
+        p.follow(&s);
+        assert!(!p.allows(&u), "off by default");
+        assert!(p.is_on(OptIn::SponsorBlock), "sponsor skip defaults on");
+        s.set::<SearchSuggestionsOnline>(true);
+        s.set::<SponsorSkip>(false);
+        p.follow(&s);
+        assert!(p.allows(&u));
+        assert!(!p.is_on(OptIn::SponsorBlock));
+        assert!(!p.allows(&url("https://suggestqueries.google.com/complete/search")));
     }
 
     /// A one-shot HTTP server; returns its port and a handle yielding the request head.
@@ -405,5 +440,46 @@ mod tests {
             .await;
         assert_eq!(r.as_deref(), Ok(&b"ok"[..]));
         srv.join().unwrap();
+    }
+
+    /// Serves `/0`, `/1`, … each redirecting to the next, and counts requests.
+    fn redirect_chain() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = hits.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().take(10) {
+                let Ok(mut s) = s else { return };
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let hop: u32 = head
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|p| p.trim_start_matches('/').parse().ok())
+                    .unwrap_or(0);
+                h.fetch_add(1, Ordering::SeqCst);
+                let _ = s.write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        hop + 1
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        (port, hits)
+    }
+
+    #[tokio::test]
+    async fn exactly_three_redirects_are_followed() {
+        let (port, hits) = redirect_chain();
+        let http = Http::for_loopback_tests(&[port]);
+        let r = http
+            .get(&format!("http://127.0.0.1:{port}/0"), Body::Json)
+            .await;
+        assert_eq!(r, Err(HttpError::Untrusted));
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
     }
 }

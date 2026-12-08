@@ -2,7 +2,8 @@
 //! schema versioned by `user_version`, migrations embedded from `migrations/*.sql`.
 //! Writes go through one writer thread fed by a bounded channel; reads use their own
 //! read-only connection. Blocking `Store` methods belong on the runtime's blocking pool,
-//! never the main thread; `StoreSettings` queues its saves without waiting.
+//! never the main thread; `StoreSettings` queues its saves without waiting. The blocking
+//! pool is small and shared, so keep each call to one short query or transaction.
 
 mod data;
 pub mod export;
@@ -24,8 +25,8 @@ use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StoreError {
-    #[error("database: {0}")]
-    Sql(String),
+    #[error("database ({kind:?}): {message}")]
+    Sql { kind: SqlKind, message: String },
     #[error("file: {0}")]
     Io(String),
     /// The file was written by a newer Mica; it is left untouched (§5 downgrade policy).
@@ -42,9 +43,32 @@ pub enum StoreError {
     Import(String),
 }
 
+/// Coarse SQLite failure class, so callers need not parse messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqlKind {
+    Busy,
+    Constraint,
+    Corrupt,
+    Full,
+    ReadOnly,
+    Other,
+}
+
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
-        StoreError::Sql(e.to_string())
+        use rusqlite::ErrorCode as C;
+        let kind = match e.sqlite_error_code() {
+            Some(C::DatabaseBusy | C::DatabaseLocked) => SqlKind::Busy,
+            Some(C::ConstraintViolation) => SqlKind::Constraint,
+            Some(C::DatabaseCorrupt | C::NotADatabase) => SqlKind::Corrupt,
+            Some(C::DiskFull) => SqlKind::Full,
+            Some(C::ReadOnly) => SqlKind::ReadOnly,
+            _ => SqlKind::Other,
+        };
+        StoreError::Sql {
+            kind,
+            message: e.to_string(),
+        }
     }
 }
 
@@ -350,10 +374,11 @@ pub(crate) mod testing {
 
     impl TempDb {
         pub fn new(name: &str) -> TempDb {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
             let dir = std::env::temp_dir().join(format!(
                 "mica-store-test-{name}-{}-{}",
                 std::process::id(),
-                now_ms()
+                NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             std::fs::create_dir_all(&dir).unwrap();
             TempDb { dir }
@@ -436,7 +461,13 @@ mod tests {
             )?;
             Ok(())
         });
-        assert!(matches!(r, Err(StoreError::Sql(_))));
+        assert!(matches!(
+            r,
+            Err(StoreError::Sql {
+                kind: SqlKind::Constraint,
+                ..
+            })
+        ));
         drop(s);
         // Reopening at the current version does not migrate or back up again.
         Store::open(&t.path()).unwrap();
@@ -591,7 +622,13 @@ mod tests {
             )?;
             Ok(())
         });
-        assert!(matches!(r, Err(StoreError::Sql(_))));
+        assert!(matches!(
+            r,
+            Err(StoreError::Sql {
+                kind: SqlKind::ReadOnly,
+                ..
+            })
+        ));
     }
 
     #[test]

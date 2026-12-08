@@ -45,6 +45,10 @@ pub trait Setting {
     const KEY: &'static str;
     type Value: Serialize + DeserializeOwned + Clone + PartialEq;
     fn default() -> Self::Value;
+    /// Bring a stored or imported value into range.
+    fn normalize(v: Self::Value) -> Self::Value {
+        v
+    }
 }
 
 /// The last change: which key ([`RELOADED`] after a reload that changed several), and a
@@ -87,11 +91,12 @@ impl Settings {
         let c = self.cache.read().unwrap_or_else(|p| p.into_inner());
         c.get(S::KEY)
             .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_else(S::default)
+            .map_or_else(S::default, S::normalize)
     }
 
     /// Store a value; persists and notifies only when it changed.
     pub fn set<S: Setting>(&self, v: S::Value) {
+        let v = S::normalize(v);
         if self.get::<S>() == v {
             return;
         }
@@ -142,7 +147,7 @@ impl Settings {
 }
 
 macro_rules! settings {
-    ($( $(#[$m:meta])* $name:ident: $ty:ty = $key:literal, $default:expr; )*) => {
+    ($( $(#[$m:meta])* $name:ident: $ty:ty = $key:literal, $default:expr $(, $lo:literal ..= $hi:literal)?; )*) => {
         $(
             $(#[$m])*
             pub struct $name;
@@ -150,6 +155,7 @@ macro_rules! settings {
                 const KEY: &'static str = $key;
                 type Value = $ty;
                 fn default() -> $ty { $default }
+                $(fn normalize(v: $ty) -> $ty { v.clamp($lo, $hi) })?
             }
         )*
         /// Every setting key (reload compares these).
@@ -221,11 +227,10 @@ settings! {
     Appearance: AppearanceMode = "appearance", AppearanceMode::Dark;
     Accent: AccentName = "accent", AccentName::Amber;
     Font: FontName = "font", FontName::Inter;
-    /// Base text size in points, 12–18.
-    TextSize: u8 = "text_size", 14;
+    /// Base text size in points.
+    TextSize: u8 = "text_size", 14, 12..=18;
     Density: DensityName = "density", DensityName::Regular;
-    /// 3, 4 or 5.
-    VideosPerRow: u8 = "videos_per_row", 3;
+    VideosPerRow: u8 = "videos_per_row", 3, 3..=5;
     ShortsOnHome: ShortsMode = "shorts_on_home", ShortsMode::Show;
     LaunchAnimation: LaunchStyle = "launch_animation", LaunchStyle::Quick;
     OpenOn: StartScreen = "open_on", StartScreen::Home;
@@ -238,6 +243,8 @@ settings! {
     SponsorSkip: bool = "addon_sponsorblock", true;
     DislikeCounts: bool = "addon_dislikes", false;
     ClickbaitFilter: bool = "addon_dearrow", false;
+    /// Off by default: nothing typed leaves the Mac unless the user opts in.
+    SearchSuggestionsOnline: bool = "search_suggestions_online", false;
 }
 
 #[cfg(test)]
@@ -349,5 +356,16 @@ mod tests {
         s.reload();
         assert_eq!(s.get::<Theme>(), ThemeName::Paper);
         assert!(!rx.has_changed().unwrap());
+    }
+
+    #[test]
+    fn numbers_are_kept_in_range() {
+        let b = MemoryBackend::default();
+        b.save("text_size", "99");
+        b.save("videos_per_row", "1");
+        let s = Settings::new(b);
+        assert_eq!((s.get::<TextSize>(), s.get::<VideosPerRow>()), (18, 3));
+        s.set::<VideosPerRow>(9);
+        assert_eq!(s.get::<VideosPerRow>(), 5);
     }
 }
