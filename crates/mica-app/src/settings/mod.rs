@@ -22,6 +22,20 @@ use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
 const NAV_W: f64 = 220.0;
 const ROW_H: f64 = 64.0;
 
+/// The `sparkles` mark that flags a key setting or a tab that holds one.
+fn key_mark(mtm: MainThreadMarker, x: f64, y: f64, tint: u32) -> Retained<NSImageView> {
+    let v = NSImageView::new(mtm);
+    v.setFrame(rect(x, y, 16.0, 16.0));
+    let img = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        ns_string!("sparkles"),
+        Some(ns_string!("Key setting")),
+    );
+    v.setImage(img.as_deref());
+    v.setContentTintColor(Some(&color(tint)));
+    v.setAccessibilityLabel(Some(ns_string!("Key setting")));
+    v
+}
+
 #[derive(Clone, PartialEq)]
 enum View {
     Pane(Pane),
@@ -445,6 +459,9 @@ impl Controller {
             let l = label(mtm, pane.title(), 14.0, false, p.ink);
             l.setFrame(rect(40.0, 5.0, NAV_W - 70.0, 24.0));
             b.addSubview(&l);
+            if spec::in_pane(pane).any(|s| s.is_key) {
+                b.addSubview(&key_mark(mtm, NAV_W - 40.0, 9.0, p.acc));
+            }
             b.setAccessibilityLabel(Some(&NSString::from_str(pane.title())));
             b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
             nav.addSubview(&b);
@@ -486,6 +503,13 @@ impl Controller {
                 .find_map(|v| v.downcast::<NSTextField>().ok())
             {
                 t.setTextColor(Some(&color(if on { p.on_acc } else { p.ink })));
+            }
+            if let Some(m) = b
+                .subviews()
+                .iter()
+                .find_map(|v| v.downcast::<NSImageView>().ok())
+            {
+                m.setContentTintColor(Some(&color(if on { p.on_acc } else { p.acc })));
             }
         }
     }
@@ -676,7 +700,15 @@ impl Controller {
         };
         let text_w = w - ctl_w - 48.0;
         let t = label(mtm, s.title, 14.0, true, p.ink);
-        t.setFrame(rect(16.0, 8.0, text_w, 24.0));
+        let tx = if s.is_key { 38.0 } else { 16.0 };
+        t.setFrame(rect(tx, 8.0, text_w - (tx - 16.0), 24.0));
+        if s.is_key {
+            let m = key_mark(mtm, 16.0, 12.0, p.acc);
+            if later {
+                m.setAlphaValue(0.6);
+            }
+            r.addSubview(&m);
+        }
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
             None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),

@@ -89,6 +89,8 @@ pub struct SettingSpec {
     /// The settings key this row edits; `None` for buttons and the shortcut list.
     pub key: Option<&'static str>,
     pub availability: Availability,
+    /// One of the few important settings; the Settings window marks it and its tab.
+    pub is_key: bool,
 }
 
 use Availability::{Downloads as Dl, Now, Playback as Pb, Soon};
@@ -106,6 +108,13 @@ macro_rules! row {
             control: $ctl,
             key: $key,
             availability: $av,
+            is_key: false,
+        }
+    };
+    ($id:literal, $pane:expr, $title:literal, $desc:literal, $kw:expr, $ctl:expr, $key:expr, $av:expr, key) => {
+        SettingSpec {
+            is_key: true,
+            ..row!($id, $pane, $title, $desc, $kw, $ctl, $key, $av)
         }
     };
 }
@@ -130,7 +139,8 @@ pub const SPECS: &[SettingSpec] = &[
             ("cinematic", "Cinematic")
         ]),
         Some("launch_animation"),
-        Now
+        Now,
+        key
     ),
     row!(
         "replay_intro",
@@ -215,7 +225,8 @@ pub const SPECS: &[SettingSpec] = &[
         &["resolution", "1080", "720", "hd", "video quality"],
         QUALITY,
         Some("default_quality"),
-        Pb
+        Pb,
+        key
     ),
     row!(
         "captions_default",
@@ -235,7 +246,8 @@ pub const SPECS: &[SettingSpec] = &[
         &["resolution", "offline", "save"],
         QUALITY,
         Some("download_quality"),
-        Dl
+        Dl,
+        key
     ),
     row!(
         "download_audio_only",
@@ -255,7 +267,8 @@ pub const SPECS: &[SettingSpec] = &[
         &["sponsorblock", "ads", "skip"],
         Toggle,
         Some("addon_sponsorblock"),
-        Pb
+        Pb,
+        key
     ),
     row!(
         "addon_dislikes",
@@ -408,7 +421,8 @@ pub const SPECS: &[SettingSpec] = &[
             ("focus", "Focus")
         ]),
         Some("layout_preset"),
-        Now
+        Now,
+        key
     ),
     row!(
         "app_icon",
@@ -435,7 +449,8 @@ pub const SPECS: &[SettingSpec] = &[
         &["ram", "footprint", "sidebar"],
         Toggle,
         Some("memory_meter"),
-        Now
+        Now,
+        key
     ),
     row!(
         "shortcuts",
@@ -580,6 +595,34 @@ pub const SPECS: &[SettingSpec] = &[
         Pb
     ),
     row!(
+        "sharpen_lowres",
+        Playback,
+        "Sharpen lower-resolution videos",
+        "Upscale 480p and 720p. Uses more memory and battery.",
+        &[
+            "upscale",
+            "upscaling",
+            "sharpen",
+            "resolution",
+            "super resolution"
+        ],
+        Toggle,
+        Some("sharpen_lowres"),
+        Pb,
+        key
+    ),
+    row!(
+        "smooth_motion",
+        Playback,
+        "Smooth motion",
+        "Fill in frames for smoother video. Uses more memory and battery.",
+        &["interpolation", "frame rate", "fps", "smooth", "60fps"],
+        Toggle,
+        Some("smooth_motion"),
+        Pb,
+        key
+    ),
+    row!(
         "default_speed",
         Playback,
         "Default speed",
@@ -623,7 +666,8 @@ pub const SPECS: &[SettingSpec] = &[
         &["hidden", "minimise"],
         Toggle,
         Some("background_play"),
-        Pb
+        Pb,
+        key
     ),
     row!(
         "stable_volume",
@@ -843,7 +887,8 @@ pub const SPECS: &[SettingSpec] = &[
         &["incognito"],
         Toggle,
         Some("private_session"),
-        Now
+        Now,
+        key
     ),
     row!(
         "history_retention",
@@ -1333,6 +1378,12 @@ pub fn search(query: &str) -> Vec<&'static SettingSpec> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn upscaling_and_smooth_motion_are_key() {
+        assert!(super::find("sharpen_lowres").is_some_and(|s| s.is_key));
+        assert!(super::find("smooth_motion").is_some_and(|s| s.is_key));
+    }
+
     use super::*;
     use crate::settings::{ALL_KEYS, default_value, valid_value};
     use serde_json::Value;

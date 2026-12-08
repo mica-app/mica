@@ -444,6 +444,8 @@ settings! {
     MenuBarItem: bool = "menu_bar_item", false;
     // Playback.
     SmartQuality: bool = "smart_quality", true;
+    SharpenLowres: bool = "sharpen_lowres", false;
+    SmoothMotion: bool = "smooth_motion", false;
     DefaultSpeed: PlaybackSpeed = "default_speed", PlaybackSpeed::Normal;
     SpeedPerChannel: bool = "speed_per_channel", true;
     OriginalAudio: bool = "original_audio", true;
