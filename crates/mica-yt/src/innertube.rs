@@ -7,7 +7,7 @@
 //! yt-dlp is Unlicense; no code is copied, only the public client constants.
 
 use crate::error::YtError;
-use crate::feed::{Feed, stream_feed};
+use crate::feed::{Feed, parse_pruned, stream_feed};
 use percent_encoding::percent_decode_str;
 use reqwest::Url;
 use serde::{Deserialize, Deserializer};
@@ -1003,13 +1003,12 @@ impl Innertube {
     }
 
     /// POST `browse`, `next` or `search` through the plain WEB client (no PO token needed
-    /// for these) and return the parsed body. Learns the visitor id like `player` does.
+    /// for these) and return the parsed body, without the subtrees no parser reads.
+    /// Learns the visitor id like `player` does.
     pub async fn web_json(&self, endpoint: Endpoint, body: Value) -> Result<Value, YtError> {
         let visitor = self.visitor_data();
         let v: Value = self
-            .web_parsed(endpoint, body, visitor.as_deref(), |raw| {
-                serde_json::from_slice(raw)
-            })
+            .web_parsed(endpoint, body, visitor.as_deref(), parse_pruned)
             .await?;
         self.learn_visitor(
             visitor.as_deref(),

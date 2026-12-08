@@ -7,7 +7,10 @@
 //! comparison. With a saved dir (`dump` output: `t1..t5/browse.json`, `s/search.json`) the
 //! bodies are read from disk instead of the network, so runs are repeatable.
 
-use mica_yt::feed::{Feed, VideoItem, parse_feed, parse_feed_bytes};
+use mica_yt::feed::{
+    Feed, VideoItem, parse_channel, parse_comments, parse_feed, parse_feed_bytes, parse_pruned,
+    parse_watch,
+};
 use mica_yt::{Endpoint, Innertube, YtError};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -84,19 +87,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             saved = Some(PathBuf::from(a));
         }
     }
-    // `check <saved dir>`: both parsers agree on live responses (the fixtures are scrubbed).
+    // `check <saved dir>`: on live responses (the fixtures are scrubbed of the pruned keys),
+    // the streamed feed and the pruned tree parse exactly like the full tree.
     if mode == "check" {
         let dir = saved.ok_or("check needs a saved dir")?;
         for f in ["t1", "t2", "t3", "t4", "t5"]
             .map(|t| format!("{t}/browse.json"))
             .into_iter()
-            .chain(["s/search.json".into()])
+            .chain([
+                "s/search.json".into(),
+                "n/next.json".into(),
+                "c/comments.json".into(),
+            ])
         {
             let raw = read(&dir.join(&f))?;
-            let streamed = parse_feed_bytes(&raw)?;
-            let tree = parse_feed(&serde_json::from_slice(&raw)?);
-            let same = streamed == tree;
-            println!("{f}: {} videos, same: {same}", streamed.videos.len());
+            let full: Value = serde_json::from_slice(&raw)?;
+            let pruned = parse_pruned(&raw)?;
+            let feed = parse_feed(&full);
+            let same = parse_feed_bytes(&raw)? == feed
+                && parse_feed(&pruned) == feed
+                && parse_watch("x", &pruned) == parse_watch("x", &full)
+                && parse_comments(&pruned) == parse_comments(&full)
+                && parse_channel("x", &pruned) == parse_channel("x", &full);
+            println!("{f}: {} videos, same: {same}", feed.videos.len());
             if !same {
                 return Err(format!("{f}: parsers disagree").into());
             }

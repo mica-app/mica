@@ -508,14 +508,100 @@ pub(crate) fn stream_feed(body: &[u8]) -> Result<(Feed, Option<String>), serde_j
         feed: Feed::default(),
         visitor: None,
     };
+    let mut de = serde_json::Deserializer::from_slice(body);
     serde::de::DeserializeSeed::deserialize(
         Node {
             st: &mut st,
             top: true,
         },
-        &mut serde_json::Deserializer::from_slice(body),
+        &mut de,
     )?;
+    de.end()?;
     Ok((dedupe(st.feed), st.visitor))
+}
+
+/// Keys no parser here reads: tracking, logging and screen-reader data and the top bar,
+/// about a quarter of the nodes of a WEB response. None of them holds an item, a token or an id.
+const UNREAD_KEYS: [&str; 11] = [
+    "trackingParams",
+    "clickTrackingParams",
+    "loggingDirectives",
+    "loggingContext",
+    "commandMetadata",
+    "serviceTrackingParams",
+    "mainAppWebResponseContext",
+    "webResponseContextExtensionData",
+    "accessibility",
+    "accessibilityContext",
+    "topbar",
+];
+
+/// A body as a `Value` tree without the [`UNREAD_KEYS`] subtrees: fewer small
+/// allocations to scatter freed pages over (review O-4) for the parsers that need a tree.
+pub fn parse_pruned(body: &[u8]) -> Result<Value, serde_json::Error> {
+    let mut de = serde_json::Deserializer::from_slice(body);
+    let v = serde::de::DeserializeSeed::deserialize(Pruned, &mut de)?;
+    de.end()?;
+    Ok(v)
+}
+
+struct Pruned;
+
+impl<'de> serde::de::DeserializeSeed<'de> for Pruned {
+    type Value = Value;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Pruned {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Value, A::Error> {
+        let mut out = serde_json::Map::new();
+        while let Some(k) = m.next_key::<String>()? {
+            if UNREAD_KEYS.contains(&k.as_str()) {
+                m.next_value::<serde::de::IgnoredAny>()?;
+            } else {
+                out.insert(k, m.next_value_seed(Pruned)?);
+            }
+        }
+        Ok(Value::Object(out))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Value, A::Error> {
+        let mut out = Vec::with_capacity(s.size_hint().unwrap_or(0));
+        while let Some(v) = s.next_element_seed(Pruned)? {
+            out.push(v);
+        }
+        Ok(Value::Array(out))
+    }
+
+    fn visit_bool<E>(self, b: bool) -> Result<Value, E> {
+        Ok(Value::Bool(b))
+    }
+    fn visit_i64<E>(self, n: i64) -> Result<Value, E> {
+        Ok(n.into())
+    }
+    fn visit_u64<E>(self, n: u64) -> Result<Value, E> {
+        Ok(n.into())
+    }
+    fn visit_f64<E>(self, n: f64) -> Result<Value, E> {
+        Ok(n.into())
+    }
+    fn visit_str<E>(self, s: &str) -> Result<Value, E> {
+        Ok(s.into())
+    }
+    fn visit_string<E>(self, s: String) -> Result<Value, E> {
+        Ok(s.into())
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
 }
 
 struct Stream {
@@ -1332,5 +1418,40 @@ mod tests {
             Some("ab")
         );
         assert_eq!(text(&Value::Null), None);
+    }
+
+    /// Every parser reads the same from the pruned tree as from the full one.
+    #[test]
+    fn pruned_tree_parses_the_same() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/yt");
+        for name in [
+            "browse_topic_news.json",
+            "browse_channel_videos.json",
+            "search_web_full.json",
+            "search_shorts.json",
+            "next_watch.json",
+            "next_comments.json",
+        ] {
+            let raw = std::fs::read(dir.join(name)).unwrap();
+            let full: Value = serde_json::from_slice(&raw).unwrap();
+            let pruned = parse_pruned(&raw).unwrap();
+            assert_eq!(parse_feed(&pruned), parse_feed(&full), "{name}");
+            assert_eq!(parse_watch("x", &pruned), parse_watch("x", &full), "{name}");
+            assert_eq!(parse_comments(&pruned), parse_comments(&full), "{name}");
+            assert_eq!(
+                parse_channel("x", &pruned),
+                parse_channel("x", &full),
+                "{name}"
+            );
+        }
+        let v = parse_pruned(
+            br#"{"trackingParams":"t","a":[1,-2,0.5,true,null,{"accessibility":{}}]}"#,
+        );
+        assert_eq!(
+            v.unwrap(),
+            serde_json::json!({"a": [1, -2, 0.5, true, null, {}]})
+        );
+        assert!(parse_pruned(b"{} x").is_err());
+        assert!(stream_feed(b"{} x").is_err());
     }
 }
