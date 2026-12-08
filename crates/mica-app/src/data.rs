@@ -4,7 +4,7 @@
 
 use mica_yt::feed::{
     ChannelPage, CommentPage, Feed, VideoItem, WatchPage, parse_channel, parse_comments,
-    parse_feed, parse_watch,
+    parse_watch,
 };
 use mica_yt::{Endpoint, YtError};
 use serde_json::json;
@@ -44,11 +44,10 @@ fn client() -> Result<&'static mica_yt::Extractor, YtError> {
 }
 
 pub async fn topic(channel_id: &str) -> Result<Feed, YtError> {
-    let v = client()?
+    client()?
         .yt
-        .web_json(Endpoint::Browse, json!({ "browseId": channel_id }))
-        .await?;
-    Ok(parse_feed(&v))
+        .web_feed(Endpoint::Browse, json!({ "browseId": channel_id }))
+        .await
 }
 
 pub async fn search(q: &str) -> Result<Feed, YtError> {
@@ -61,8 +60,7 @@ pub async fn search_with(q: &str, params: Option<&str>) -> Result<Feed, YtError>
         Some(p) => json!({ "query": q, "params": p }),
         None => json!({ "query": q }),
     };
-    let v = client()?.yt.web_json(Endpoint::Search, body).await?;
-    Ok(parse_feed(&v))
+    client()?.yt.web_feed(Endpoint::Search, body).await
 }
 
 pub async fn channel(id: &str) -> Result<ChannelPage, YtError> {
