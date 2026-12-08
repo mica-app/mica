@@ -10,6 +10,7 @@ mod intro;
 mod launch;
 mod menus;
 mod pages;
+mod palette;
 mod settings;
 #[allow(dead_code)] // the in-memory stub is for tests and examples
 mod sink;

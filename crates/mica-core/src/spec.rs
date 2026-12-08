@@ -74,7 +74,7 @@ impl Availability {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SettingSpec {
     /// Stable id, used as the accessibility identifier and in ⌘K.
     pub id: &'static str,

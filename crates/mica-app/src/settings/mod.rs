@@ -228,7 +228,7 @@ fn pane_icon(p: Pane) -> &'static str {
 }
 
 /// `key+key` as the Mac shows it: ⌘⇧K.
-fn pretty_keys(k: &str) -> String {
+pub(crate) fn pretty_keys(k: &str) -> String {
     k.split('+')
         .map(|p| match p {
             "cmd" => "⌘".into(),

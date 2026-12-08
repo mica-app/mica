@@ -16,6 +16,7 @@ use crate::guard;
 /// Commands that do something in this build; the rest are shown dimmed.
 const IMPLEMENTED: &[&str] = &[
     "app.settings",
+    "view.command_bar",
     "file.export",
     "edit.search",
     "view.sidebar",
@@ -67,6 +68,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
     match id {
         "app.settings" => crate::settings::show(mtm, Some(Pane::General), None),
         "file.export" => crate::settings::export(mtm),
+        "view.command_bar" => crate::palette::toggle(mtm),
         "help.intro" => crate::startup::replay_intro(mtm),
         "window.minimize" => {
             if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {

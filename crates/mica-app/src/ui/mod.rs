@@ -228,7 +228,10 @@ define_class!(
                     crate::startup::begin(self.mtm(), w);
                 }
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
-                crate::settings::test_open(self.mtm());
+                {
+                    crate::settings::test_open(self.mtm());
+                    crate::palette::test_open(self.mtm());
+                }
             })
         }
 
