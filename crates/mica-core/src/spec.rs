@@ -354,13 +354,9 @@ pub const SPECS: &[SettingSpec] = &[
         "font",
         Appearance,
         "Font",
-        "Inter, the system font, or Atkinson Hyperlegible for low vision.",
+        "Inter or the system font. Atkinson Hyperlegible arrives soon.",
         &["typeface", "atkinson", "inter", "dyslexia", "accessibility"],
-        Choice(&[
-            ("inter", "Inter"),
-            ("system", "System"),
-            ("atkinson", "Atkinson Hyperlegible")
-        ]),
+        Choice(&[("inter", "Inter"), ("system", "System")]),
         Some("font"),
         Now
     ),

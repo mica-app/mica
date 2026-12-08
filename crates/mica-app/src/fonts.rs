@@ -21,6 +21,15 @@ const OPSZ: u32 = u32::from_be_bytes(*b"opsz");
 
 thread_local! {
     static READY: Cell<bool> = const { Cell::new(false) };
+    /// Text size setting over its 14 pt default, and whether the font is the system one.
+    static SCALE: Cell<CGFloat> = const { Cell::new(1.0) };
+    static SYSTEM: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Apply the text size and font settings to every font made from now on.
+pub fn set_prefs(text_size: u8, font: mica_core::settings::FontName) {
+    SCALE.set(CGFloat::from(text_size) / 14.0);
+    SYSTEM.set(font == mica_core::settings::FontName::System);
 }
 
 /// Where `cargo xtask bundle` puts it (`resources/` is copied as is), and in debug
@@ -66,7 +75,9 @@ pub fn register() {
 /// Inter at `size` points, 400 or 600 (the only weights DESIGN.md allows), with the
 /// optical size axis following the point size (14–32).
 pub fn font(size: CGFloat, strong: bool) -> Retained<NSFont> {
+    let size = (size * SCALE.get()).round();
     if READY.get()
+        && !SYSTEM.get()
         && let Some(f) = inter(size, strong)
     {
         return f;

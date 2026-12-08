@@ -821,6 +821,10 @@ impl Delegate {
             state::get::<Accent>(),
         ));
         crate::theme::set_density(state::get::<mica_core::settings::Density>());
+        crate::fonts::set_prefs(
+            state::get::<mica_core::settings::TextSize>(),
+            state::get::<mica_core::settings::Font>(),
+        );
     }
 
     /// Follow settings live: re-read them whenever one changes.
@@ -837,7 +841,8 @@ impl Delegate {
     fn on_setting(&self, key: &str) {
         state::follow_settings();
         match key {
-            "theme" | "appearance" | "accent" | "*" => self.rebuild(),
+            "theme" | "appearance" | "accent" | "text_size" | "font" | "*" => self.rebuild(),
+            "app_icon" => crate::appicon::apply(self.mtm()),
             "density" | "videos_per_row" => {
                 self.apply_theme();
                 self.views().layout.setMinimumLineSpacing(gap_y());
@@ -888,6 +893,7 @@ impl Delegate {
             NSApplicationActivationPolicy::Regular
         });
         self.apply_theme();
+        crate::appicon::apply(mtm);
         self.ivars()
             .collapsed
             .set(state::get::<mica_core::settings::SidebarCollapsed>());
