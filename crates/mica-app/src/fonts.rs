@@ -71,6 +71,7 @@ pub fn font(size: CGFloat, strong: bool) -> Retained<NSFont> {
     {
         return f;
     }
+    // SAFETY: framework constants, only read.
     let weight = unsafe {
         if strong {
             NSFontWeightSemibold
@@ -89,9 +90,11 @@ fn inter(size: CGFloat, strong: bool) -> Option<Retained<NSFont>> {
             NSNumber::new_f64(size.clamp(14.0, 32.0)),
         ],
     );
+    // SAFETY: framework constants, only read.
     let keys = unsafe { [NSFontFamilyAttribute, NSFontVariationAttribute] };
     let vals: [&AnyObject; 2] = [ns_string!("Inter").as_ref(), axes.as_ref()];
     let attrs = NSDictionary::<NSString, AnyObject>::from_slices(&keys, &vals);
+    // SAFETY: the attributes dictionary has NSString keys and the documented value types.
     let desc = unsafe { NSFontDescriptor::fontDescriptorWithFontAttributes(Some(&attrs)) };
     NSFont::fontWithDescriptor_size(&desc, size)
         .filter(|f| f.familyName().is_some_and(|n| n.to_string() == "Inter"))

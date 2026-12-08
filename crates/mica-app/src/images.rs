@@ -127,6 +127,7 @@ pub fn decode(bytes: &[u8], max_px: i32) -> Option<Surface> {
         );
         IOSurfaceRef::new(props.as_opaque())?
     };
+    // SAFETY: framework constants, only read.
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
     let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::NoneSkipFirst.0;
     // SAFETY: the surface stays locked while CoreGraphics draws into its memory, with the
@@ -165,7 +166,9 @@ fn size_ok(src: &CGImageSource) -> bool {
         unsafe { &*(&*props as *const CFDictionary as *const CFDictionary<CFString, CFNumber>) };
     let side = |k: &CFString| props.get(k).and_then(|n| n.as_i64());
     let (Some(w), Some(h)) = (
+        // SAFETY: framework constants, only read.
         side(unsafe { kCGImagePropertyPixelWidth }),
+        // SAFETY: framework constants, only read.
         side(unsafe { kCGImagePropertyPixelHeight }),
     ) else {
         return false;

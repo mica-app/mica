@@ -311,6 +311,7 @@ pub fn view(mtm: MainThreadMarker, svg: &str, size: CGFloat, ink: &CGColor) -> R
     shape.setFillColor(None);
     shape.setStrokeColor(Some(ink));
     shape.setLineWidth(1.6 * size / 24.0);
+    // SAFETY: framework constants, only read.
     unsafe {
         shape.setLineCap(kCALineCapRound);
         shape.setLineJoin(kCALineJoinRound);

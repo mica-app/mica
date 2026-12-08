@@ -660,6 +660,7 @@ impl Delegate {
             more_topics: RefCell::new(Vec::new()),
             fetching_more: Cell::new(false),
         });
+        // SAFETY: the superclass implements this method with this signature.
         unsafe { msg_send![super(this), init] }
     }
 
@@ -682,7 +683,9 @@ impl Delegate {
         let app = NSApplication::sharedApplication(self.mtm());
         let mode = state::get::<Appearance>();
         let name = match mode {
+            // SAFETY: framework constants, only read.
             AppearanceMode::Dark => Some(unsafe { NSAppearanceNameDarkAqua }),
+            // SAFETY: framework constants, only read.
             AppearanceMode::Light => Some(unsafe { NSAppearanceNameAqua }),
             AppearanceMode::System => None,
         };
@@ -778,6 +781,7 @@ impl Delegate {
             | NSWindowStyleMask::Miniaturizable
             | NSWindowStyleMask::Resizable
             | NSWindowStyleMask::FullSizeContentView;
+        // SAFETY: a fresh window; released-when-closed is turned off just below.
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
@@ -787,6 +791,7 @@ impl Delegate {
                 false,
             )
         };
+        // SAFETY: the window is owned by `Ivars::window`, not released by AppKit.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(ns_string!("Mica"));
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
@@ -803,6 +808,7 @@ impl Delegate {
 
         let v = self.build_views(mtm);
         window.setContentView(Some(&v.root));
+        // SAFETY: all three views live in this window's view tree.
         unsafe {
             window.setInitialFirstResponder(Some(&v.field));
             v.field.setNextKeyView(Some(&v.grid));
@@ -843,6 +849,7 @@ impl Delegate {
 
     fn build_views(&self, mtm: MainThreadMarker) -> Views {
         let t = self.target();
+        // SAFETY: `init` on a freshly allocated object of this class.
         let root: Retained<RootView> = unsafe { msg_send![RootView::alloc(mtm), init] };
         root.setWantsLayer(true);
         if let Some(l) = root.layer() {
@@ -876,6 +883,8 @@ impl Delegate {
         field.setTextColor(Some(&color(pal().ink)));
         field.setPlaceholderAttributedString(Some(&attributed("Search", 14.0, false, pal().mute)));
         field.setAccessibilityLabel(Some(ns_string!("Search YouTube")));
+        // SAFETY: the delegate (target and text-field delegate) outlives the field, and
+        // `runSearch:` is one of its methods.
         unsafe {
             field.setTarget(t);
             field.setAction(Some(sel!(runSearch:)));
@@ -892,6 +901,7 @@ impl Delegate {
         pill.addSubview(&divider);
         let suggest = flip(mtm, Some(pal().soft), 12.0);
         suggest.setHidden(true);
+        // SAFETY: framework constants, only read.
         suggest.setAccessibilityRole(Some(unsafe { NSAccessibilityListRole }));
         suggest.setAccessibilityLabel(Some(ns_string!("Search suggestions")));
         let downloads = icon_button(mtm, icons::DOWNLOADS, "Downloads", t, sel!(showDownloads:));
@@ -965,6 +975,7 @@ impl Delegate {
         // Search filters (Search only).
         let filters = flip(mtm, Some(pal().bg), 0.0);
         filters.setHidden(true);
+        // SAFETY: framework constants, only read.
         filters.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
         filters.setAccessibilityLabel(Some(ns_string!("Search filters")));
         let filter_chips: Vec<_> = SEARCH_FILTERS
@@ -977,6 +988,7 @@ impl Delegate {
                     l.setCornerRadius(8.0);
                 }
                 b.setTag(i as NSInteger);
+                // SAFETY: framework constants, only read.
                 b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
                 b.setAccessibilityLabel(Some(&NSString::from_str(name)));
                 if let Err(when) = kind {
@@ -1000,8 +1012,11 @@ impl Delegate {
             bottom: 40.0,
             right: PAD,
         });
+        // SAFETY: `init` on a freshly allocated object of this class.
         let grid: Retained<GridView> = unsafe { msg_send![GridView::alloc(mtm), init] };
         grid.setCollectionViewLayout(Some(&layout));
+        // SAFETY: `CardItem` is an NSCollectionViewItem subclass; the delegate (data source
+        // and delegate) outlives the grid.
         unsafe {
             grid.registerClass_forItemWithIdentifier(
                 Some(CardItem::class()),
@@ -1920,6 +1935,7 @@ fn merge_suggestions(local: Vec<String>, online: Vec<String>, typed: &str) -> Ve
 
 fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let bar = NSMenu::new(mtm);
+    // SAFETY: menu items target the responder chain by selector.
     let item = |title: &str, action: Option<Sel>, key: &str| unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),

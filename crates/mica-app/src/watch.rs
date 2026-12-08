@@ -50,6 +50,7 @@ impl Delegate {
 
         let player = flip(mtm, Some(0x0B0E10), CARD_RADIUS);
         if let Some(l) = player.layer() {
+            // SAFETY: framework constants, only read.
             l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
         }
         let note = label(
@@ -89,6 +90,7 @@ impl Delegate {
         } else {
             channel.setEnabled(false);
         }
+        // SAFETY: framework constants, only read.
         channel.setAccessibilityRole(Some(unsafe { NSAccessibilityLinkRole }));
         let subscribers = label(
             mtm,
@@ -143,7 +145,7 @@ impl Delegate {
             true,
             pal().ink,
         );
-        let desc = wrapping(mtm, &page.description, 14.0, false, pal().ink, 0);
+        let desc = wrapping(mtm, &page.description, 14.0, false, pal().ink, 60);
         desc.setSelectable(true);
         let chapters: Vec<_> = page
             .chapters
@@ -158,6 +160,7 @@ impl Delegate {
                 );
                 // Chapter timestamps in the accent (DESIGN.md §2).
                 let acc = color(pal().acc);
+                // SAFETY: the range is the timestamp, which starts the string.
                 unsafe {
                     m.addAttribute_value_range(
                         NSForegroundColorAttributeName,
@@ -243,6 +246,7 @@ impl Delegate {
         let thumb = flip(mtm, Some(pal().soft), 8.0);
         thumb.setFrame(rect(0.0, 0.0, tw, th));
         if let Some(l) = thumb.layer() {
+            // SAFETY: framework constants, only read.
             l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
         }
         if let Some(len) = r.length.as_deref().or(r.live.then_some("Live")) {
@@ -400,7 +404,14 @@ impl Delegate {
                 return;
             }
         };
-        let rows: Vec<_> = page.comments.iter().map(|c| self.comment_row(c)).collect();
+        // At most 50 rows per page: text fields are not reused, so layout cost grows with
+        // every row (security review).
+        let rows: Vec<_> = page
+            .comments
+            .iter()
+            .take(50)
+            .map(|c| self.comment_row(c))
+            .collect();
         {
             let mut guard = self.ivars().watch.borrow_mut();
             let Some(w) = guard.as_mut() else { return };
@@ -450,7 +461,7 @@ impl Delegate {
             true,
             pal().ink,
         );
-        let text = wrapping(mtm, &c.text, 14.0, false, pal().ink, 0);
+        let text = wrapping(mtm, &c.text, 14.0, false, pal().ink, 12);
         text.setSelectable(true);
         let likes = label(
             mtm,
@@ -490,6 +501,7 @@ impl Delegate {
         let link = format!("https://www.youtube.com/watch?v={}", w.page.id);
         let pb = NSPasteboard::generalPasteboard();
         pb.clearContents();
+        // SAFETY: framework constants, only read.
         pb.setString_forType(&NSString::from_str(&link), unsafe {
             NSPasteboardTypeString
         });

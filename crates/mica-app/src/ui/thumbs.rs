@@ -96,6 +96,7 @@ impl Delegate {
         }
         view.setIdentifier(Some(&NSString::from_str(key)));
         if let Some(l) = view.layer() {
+            // SAFETY: framework constants, only read.
             l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
         }
         if let Some(img) = self.ivars().cache.borrow_mut().get(key) {
@@ -289,11 +290,14 @@ pub(crate) fn set_image(view: &NSView, img: Option<&Surface>) {
 }
 
 pub(crate) fn build_card(mtm: MainThreadMarker) -> Retained<NSView> {
+    // SAFETY: `init` on a freshly allocated object of this class.
     let card: Retained<CardView> = unsafe { msg_send![CardView::alloc(mtm), init] };
     card.setAccessibilityElement(true);
+    // SAFETY: framework constants, only read.
     card.setAccessibilityRole(Some(unsafe { NSAccessibilityCellRole }));
     let th = flip(mtm, Some(pal().soft), CARD_RADIUS);
     if let Some(l) = th.layer() {
+        // SAFETY: framework constants, only read.
         l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
         l.setBorderColor(Some(&color(pal().acc).CGColor()));
     }
