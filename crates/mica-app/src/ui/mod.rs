@@ -1747,6 +1747,9 @@ impl Delegate {
             return;
         }
         crate::startup::home_ready();
+        if *self.ivars().route.borrow() == Route::Home {
+            crate::pages::report_start_time();
+        }
         match r {
             Ok(items) => {
                 let empty = items.is_empty();

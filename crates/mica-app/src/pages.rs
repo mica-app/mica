@@ -422,6 +422,53 @@ impl Delegate {
     }
 }
 
+#[repr(C)]
+struct Timebase {
+    numer: u32,
+    denom: u32,
+}
+
+/// Milliseconds since this process started (kernel start time, so dyld and Rust start-up
+/// count too).
+fn ms_since_start() -> Option<u64> {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+        fn mach_absolute_time() -> u64;
+        fn mach_timebase_info(info: *mut Timebase) -> i32;
+    }
+    let mut buf = [0u64; 32];
+    let mut tb = Timebase { numer: 0, denom: 0 };
+    // SAFETY: the buffer is larger than rusage_info_v2; `tb` is a valid out-pointer.
+    let (r, now, t) = unsafe {
+        (
+            proc_pid_rusage(std::process::id() as i32, 2, buf.as_mut_ptr()),
+            mach_absolute_time(),
+            mach_timebase_info(&mut tb),
+        )
+    };
+    // ri_proc_start_abstime: the 9th u64 after the 16-byte uuid.
+    let start = buf[2 + 8];
+    (r == 0 && t == 0 && tb.denom != 0 && now >= start)
+        .then(|| (now - start) * u64::from(tb.numer) / u64::from(tb.denom) / 1_000_000)
+}
+
+/// `cargo xtask gate start`: when `MICA_GATE_START_FILE` is set, write the milliseconds
+/// from process start to the first Home content, once.
+pub(crate) fn report_start_time() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    let Some(path) = std::env::var_os("MICA_GATE_START_FILE") else {
+        return;
+    };
+    DONE.call_once(|| match ms_since_start() {
+        Some(ms) => {
+            if std::fs::write(&path, ms.to_string()).is_err() {
+                eprintln!("mica: could not write the start time");
+            }
+        }
+        None => eprintln!("mica: start time unavailable"),
+    });
+}
+
 /// The app's physical footprint, the number `footprint` and the RAM gates use.
 pub(crate) fn footprint_bytes() -> Option<u64> {
     unsafe extern "C" {
@@ -438,6 +485,12 @@ pub(crate) fn footprint_bytes() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_time_is_plausible() {
+        let ms = ms_since_start().expect("start time");
+        assert!(ms < 600_000, "{ms}");
+    }
 
     #[test]
     fn footprint_is_plausible() {
