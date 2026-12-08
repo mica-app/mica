@@ -85,6 +85,55 @@ impl Surface {
     }
 }
 
+/// Image sources for a card, best first: Shorts use YouTube's full vertical image
+/// (`oar2`, 1080 × 1920), then the first frame (268 × 480), then the feed's own source;
+/// 16:9 cards use `hq720` (1280 × 720) when the cell is wider than `mqdefault`'s 320 px,
+/// falling back to `mqdefault`. Empty for an id that is not a video id.
+pub fn card_sources(id: &str, short: bool, cell_px: f64, feed: Option<&str>) -> Vec<String> {
+    let names: &[&str] = if short {
+        &["oar2", "frame0"]
+    } else if cell_px > 320.0 {
+        &["hq720", "mqdefault"]
+    } else {
+        &["mqdefault"]
+    };
+    let mut v: Vec<String> = names
+        .iter()
+        .filter_map(|n| thumb_url_named(id, n))
+        .collect();
+    if short && !v.is_empty() {
+        v.extend(feed.map(String::from));
+    }
+    v
+}
+
+/// The first source in `urls` that both fetches and decodes. A missing image (404) or
+/// one that does not decode moves on to the next; `None` when all fail.
+pub async fn first_working<T, F, D>(
+    urls: &[String],
+    fetch: impl Fn(String) -> F,
+    decode: impl Fn(Vec<u8>) -> D,
+) -> Option<T>
+where
+    F: Future<Output = Option<Vec<u8>>>,
+    D: Future<Output = Option<T>>,
+{
+    for u in urls {
+        if let Some(bytes) = fetch(u.clone()).await
+            && let Some(t) = decode(bytes).await
+        {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// The decoded-image budget for the visible cards: their pixels at 4 bytes, plus room
+/// for two rows of prefetch (×1.5), between 8 and 24 MB.
+pub fn cache_cap(visible_px: f64) -> usize {
+    ((visible_px * 4.0 * 1.5) as usize).clamp(CACHE_BYTES, 3 * CACHE_BYTES)
+}
+
 /// Decode JPEG/PNG bytes to at most `max_px` on the longest side (ImageIO never
 /// upscales) into a BGRA IOSurface. Runs on the blocking pool.
 pub fn decode(bytes: &[u8], max_px: i32) -> Option<Surface> {
@@ -198,6 +247,23 @@ impl<V: Clone> Lru<V> {
         }
     }
 
+    /// Change the budget; returns what no longer fits, oldest first.
+    #[must_use]
+    pub fn set_cap(&mut self, cap: usize) -> Vec<V> {
+        self.cap = cap;
+        let mut out = Vec::new();
+        while self.used > self.cap {
+            match self.entries.pop_front() {
+                Some(e) => {
+                    self.used -= e.2;
+                    out.push(e.1);
+                }
+                None => break,
+            }
+        }
+        out
+    }
+
     pub fn get(&mut self, key: &str) -> Option<V> {
         let i = self.entries.iter().position(|e| e.0 == key)?;
         let e = self.entries.remove(i)?;
@@ -300,6 +366,79 @@ mod tests {
         assert!(s.bytes() >= 4);
         s.purge();
         assert!(decode(b"not an image", 480).is_none());
+    }
+
+    #[test]
+    fn shorts_try_the_vertical_image_first() {
+        let v = card_sources(
+            "dQw4w9WgXcQ",
+            true,
+            400.0,
+            Some("https://i.ytimg.com/x.jpg"),
+        );
+        assert_eq!(
+            v,
+            [
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/oar2.jpg",
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/frame0.jpg",
+                "https://i.ytimg.com/x.jpg",
+            ]
+        );
+        assert!(
+            card_sources("../../evil", true, 400.0, Some("https://i.ytimg.com/x.jpg")).is_empty()
+        );
+    }
+
+    #[test]
+    fn wide_cells_get_the_720p_image() {
+        assert_eq!(
+            card_sources("dQw4w9WgXcQ", false, 746.0, None)[0],
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg"
+        );
+        // Up next: 168 pt at 2× is 336 px, more than mqdefault's 320.
+        assert_eq!(
+            card_sources("dQw4w9WgXcQ", false, 336.0, None)[0],
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg"
+        );
+        assert_eq!(card_sources("dQw4w9WgXcQ", false, 300.0, None).len(), 1);
+    }
+
+    /// oar2 missing (404) → frame0 fetched but not decodable → the feed image is used.
+    #[test]
+    fn fallback_runs_in_order() {
+        use std::sync::Mutex;
+        let urls = card_sources(
+            "dQw4w9WgXcQ",
+            true,
+            400.0,
+            Some("https://i.ytimg.com/feed.jpg"),
+        );
+        let tried = Mutex::new(Vec::new());
+        let got = crate::runtime().block_on(first_working(
+            &urls,
+            |u| {
+                tried.lock().unwrap().push(u.clone());
+                async move { (!u.contains("oar2")).then(|| u.into_bytes()) }
+            },
+            |b| async move {
+                let u = String::from_utf8(b).unwrap();
+                (!u.contains("frame0")).then_some(u)
+            },
+        ));
+        assert_eq!(got.as_deref(), Some("https://i.ytimg.com/feed.jpg"));
+        assert_eq!(tried.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn cache_cap_follows_the_visible_cards() {
+        assert_eq!(cache_cap(0.0), CACHE_BYTES);
+        let nine_retina_cards = 9.0 * 746.0 * 420.0;
+        let cap = cache_cap(nine_retina_cards);
+        assert!(cap > CACHE_BYTES && cap < 3 * CACHE_BYTES, "{cap}");
+        assert_eq!(cache_cap(1e9), 3 * CACHE_BYTES);
+        let mut l = Lru::new(10);
+        let _ = l.put("a".into(), 1, 6);
+        assert_eq!(l.set_cap(5), vec![1]);
     }
 
     #[test]

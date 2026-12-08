@@ -27,11 +27,28 @@ impl Delegate {
         };
         let img = self.ivars().cache.borrow_mut().get(&v.id);
         set_image(&thumb, img.as_deref());
-        if img.is_none()
-            && let Some(url) = images::thumb_url(&v.id)
-        {
-            let w = view.frame().size.width.max(320.0);
-            self.load_thumb(&v.id, url, (w * 1.5) as i32);
+        if img.is_none() {
+            // Decode at the display's real pixel size (2× on Retina): softness showed at
+            // 1.5× (owner, 2026-12-08).
+            let short = self.ivars().grid_kind.get() == crate::pages::GridKind::Shorts;
+            let grid_w = self.views().grid.frame().size.width;
+            let w_pt = if short {
+                short_width(grid_w)
+            } else {
+                col_width(grid_w)
+            };
+            // 16:9 grid cards stop at 1.75 px per point: 2× put idle Home at 41 MB, over
+            // the 40 MB gate (measured 2026-12-08); Shorts use the full backing scale.
+            let scale = if short {
+                self.backing_scale()
+            } else {
+                self.backing_scale().min(1.75)
+            };
+            let longest = if short { w_pt * 16.0 / 9.0 } else { w_pt } * scale;
+            let urls = images::card_sources(&v.id, short, w_pt * scale, v.thumbnail.as_deref());
+            if !urls.is_empty() {
+                self.load_thumb(&v.id, urls, longest.ceil() as i32);
+            }
         }
         if let Some(badge) = thumb
             .subviews()
@@ -92,6 +109,11 @@ impl Delegate {
     /// Show the image at `url` (cached under `key`) in `view`. The view is tagged with
     /// the key, so a reused view never gets a stale image.
     pub(crate) fn image_into(&self, view: &NSView, key: &str, url: &str, max_px: i32) {
+        self.image_into_any(view, key, vec![url.to_owned()], max_px);
+    }
+
+    /// [`Self::image_into`] with sources tried in order (see `images::card_sources`).
+    pub(crate) fn image_into_any(&self, view: &NSView, key: &str, urls: Vec<String>, max_px: i32) {
         if crate::yt().is_none() {
             return;
         }
@@ -110,12 +132,33 @@ impl Delegate {
             .entry(key.to_owned())
             .or_default()
             .push(view.retain());
-        self.load_thumb(key, url.to_owned(), max_px);
+        let px = (f64::from(max_px) * self.backing_scale() / 2.0).ceil() as i32;
+        self.load_thumb(key, urls, px.max(max_px));
     }
 
-    /// Fetch and decode one thumbnail with at most 6 in flight; a page the user has left
-    /// is dropped before its bytes are decoded (review G-3).
-    fn load_thumb(&self, id: &str, url: String, max_px: i32) {
+    /// The window's pixels per point (2 on Retina).
+    pub(crate) fn backing_scale(&self) -> f64 {
+        self.ivars()
+            .window
+            .get()
+            .map_or(2.0, |w| w.backingScaleFactor())
+    }
+
+    /// Size the image budget for what fits on screen (cards at their decoded size).
+    pub(crate) fn size_cache(&self, content_w: f64, content_h: f64) {
+        let s = self.backing_scale();
+        let gone = self
+            .ivars()
+            .cache
+            .borrow_mut()
+            .set_cap(images::cache_cap(content_w * content_h * s * s));
+        drop(gone);
+    }
+
+    /// Fetch and decode one thumbnail with at most 6 in flight, trying `urls` in order
+    /// until one fetches and decodes; a page the user has left is dropped before its
+    /// bytes are decoded (review G-3).
+    fn load_thumb(&self, id: &str, urls: Vec<String>, max_px: i32) {
         let Some(yt) = crate::yt() else { return };
         if !self.ivars().inflight.borrow_mut().insert(id.to_owned()) {
             return;
@@ -128,22 +171,27 @@ impl Delegate {
                 if !current() {
                     return None;
                 }
-                let bytes = yt
-                    .yt
-                    .get_image(&url)
-                    .await
-                    .inspect_err(|e| eprintln!("mica: thumbnail: {}", data::err_kind(e)))
-                    .ok()?;
-                if !current() {
-                    return None;
-                }
-                match tokio::task::spawn_blocking(move || images::decode(&bytes, max_px)).await {
-                    Ok(img) => img,
-                    Err(_) => {
-                        eprintln!("mica: thumbnail: decode panicked");
-                        None
-                    }
-                }
+                images::first_working(
+                    &urls,
+                    |url| async move {
+                        let r = yt.yt.get_image(&url).await;
+                        r.inspect_err(|e| eprintln!("mica: thumbnail: {}", data::err_kind(e)))
+                            .ok()
+                            .filter(|_| current())
+                    },
+                    |bytes| async move {
+                        match tokio::task::spawn_blocking(move || images::decode(&bytes, max_px))
+                            .await
+                        {
+                            Ok(img) => img,
+                            Err(_) => {
+                                eprintln!("mica: thumbnail: decode panicked");
+                                None
+                            }
+                        }
+                    },
+                )
+                .await
             }
             .await;
             crate::on_main(move |d| d.on_thumb(generation, id, img));

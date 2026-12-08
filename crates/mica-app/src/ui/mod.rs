@@ -1385,6 +1385,7 @@ impl Delegate {
         let ch = h - TOP_BAR - above;
         v.scroll.setFrame(rect(sw, TOP_BAR + above, cw, ch));
         v.layout.invalidateLayout();
+        self.size_cache(cw, ch);
         v.watch_scroll.setFrame(rect(sw, TOP_BAR, cw, h - TOP_BAR));
         if !v.watch_scroll.isHidden() {
             self.layout_watch();

@@ -257,8 +257,10 @@ impl Delegate {
             b.setFrame(rect(tw - 4.0 - bw, th - 4.0 - 20.0, bw, 20.0));
             thumb.addSubview(&b);
         }
-        if let Some(url) = crate::images::thumb_url(&r.id) {
-            self.image_into(&thumb, &r.id, &url, (tw * 1.5) as i32);
+        let px = tw * self.backing_scale();
+        let urls = crate::images::card_sources(&r.id, false, px, None);
+        if !urls.is_empty() {
+            self.image_into_any(&thumb, &r.id, urls, px.ceil() as i32);
         }
         let title = wrapping(mtm, &r.title, 14.0, true, pal().ink, 2);
         let channel = label(mtm, &r.channel, 12.5, false, pal().mute);
