@@ -275,6 +275,9 @@ pub struct Ivars {
     searches: RefCell<Vec<String>>,
     pub(crate) watch: RefCell<Option<crate::watch::WatchViews>>,
     toast_seq: Cell<u64>,
+    /// Home's topic channels not loaded yet.
+    more_topics: RefCell<Vec<&'static str>>,
+    fetching_more: Cell<bool>,
 }
 
 pub(crate) struct Views {
@@ -401,6 +404,7 @@ define_class!(
                 if let Some(video) = video {
                     self.configure(&item.view(), &video, i);
                 }
+                self.more_home(i);
                 item
             })
         }
@@ -479,6 +483,9 @@ define_class!(
                 let Some(i) = sender.map(|b| b.tag() as usize) else { return };
                 self.ivars().chip.set(i);
                 self.style_chips();
+                self.next_generation();
+                self.ivars().items.borrow_mut().clear();
+                self.views().grid.reloadData();
                 self.load_home();
             })
         }
@@ -595,6 +602,8 @@ impl Delegate {
             searches: RefCell::new(Vec::new()),
             watch: RefCell::new(None),
             toast_seq: Cell::new(0),
+            more_topics: RefCell::new(Vec::new()),
+            fetching_more: Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -1151,17 +1160,31 @@ impl Delegate {
     /// search for its topic.
     fn load_home(&self) {
         let chip = self.ivars().chip.get();
+        self.ivars().more_topics.borrow_mut().clear();
         if chip > 0 {
-            let q = CHIPS[chip].to_lowercase();
-            self.next_generation();
-            self.load_grid(async move { data::search(&q).await.map(|f| f.videos) });
+            let name = CHIPS[chip];
+            // Chips that are topic channels browse them; the rest search.
+            if let Some((_, id)) = data::TOPICS.iter().find(|(n, _)| *n == name) {
+                self.load_grid(async move { data::topic(id).await.map(|f| f.videos) });
+            } else {
+                let q = name.to_lowercase();
+                self.load_grid(async move { data::search(&q).await.map(|f| f.videos) });
+            }
             return;
         }
-        self.next_generation();
-        self.load_grid(async {
+        // Two topics first; the rest load as the grid nears its end. Each topic page
+        // parse leaves 2–3 MB of malloc residue (open bug), so five at launch broke the
+        // idle gate (50 MB).
+        let (first, rest) = data::TOPICS.split_at(2);
+        self.ivars()
+            .more_topics
+            .borrow_mut()
+            .extend(rest.iter().map(|t| t.1));
+        let first: Vec<&'static str> = first.iter().map(|t| t.1).collect();
+        self.load_grid(async move {
             let mut feeds = Vec::new();
             let mut last_err = None;
-            for (_, id) in data::TOPICS {
+            for id in first {
                 match data::topic(id).await {
                     Ok(f) => feeds.push(f.videos),
                     Err(e) => last_err = Some(e),
@@ -1172,6 +1195,47 @@ impl Delegate {
                 _ => Ok(data::interleave(feeds)),
             }
         });
+    }
+
+    /// Append the next topic channel to Home when the grid nears its end.
+    fn more_home(&self, shown: usize) {
+        let near_end = shown + 6 >= self.ivars().items.borrow().len();
+        if !near_end
+            || self.ivars().fetching_more.get()
+            || *self.ivars().route.borrow() != Route::Home
+        {
+            return;
+        }
+        let next = {
+            let mut m = self.ivars().more_topics.borrow_mut();
+            (!m.is_empty()).then(|| m.remove(0))
+        };
+        let Some(id) = next else { return };
+        self.ivars().fetching_more.set(true);
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            let r = data::topic(id).await;
+            crate::on_main(move |d| d.on_more(generation, r.map(|f| f.videos)));
+        });
+    }
+
+    fn on_more(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
+        self.ivars().fetching_more.set(false);
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        match r {
+            Ok(more) => {
+                {
+                    let mut items = self.ivars().items.borrow_mut();
+                    let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
+                    items.extend(more.into_iter().filter(|v| !seen.contains(&v.id)));
+                }
+                self.views().grid.reloadData();
+                crate::release_free_memory_soon();
+            }
+            Err(e) => eprintln!("mica: more for Home: {e}"),
+        }
     }
 
     /// Run `fetch` on the runtime and show its videos in the grid; dropped if the user
