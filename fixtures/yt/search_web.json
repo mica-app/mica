@@ -13,12 +13,12 @@
            "thumbnail": {
             "thumbnails": [
              {
-              "url": "https://i.ytimg.com/vi/rFZHOHl-L8A/hq720.jpg?v=6ad62bed&sqp=-oaymwEnCOgCEMoBSFryq4qpAxkIARUAAAAAGAElAADIQj0AgKJDeAG4AvcY&rs=AOn4CLCZstMf_NX3C_zze9ysgmnsTuk-Yw",
+              "url": "https://i.ytimg.com/vi/rFZHOHl-L8A/hq720.jpg",
               "width": 360,
               "height": 202
              },
              {
-              "url": "https://i.ytimg.com/vi/rFZHOHl-L8A/hq720.jpg?v=6ad62bed&sqp=-oaymwEbCNAFEJQDSFryq4qpAw0IARUAAIhCGAG4AvcY&rs=AOn4CLA78i8IPF_5ZqjOKTDObYqNbp7G4w",
+              "url": "https://i.ytimg.com/vi/rFZHOHl-L8A/hq720.jpg",
               "width": 720,
               "height": 404
              }
@@ -29,12 +29,7 @@
              {
               "text": "lofi hip hop radio 📚 beats to relax/study to"
              }
-            ],
-            "accessibility": {
-             "accessibilityData": {
-              "label": "lofi hip hop radio 📚 beats to relax/study to"
-             }
-            }
+            ]
            },
            "viewCountText": {
             "runs": [
@@ -60,8 +55,7 @@
                "iconType": "LIVE"
               },
               "style": "BADGE_STYLE_TYPE_LIVE_NOW",
-              "label": "LIVE",
-              "trackingParams": ""
+              "label": "LIVE"
              }
             }
            ]
@@ -73,12 +67,12 @@
            "thumbnail": {
             "thumbnails": [
              {
-              "url": "https://i.ytimg.com/vi/lTRiuFIWV54/hq720.jpg?sqp=-oaymwEnCOgCEMoBSFryq4qpAxkIARUAAAAAGAElAADIQj0AgKJDeAG4AvcY&rs=AOn4CLDzEEKFBqRre8Fv12auAn6kUEtYHA",
+              "url": "https://i.ytimg.com/vi/lTRiuFIWV54/hq720.jpg",
               "width": 360,
               "height": 202
              },
              {
-              "url": "https://i.ytimg.com/vi/lTRiuFIWV54/hq720.jpg?sqp=-oaymwEbCNAFEJQDSFryq4qpAw0IARUAAIhCGAG4AvcY&rs=AOn4CLCY_ZnrK2Qy6NA6cN4vr4k2H7MXiw",
+              "url": "https://i.ytimg.com/vi/lTRiuFIWV54/hq720.jpg",
               "width": 720,
               "height": 404
              }
@@ -89,19 +83,9 @@
              {
               "text": "1 A.M Study Session 📚 [lofi hip hop]"
              }
-            ],
-            "accessibility": {
-             "accessibilityData": {
-              "label": "1 A.M Study Session 📚 [lofi hip hop] 1 hour, 1 minute"
-             }
-            }
+            ]
            },
            "lengthText": {
-            "accessibility": {
-             "accessibilityData": {
-              "label": "1 hour, 1 minute, 14 seconds"
-             }
-            },
             "simpleText": "1:01:14"
            },
            "viewCountText": {
@@ -122,12 +106,12 @@
            "thumbnail": {
             "thumbnails": [
              {
-              "url": "https://i.ytimg.com/vi/n61ULEU7CO0/hq720.jpg?sqp=-oaymwEnCOgCEMoBSFryq4qpAxkIARUAAAAAGAElAADIQj0AgKJDeAG4AvcY&rs=AOn4CLAGDTNaUIu8YiT84sWwPU46dbj9YA",
+              "url": "https://i.ytimg.com/vi/n61ULEU7CO0/hq720.jpg",
               "width": 360,
               "height": 202
              },
              {
-              "url": "https://i.ytimg.com/vi/n61ULEU7CO0/hq720.jpg?sqp=-oaymwEbCNAFEJQDSFryq4qpAw0IARUAAIhCGAG4AvcY&rs=AOn4CLC_2Qh_Yl6SoL0_Yb1A7M6pkd-H_A",
+              "url": "https://i.ytimg.com/vi/n61ULEU7CO0/hq720.jpg",
               "width": 720,
               "height": 404
              }
@@ -138,19 +122,9 @@
              {
               "text": "Best of lofi hip hop 2021 ✨ [beats to relax/study to]"
              }
-            ],
-            "accessibility": {
-             "accessibilityData": {
-              "label": "Best of lofi hip hop 2021 ✨ [beats to relax/study to] 6 hours, 10 minutes"
-             }
-            }
+            ]
            },
            "lengthText": {
-            "accessibility": {
-             "accessibilityData": {
-              "label": "6 hours, 10 minutes, 58 seconds"
-             }
-            },
             "simpleText": "6:10:58"
            },
            "viewCountText": {

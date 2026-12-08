@@ -1563,7 +1563,7 @@
            "innertubeCommand": {
             "urlEndpoint": {
              "target": "TARGET_NEW_WINDOW",
-             "url": "https://www.youtube.com/redirect?event=channel_header&redir_token=QUlxb01IYlNFNTdqdTJpVVFhMUdUWWt3WHU4UnxBQnJ0NjltVzJEUzZPQnhmOXk2TjZDdUJTYUtWQXJ2VjRJZ0J0azY1QXItUlpqc0tuRmVDSEc0MjFldFRVVmFTeklpclh1QlJBdmY3RHE4TjkwWUFJWXJ3WFJpQUgzVk01dDlR&q=https%3A%2F%2Ffireship.dev%2F"
+             "url": "https://www.youtube.com/redirect"
             }
            }
           },
@@ -1724,7 +1724,7 @@
      }
     ]
    },
-   "channelConversionUrl": "https://www.youtube.com/measurement/follow_on/962985656/?backend=innertube&cname=1&cver=2_20260708_00_00&data=backend%3Dinnertube%3Bcname%3D1%3Bcver%3D2_20260708_00_00%3Bptype%3Dcview%3Btype%3Dcview%3Butuid%3DsBjURrPoezykLs9EqgamOA&foc_id=sBjURrPoezykLs9EqgamOA&label=followon_cvisit&ptype=cview&utuid=sBjURrPoezykLs9EqgamOA",
+   "channelConversionUrl": "https://www.youtube.com/measurement/follow_on/962985656/",
    "channelUrl": "https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA",
    "description": "High-intensity ⚡ code tutorials and tech news to help you ship your app faster. New videos every week covering the topics every programmer should know. \n\nThe original home of #100SecondsOfCode #TheCodeReport and #CodeThisNotThat. Created by Jeff Delaney. \n\nWant more Fireship?\n\n🗞️ Newsletter – https://bytes.dev\n🧠 Courses – https://fireship.dev\n",
    "externalId": "UCsBjURrPoezykLs9EqgamOA",
@@ -1734,7 +1734,7 @@
    "ownerUrls": [
     "http://www.youtube.com/@Fireship"
    ],
-   "rssUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCsBjURrPoezykLs9EqgamOA",
+   "rssUrl": "https://www.youtube.com/feeds/videos.xml",
    "title": "Fireship",
    "vanityChannelUrl": "http://www.youtube.com/@Fireship"
   }

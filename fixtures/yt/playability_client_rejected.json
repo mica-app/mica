@@ -23,9 +23,7 @@
         }
        ]
       },
-      "trackingParams": "CAEQ8FsiEwi8yP29kb-YAxWsWZ0JHfIREiM=",
       "command": {
-       "clickTrackingParams": "",
        "signalAction": {
         "signal": "RELOAD_PAGE"
        }
