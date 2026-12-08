@@ -274,6 +274,12 @@ choice!(AppIconName {
     Paper,
     Mono
 });
+choice!(Quality {
+    Auto,
+    P1080,
+    P720,
+    P480
+});
 choice!(StartScreen {
     Home,
     Subscriptions,
@@ -306,6 +312,14 @@ settings! {
     SponsorSkip: bool = "addon_sponsorblock", true;
     DislikeCounts: bool = "addon_dislikes", false;
     ClickbaitFilter: bool = "addon_dearrow", false;
+    Autoplay: bool = "autoplay", true;
+    ResumePlayback: bool = "resume_playback", true;
+    DefaultQuality: Quality = "default_quality", Quality::Auto;
+    CaptionsDefault: bool = "captions_default", false;
+    DownloadQuality: Quality = "download_quality", Quality::P1080;
+    DownloadAudioOnly: bool = "download_audio_only", false;
+    /// YouTube content region: "system" or a two-letter code.
+    Region: String = "region", "system".to_owned();
     /// Off by default: nothing typed leaves the Mac unless the user opts in.
     SearchSuggestionsOnline: bool = "search_suggestions_online", false;
 }

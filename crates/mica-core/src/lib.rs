@@ -5,6 +5,7 @@ pub mod commands;
 pub mod http;
 pub mod runtime;
 pub mod settings;
+pub mod spec;
 
 pub use http::{Body, Http, HttpError};
 pub use settings::{Setting, Settings, SettingsBackend};

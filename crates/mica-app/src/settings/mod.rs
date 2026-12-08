@@ -1,0 +1,712 @@
+//! The Settings window (technical plan §4): its own NSWindow, built on open and freed on
+//! close. Panes and search are generated from `mica_core::spec::SPECS`; rows write through
+//! `mica_core::Settings`, so the main window follows by its own settings subscription.
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
+
+use mica_core::commands::COMMANDS;
+use mica_core::spec::{self, Availability, Control, Pane, SettingSpec};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use serde_json::Value;
+
+use crate::guard;
+use crate::icons;
+use crate::theme::{color, color_a, pal, tokens};
+use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
+
+const NAV_W: f64 = 220.0;
+const ROW_H: f64 = 64.0;
+
+#[derive(Clone, PartialEq)]
+enum View {
+    Pane(Pane),
+    Search(String),
+}
+
+pub struct Ivars {
+    window: OnceCell<Retained<NSWindow>>,
+    view: RefCell<View>,
+    flash: RefCell<Option<&'static str>>,
+    field: OnceCell<Retained<NSSearchField>>,
+    scroll: OnceCell<Retained<NSScrollView>>,
+    nav: RefCell<Vec<Retained<NSButton>>>,
+    rows: RefCell<HashMap<&'static str, Retained<FlipView>>>,
+    labels: RefCell<HashMap<&'static str, Retained<NSTextField>>>,
+    matches: RefCell<Vec<&'static SettingSpec>>,
+    closing: Cell<bool>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MicaSettingsController"]
+    #[ivars = Ivars]
+    pub struct Controller;
+
+    unsafe impl NSObjectProtocol for Controller {}
+
+    unsafe impl NSWindowDelegate for Controller {
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _n: &NSNotification) {
+            guard(|| {
+                self.ivars().closing.set(true);
+                if let Some(w) = self.ivars().window.get() {
+                    w.setDelegate(None);
+                }
+                // Freed on the next turn of the run loop, not inside its own callback.
+                dispatch2::DispatchQueue::main().exec_async(|| {
+                    guard(|| {
+                        CURRENT.with(|c| {
+                            let mut c = c.borrow_mut();
+                            if c.as_ref().is_some_and(|x| x.ivars().closing.get()) {
+                                *c = None;
+                            }
+                        })
+                    })
+                });
+            })
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn did_resize(&self, _n: &NSNotification) {
+            guard(|| self.render())
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for Controller {}
+
+    unsafe impl NSSearchFieldDelegate for Controller {}
+
+    unsafe impl NSControlTextEditingDelegate for Controller {
+        #[unsafe(method(controlTextDidChange:))]
+        fn text_changed(&self, _n: &NSNotification) {
+            guard(|| {
+                let q = self.ivars().field.get().map(|f| f.stringValue().to_string());
+                let q = q.unwrap_or_default();
+                *self.ivars().view.borrow_mut() = if q.trim().is_empty() {
+                    View::Pane(Pane::General)
+                } else {
+                    View::Search(q)
+                };
+                if let Some(w) = self.ivars().window.get() {
+                    w.setTitle(ns_string!("Settings"));
+                }
+                self.restyle_nav();
+                self.render();
+            })
+        }
+    }
+
+    impl Controller {
+        #[unsafe(method(paneClicked:))]
+        fn pane_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                let Some(p) = sender.and_then(|b| Pane::ALL.get(b.tag() as usize)) else {
+                    return;
+                };
+                self.open(*p, None);
+            })
+        }
+
+        #[unsafe(method(matchClicked:))]
+        fn match_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                let spec = sender
+                    .and_then(|b| self.ivars().matches.borrow().get(b.tag() as usize).copied());
+                if let Some(s) = spec {
+                    self.open(s.pane, Some(s.id));
+                }
+            })
+        }
+
+        #[unsafe(method(controlChanged:))]
+        fn control_changed(&self, sender: Option<&NSControl>) {
+            guard(|| {
+                if let Some(c) = sender {
+                    self.apply(c);
+                }
+            })
+        }
+
+        #[unsafe(method(buttonClicked:))]
+        fn button_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(id) = sender.and_then(|b| b.identifier()) {
+                    self.press(&id.to_string());
+                }
+            })
+        }
+
+        #[unsafe(method(refreshColours:))]
+        fn refresh_colours_sel(&self, _s: Option<&AnyObject>) {
+            guard(|| self.refresh_colours())
+        }
+
+        #[unsafe(method(endFlash:))]
+        fn end_flash(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let id = self.ivars().flash.borrow_mut().take();
+                if let Some(v) = id.and_then(|i| self.ivars().rows.borrow().get(i).cloned())
+                    && let Some(l) = v.layer()
+                {
+                    l.setBackgroundColor(None);
+                }
+            })
+        }
+    }
+);
+
+thread_local! {
+    static CURRENT: RefCell<Option<Retained<Controller>>> = const { RefCell::new(None) };
+}
+
+/// Open the window (or bring it forward), on `pane` and flashing `row` when given.
+pub fn show(mtm: MainThreadMarker, pane: Option<Pane>, row: Option<&'static str>) {
+    let ctl = CURRENT.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.as_ref().is_some_and(|x| x.ivars().closing.get()) {
+            *c = None;
+        }
+        c.get_or_insert_with(|| Controller::new(mtm)).clone()
+    });
+    if let Some(p) = pane {
+        ctl.open(p, row);
+    }
+    if let Some(w) = ctl.ivars().window.get() {
+        if std::env::var_os("MICA_TEST_WINDOW").is_some() {
+            w.orderBack(None);
+        } else {
+            w.makeKeyAndOrderFront(None);
+        }
+    }
+}
+
+/// Opens at a pane and search from `MICA_TEST_SETTINGS=pane` for hidden screenshot runs.
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+pub fn test_open(mtm: MainThreadMarker) {
+    let Ok(v) = std::env::var("MICA_TEST_SETTINGS") else {
+        return;
+    };
+    let pane = Pane::ALL
+        .into_iter()
+        .find(|p| p.title().eq_ignore_ascii_case(&v));
+    show(mtm, pane.or(Some(Pane::General)), None);
+    if pane.is_none()
+        && let Some(c) = CURRENT.with(|c| c.borrow().clone())
+    {
+        if let Some(f) = c.ivars().field.get() {
+            f.setStringValue(&NSString::from_str(&v));
+        }
+        *c.ivars().view.borrow_mut() = View::Search(v);
+        c.restyle_nav();
+        c.render();
+    }
+}
+
+fn pane_icon(p: Pane) -> &'static str {
+    match p {
+        Pane::General => icons::SETTINGS,
+        Pane::Playback => r#"<path d="M8 5l11 7-11 7z"/>"#,
+        Pane::Downloads => icons::DOWNLOADS,
+        Pane::Addons => {
+            r#"<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><path d="M16.5 13v7M13 16.5h7"/>"#
+        }
+        Pane::Privacy => {
+            r#"<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>"#
+        }
+        Pane::Appearance => r#"<circle cx="12" cy="12" r="8"/><path d="M12 4v16"/>"#,
+        Pane::Shortcuts => {
+            r#"<rect x="3" y="7" width="18" height="11" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M8 15h8"/>"#
+        }
+        Pane::Advanced => icons::CUSTOMIZE,
+    }
+}
+
+/// `key+key` as the Mac shows it: ⌘⇧K.
+fn pretty_keys(k: &str) -> String {
+    k.split('+')
+        .map(|p| match p {
+            "cmd" => "⌘".into(),
+            "shift" => "⇧".into(),
+            "alt" => "⌥".into(),
+            "ctrl" => "⌃".into(),
+            "space" => "Space".into(),
+            "left" => "←".into(),
+            "right" => "→".into(),
+            k => k.to_uppercase(),
+        })
+        .collect()
+}
+
+impl Controller {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            window: OnceCell::new(),
+            view: RefCell::new(View::Pane(Pane::General)),
+            flash: RefCell::new(None),
+            field: OnceCell::new(),
+            scroll: OnceCell::new(),
+            nav: RefCell::new(Vec::new()),
+            rows: RefCell::new(HashMap::new()),
+            labels: RefCell::new(HashMap::new()),
+            matches: RefCell::new(Vec::new()),
+            closing: Cell::new(false),
+        });
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        this.build(mtm);
+        this
+    }
+
+    fn build(&self, mtm: MainThreadMarker) {
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable;
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                rect(0.0, 0.0, 900.0, 660.0),
+                style,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(ns_string!("Settings"));
+        window.setContentMinSize(NSSize::new(720.0, 520.0));
+        window.setDelegate(Some(ProtocolObject::from_ref(self)));
+        window.setContentView(Some(&*self.chrome(mtm)));
+        if !window.setFrameAutosaveName(ns_string!("MicaSettings")) {
+            window.center();
+        }
+        if std::env::var_os("MICA_TEST_WINDOW").is_some() {
+            window.setLevel(-2147483623 - 1);
+            println!("MICA_SETTINGS_WINDOW_ID={}", window.windowNumber());
+        }
+        let _ = self.ivars().window.set(window);
+        self.restyle_nav();
+        self.render();
+    }
+
+    /// The sidebar with its search field and the scrolling content area.
+    fn chrome(&self, mtm: MainThreadMarker) -> Retained<NSView> {
+        let p = pal();
+        let root = flip(mtm, Some(p.bg), 0.0);
+        root.setFrame(rect(0.0, 0.0, 900.0, 660.0));
+        let nav = flip(mtm, Some(p.soft), 0.0);
+        nav.setFrame(rect(0.0, 0.0, NAV_W, 660.0));
+        nav.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
+        let field = NSSearchField::new(mtm);
+        field.setFrame(rect(12.0, 12.0, NAV_W - 24.0, 28.0));
+        field.setPlaceholderString(Some(ns_string!("Search settings")));
+        field.setAccessibilityLabel(Some(ns_string!("Search settings")));
+        unsafe { field.setDelegate(Some(ProtocolObject::from_ref(self))) };
+        nav.addSubview(&field);
+        let mut buttons = Vec::new();
+        for (i, pane) in Pane::ALL.into_iter().enumerate() {
+            let b = crate::ui::text_button(mtm, "", Some(self.as_ref()), sel!(paneClicked:));
+            b.setFrame(rect(8.0, 52.0 + i as f64 * 38.0, NAV_W - 16.0, 34.0));
+            b.setTag(i as isize);
+            b.setWantsLayer(true);
+            if let Some(l) = b.layer() {
+                l.setCornerRadius(10.0);
+            }
+            let tile = tokens::TILES.get(i).copied();
+            let t = flip(mtm, tile.map(|t| t.fill), 6.0);
+            t.setFrame(rect(8.0, 5.0, 24.0, 24.0));
+            let glyph = tile.map_or(0xFFFFFF, |t| t.glyph);
+            let ic = icons::view(mtm, pane_icon(pane), 16.0, &color(glyph).CGColor());
+            ic.setFrameOrigin(NSPoint::new(4.0, 4.0));
+            t.addSubview(&ic);
+            b.addSubview(&t);
+            let l = label(mtm, pane.title(), 14.0, false, p.ink);
+            l.setFrame(rect(40.0, 8.0, NAV_W - 70.0, 18.0));
+            b.addSubview(&l);
+            b.setAccessibilityLabel(Some(&NSString::from_str(pane.title())));
+            b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
+            nav.addSubview(&b);
+            buttons.push(b);
+        }
+        *self.ivars().nav.borrow_mut() = buttons;
+        root.addSubview(&nav);
+
+        let scroll = NSScrollView::new(mtm);
+        scroll.setFrame(rect(NAV_W, 0.0, 680.0, 660.0));
+        scroll.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        scroll.setHasVerticalScroller(true);
+        scroll.setDrawsBackground(false);
+        scroll.setAccessibilityLabel(Some(ns_string!("Settings")));
+        root.addSubview(&scroll);
+        let _ = self.ivars().field.set(field);
+        let _ = self.ivars().scroll.set(scroll);
+        Retained::into_super(root)
+    }
+
+    /// Selected pane filled with the accent, as DESIGN.md says.
+    fn restyle_nav(&self) {
+        let p = pal();
+        let sel = match &*self.ivars().view.borrow() {
+            View::Pane(p) => Pane::ALL.iter().position(|x| x == p),
+            View::Search(_) => None,
+        };
+        for (i, b) in self.ivars().nav.borrow().iter().enumerate() {
+            let on = Some(i) == sel;
+            if let Some(l) = b.layer() {
+                l.setBackgroundColor(on.then(|| color(p.acc).CGColor()).as_deref());
+            }
+            if let Some(t) = b
+                .subviews()
+                .iter()
+                .find_map(|v| v.downcast::<NSTextField>().ok())
+            {
+                t.setTextColor(Some(&color(if on { p.on_acc } else { p.ink })));
+            }
+        }
+    }
+
+    fn open(&self, pane: Pane, row: Option<&'static str>) {
+        *self.ivars().view.borrow_mut() = View::Pane(pane);
+        if let Some(f) = self.ivars().field.get() {
+            f.setStringValue(ns_string!(""));
+        }
+        *self.ivars().flash.borrow_mut() = row;
+        self.restyle_nav();
+        self.render();
+        if let (Some(id), Some(scroll)) = (row, self.ivars().scroll.get())
+            && let Some(v) = self.ivars().rows.borrow().get(id)
+        {
+            let r = v.convertRect_toView(v.bounds(), scroll.documentView().as_deref());
+            scroll
+                .contentView()
+                .scrollToPoint(NSPoint::new(0.0, (r.origin.y - 80.0).max(0.0)));
+            scroll.reflectScrolledClipView(&scroll.contentView());
+            if crate::launch::reduce_motion_enabled() {
+                self.ivars().flash.borrow_mut().take();
+            } else {
+                if let Some(l) = v.layer() {
+                    l.setBackgroundColor(Some(&color_a(pal().acc, 0.35).CGColor()));
+                }
+                unsafe { self.performSelector_withObject_afterDelay(sel!(endFlash:), None, 0.8) };
+            }
+        }
+        if let Some(w) = self.ivars().window.get() {
+            w.setTitle(&NSString::from_str(pane.title()));
+        }
+    }
+
+    /// Rebuild the content area for the current view at the current width.
+    fn render(&self) {
+        let (Some(scroll), Some(window)) = (self.ivars().scroll.get(), self.ivars().window.get())
+        else {
+            return;
+        };
+        let mtm = self.mtm();
+        let p = pal();
+        let w = scroll.frame().size.width;
+        let cw = (w - 48.0).clamp(300.0, 720.0);
+        let x0 = ((w - cw) / 2.0).max(24.0);
+        self.ivars().rows.borrow_mut().clear();
+        self.ivars().labels.borrow_mut().clear();
+        let doc = flip(mtm, None, 0.0);
+        let mut y = 24.0;
+        let view = self.ivars().view.borrow().clone();
+        match view {
+            View::Pane(pane) => {
+                let t = label(mtm, pane.title(), 20.0, true, p.ink);
+                t.setFrame(rect(x0, y, cw, 28.0));
+                t.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+                doc.addSubview(&t);
+                y += 44.0;
+                if pane == Pane::Shortcuts {
+                    y = self.shortcuts(mtm, &doc, x0, y, cw);
+                } else {
+                    let rows: Vec<_> = spec::in_pane(pane).collect();
+                    y = self.card(mtm, &doc, &rows, x0, y, cw);
+                }
+            }
+            View::Search(q) => {
+                let found = spec::search(&q);
+                *self.ivars().matches.borrow_mut() = found.clone();
+                if found.is_empty() {
+                    let l = label(
+                        mtm,
+                        &format!("No settings match “{}”", q.trim()),
+                        14.0,
+                        false,
+                        p.mute,
+                    );
+                    l.setFrame(rect(x0, y, cw, 20.0));
+                    doc.addSubview(&l);
+                    y += 40.0;
+                }
+                let mut last = None;
+                for (i, s) in found.iter().enumerate() {
+                    if last != Some(s.pane) {
+                        last = Some(s.pane);
+                        y += if i == 0 { 0.0 } else { 12.0 };
+                        let h = label(mtm, s.pane.title(), 12.0, true, p.mute);
+                        h.setFrame(rect(x0, y, cw, 16.0));
+                        doc.addSubview(&h);
+                        y += 22.0;
+                    }
+                    let b = flip(mtm, Some(p.soft), 12.0);
+                    b.setFrame(rect(x0, y, cw, 56.0));
+                    let t = label(mtm, s.title, 14.0, true, p.ink);
+                    t.setFrame(rect(16.0, 10.0, cw - 32.0, 18.0));
+                    let d = label(mtm, s.description, 12.0, false, p.mute);
+                    d.setFrame(rect(16.0, 30.0, cw - 32.0, 16.0));
+                    b.addSubview(&t);
+                    b.addSubview(&d);
+                    let click =
+                        crate::ui::text_button(mtm, "", Some(self.as_ref()), sel!(matchClicked:));
+                    click.setFrame(rect(0.0, 0.0, cw, 56.0));
+                    click.setTag(i as isize);
+                    click.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                        "{}, {}",
+                        s.title,
+                        s.pane.title()
+                    ))));
+                    b.addSubview(&click);
+                    doc.addSubview(&b);
+                    y += 64.0;
+                }
+            }
+        }
+        doc.setFrame(rect(
+            0.0,
+            0.0,
+            w,
+            (y + 24.0).max(scroll.frame().size.height),
+        ));
+        scroll.setDocumentView(Some(&doc));
+        window.setBackgroundColor(Some(&color(p.bg)));
+    }
+
+    /// One grouped card of setting rows; returns the next y.
+    fn card(
+        &self,
+        mtm: MainThreadMarker,
+        doc: &FlipView,
+        rows: &[&'static SettingSpec],
+        x: f64,
+        y: f64,
+        w: f64,
+    ) -> f64 {
+        let p = pal();
+        let card = flip(mtm, Some(p.soft), 12.0);
+        card.setFrame(rect(x, y, w, rows.len() as f64 * ROW_H));
+        for (i, s) in rows.iter().enumerate() {
+            let r = flip(mtm, None, 0.0);
+            r.setFrame(rect(0.0, i as f64 * ROW_H, w, ROW_H));
+            self.row(mtm, &r, s, w);
+            if i > 0 {
+                let sep = flip(mtm, Some(p.line), 0.0);
+                sep.setFrame(rect(16.0, 0.0, w - 32.0, 1.0));
+                r.addSubview(&sep);
+            }
+            card.addSubview(&r);
+            self.ivars().rows.borrow_mut().insert(s.id, r);
+        }
+        doc.addSubview(&card);
+        y + rows.len() as f64 * ROW_H + 24.0
+    }
+
+    fn row(&self, mtm: MainThreadMarker, r: &FlipView, s: &'static SettingSpec, w: f64) {
+        let p = pal();
+        let later = s.availability != Availability::Now;
+        let ctl_w = match s.control {
+            Control::Choice(_) => 190.0,
+            Control::Stepper { .. } => 96.0,
+            Control::Button(_) => 96.0,
+            _ => 52.0,
+        };
+        let text_w = w - ctl_w - 48.0;
+        let t = label(mtm, s.title, 14.0, true, p.ink);
+        t.setFrame(rect(16.0, 12.0, text_w, 18.0));
+        let desc = match s.availability.note() {
+            Some(n) => format!("{} {n}.", s.description),
+            None => s.description.to_owned(),
+        };
+        let d = wrapping(mtm, &desc, 12.0, false, p.mute, 2);
+        d.setFrame(rect(16.0, 32.0, text_w, 28.0));
+        r.addSubview(&t);
+        r.addSubview(&d);
+        let cx = w - 16.0 - ctl_w;
+        let me: Option<&AnyObject> = Some(self.as_ref());
+        let id = NSString::from_str(s.id);
+        let key = s.key;
+        let cur = key.and_then(|k| crate::state::settings().get_raw(k));
+        let ctl: Retained<NSControl> = match s.control {
+            Control::Toggle => {
+                let sw = NSSwitch::new(mtm);
+                sw.setFrame(rect(cx + ctl_w - 38.0, 17.0, 38.0, 22.0));
+                sw.setState(if cur.and_then(|v| v.as_bool()) == Some(true) {
+                    NSControlStateValueOn
+                } else {
+                    NSControlStateValueOff
+                });
+                unsafe { sw.setTarget(me) };
+                unsafe { sw.setAction(Some(sel!(controlChanged:))) };
+                Retained::into_super(sw)
+            }
+            Control::Choice(opts) => {
+                let pop = NSPopUpButton::initWithFrame_pullsDown(
+                    NSPopUpButton::alloc(mtm),
+                    rect(cx, 15.0, ctl_w, 26.0),
+                    false,
+                );
+                let sel_val = cur
+                    .as_ref()
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                for (j, (v, l)) in opts.iter().enumerate() {
+                    pop.addItemWithTitle(&NSString::from_str(l));
+                    if *v == sel_val {
+                        pop.selectItemAtIndex(j as isize);
+                    }
+                }
+                unsafe { pop.setTarget(me) };
+                unsafe { pop.setAction(Some(sel!(controlChanged:))) };
+                Retained::into_super(Retained::into_super(pop))
+            }
+            Control::Stepper { min, max } => {
+                let st = NSStepper::new(mtm);
+                st.setFrame(rect(cx + ctl_w - 19.0, 15.0, 19.0, 28.0));
+                st.setMinValue(min as f64);
+                st.setMaxValue(max as f64);
+                let n = cur.and_then(|v| v.as_u64()).unwrap_or(min as u64);
+                st.setIntegerValue(n as isize);
+                unsafe { st.setTarget(me) };
+                unsafe { st.setAction(Some(sel!(controlChanged:))) };
+                let l = label(mtm, &n.to_string(), 14.0, false, p.ink);
+                l.setAlignment(NSTextAlignment::Right);
+                l.setFrame(rect(cx, 19.0, ctl_w - 28.0, 18.0));
+                r.addSubview(&l);
+                self.ivars().labels.borrow_mut().insert(s.id, l);
+                Retained::into_super(st)
+            }
+            Control::Button(title) => {
+                let b = pill_button(mtm, title, me, sel!(buttonClicked:), false);
+                b.setFrame(rect(cx, 13.0, ctl_w, 34.0));
+                Retained::into_super(b)
+            }
+            Control::Shortcuts => return,
+        };
+        ctl.setIdentifier(Some(&id));
+        ctl.setAccessibilityLabel(Some(&NSString::from_str(s.title)));
+        ctl.setAccessibilityHelp(Some(&NSString::from_str(s.description)));
+        if later {
+            ctl.setEnabled(false);
+            ctl.setAlphaValue(0.6);
+        }
+        r.addSubview(&ctl);
+    }
+
+    /// The command list with its keys. Read-only for now (rebinding is not built).
+    fn shortcuts(&self, mtm: MainThreadMarker, doc: &FlipView, x: f64, y: f64, w: f64) -> f64 {
+        let p = pal();
+        let cmds: Vec<_> = COMMANDS.iter().filter(|c| !c.keys.is_empty()).collect();
+        let card = flip(mtm, Some(p.soft), 12.0);
+        card.setFrame(rect(x, y, w, cmds.len() as f64 * 40.0));
+        for (i, c) in cmds.iter().enumerate() {
+            let t = label(mtm, c.title, 14.0, false, p.ink);
+            t.setFrame(rect(16.0, i as f64 * 40.0 + 10.0, w * 0.5, 18.0));
+            let keys: Vec<_> = c.keys.iter().map(|k| pretty_keys(k)).collect();
+            let k = label(mtm, &keys.join("   "), 14.0, true, p.mute);
+            k.setAlignment(NSTextAlignment::Right);
+            k.setFrame(rect(w * 0.5, i as f64 * 40.0 + 10.0, w * 0.5 - 16.0, 18.0));
+            card.addSubview(&t);
+            card.addSubview(&k);
+        }
+        doc.addSubview(&card);
+        y + cmds.len() as f64 * 40.0 + 24.0
+    }
+
+    /// A control changed: write it, apply what has to be applied by hand.
+    fn apply(&self, c: &NSControl) {
+        let Some(s) = c.identifier().and_then(|i| spec::find(&i.to_string())) else {
+            return;
+        };
+        let Some(key) = s.key else { return };
+        let value = match s.control {
+            Control::Toggle => c
+                .downcast_ref::<NSButton>()
+                .map(|b| Value::Bool(b.state() == NSControlStateValueOn)),
+            Control::Choice(opts) => c
+                .downcast_ref::<NSPopUpButton>()
+                .and_then(|p| opts.get(p.indexOfSelectedItem() as usize))
+                .map(|(v, _)| Value::from(*v)),
+            Control::Stepper { .. } => Some(Value::from(c.integerValue().max(0) as u64)),
+            _ => None,
+        };
+        let Some(value) = value else { return };
+        if !crate::state::settings().set_raw(key, value.clone()) {
+            eprintln!("mica: setting {key} rejected the value from its control");
+            return;
+        }
+        crate::state::follow_settings();
+        if let (Some(l), Some(n)) = (self.ivars().labels.borrow().get(s.id), value.as_u64()) {
+            l.setStringValue(&NSString::from_str(&n.to_string()));
+        }
+        // The window's own colours follow theme changes.
+        if matches!(key, "theme" | "appearance" | "accent") {
+            // The main window sets the new palette on its own turn; look after it.
+            unsafe {
+                self.performSelector_withObject_afterDelay(sel!(refreshColours:), None, 0.25)
+            };
+        }
+    }
+
+    fn refresh_colours(&self) {
+        let (Some(window), mtm) = (self.ivars().window.get(), self.mtm()) else {
+            return;
+        };
+        let keep = self.ivars().view.borrow().clone();
+        let text = self.ivars().field.get().map(|f| f.stringValue());
+        window.setContentView(Some(&*self.chrome(mtm)));
+        if let (Some(f), Some(t)) = (self.ivars().field.get(), text) {
+            f.setStringValue(&t);
+        }
+        *self.ivars().view.borrow_mut() = keep;
+        self.restyle_nav();
+        self.render();
+    }
+
+    fn press(&self, id: &str) {
+        let mtm = self.mtm();
+        match id {
+            "replay_intro" => crate::startup::replay_intro(mtm),
+            "export_everything" => export(mtm),
+            "clear_cache" => {
+                crate::state::write(|s| s.clear_http_cache());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn export(mtm: MainThreadMarker) {
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setNameFieldStringValue(ns_string!("Mica export.json"));
+    if panel.runModal() != NSModalResponseOK {
+        return;
+    }
+    let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
+        return;
+    };
+    let done = crate::state::read_now(|s| s.export_v1(env!("CARGO_PKG_VERSION")))
+        .and_then(|e| serde_json::to_vec_pretty(&e).ok())
+        .is_some_and(|b| std::fs::write(&path, b).is_ok());
+    if !done {
+        eprintln!("mica: export failed");
+    }
+}
