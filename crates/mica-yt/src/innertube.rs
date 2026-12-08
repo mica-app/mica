@@ -716,8 +716,11 @@ async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>,
     if resp.content_length().is_some_and(|n| n > cap as u64) {
         return Err(YtError::TooLarge);
     }
-    // Reserving the announced length up front avoids the doubling copies of a growing Vec.
-    let mut out = Vec::with_capacity(resp.content_length().map_or(0, |n| n as usize).min(cap));
+    let mut out = Vec::with_capacity(
+        resp.content_length()
+            .map_or(0, |n| usize::try_from(n).unwrap_or(cap))
+            .min(cap),
+    );
     while let Some(c) = resp.chunk().await.map_err(YtError::from_reqwest)? {
         if out.len() + c.len() > cap {
             return Err(YtError::TooLarge);
@@ -734,7 +737,6 @@ fn is_bot_check(pr: &PlayerResponse) -> bool {
     )
 }
 
-/// The WEB endpoints that return feeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
     Browse,
@@ -1010,7 +1012,14 @@ impl Innertube {
         // Parse off the async workers, and free the raw body as soon as the tree exists.
         let v: Value = tokio::task::spawn_blocking(move || serde_json::from_slice(&raw))
             .await
-            .map_err(|_| YtError::Parse(format!("{ep} response: parser task failed")))?
+            .map_err(|e| {
+                let what = if e.is_panic() {
+                    "panicked"
+                } else {
+                    "was cancelled"
+                };
+                YtError::Parse(format!("{ep} response: parser task {what}"))
+            })?
             .map_err(|e| YtError::Parse(format!("{ep} response: {}", category(&e))))?;
         self.learn_visitor(
             visitor.as_deref(),

@@ -1,7 +1,8 @@
 //! Parsers for WEB `browse`, `search` and `next` responses: video lists, the watch page,
 //! comments and channel pages. YouTube mixes old renderers (`videoRenderer`) and new view
 //! models (`lockupViewModel`, `shortsLockupViewModel`, comment entity payloads) in the same
-//! responses, so every list is collected by walking the tree for any known item shape.
+//! responses, so item lists are collected by walking the tree for any known item shape;
+//! continuation tokens are read by position (the last item of a list).
 
 use crate::innertube::image_url_allowed;
 use reqwest::Url;
@@ -496,8 +497,8 @@ pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
         .map(|x| seen.insert(x.id.as_str()))
         .collect();
     let mut keep = keep.into_iter();
-    f.videos.retain(|_| keep.next().unwrap_or(true));
-    f.shorts.retain(|_| keep.next().unwrap_or(true));
+    f.videos.retain(|_| keep.next().unwrap_or(false));
+    f.shorts.retain(|_| keep.next().unwrap_or(false));
     f
 }
 

@@ -61,7 +61,7 @@ def has_ipv6(s):
 
 
 def long_runs(o, k=None):
-    """Keys and values of long base64-like strings outside the known opaque keys."""
+    """Yield (key, 20-char head) of long base64-like strings outside OPAQUE_KEYS."""
     if isinstance(o, dict):
         for key, v in o.items():
             yield from long_runs(v, key)
