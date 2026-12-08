@@ -22,6 +22,9 @@ static REGION: Mutex<Option<String>> = Mutex::new(None);
 
 /// The `gl` country code sent with every request (`None` lets YouTube decide).
 pub fn set_region(gl: Option<String>) {
+    let gl = gl
+        .filter(|g| g.len() == 2 && g.bytes().all(|b| b.is_ascii_alphabetic()))
+        .map(|g| g.to_ascii_uppercase());
     if let Ok(mut r) = REGION.lock() {
         *r = gl;
     }

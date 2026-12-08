@@ -400,7 +400,27 @@ pub fn for_keys(keys: &str) -> Option<&'static Command> {
 }
 
 /// Keys the system owns; rebinding to these would fight macOS.
-const RESERVED: &[&str] = &["cmd+q", "cmd+h", "cmd+w", "cmd+alt+h"];
+const RESERVED: &[&str] = &[
+    "cmd+q",
+    "cmd+h",
+    "cmd+w",
+    "cmd+alt+h",
+    "cmd+c",
+    "cmd+v",
+    "cmd+x",
+    "cmd+z",
+    "cmd+shift+z",
+    "cmd+a",
+    "cmd+m",
+    "cmd+,",
+];
+
+/// The menu bar can only dispatch combinations whose modifiers include cmd or ctrl.
+fn has_cmd_or_ctrl(keys: &str) -> bool {
+    let mut parts: Vec<&str> = keys.split('+').collect();
+    parts.pop();
+    parts.iter().any(|p| *p == "cmd" || *p == "ctrl")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RebindError {
@@ -447,14 +467,23 @@ impl Keymap {
     pub fn from_json(json: &str) -> Keymap {
         let raw: std::collections::BTreeMap<String, Vec<String>> =
             serde_json::from_str(json).unwrap_or_default();
-        let overrides = raw
-            .into_iter()
-            .filter(|(id, _)| find(id).is_some())
-            .filter_map(|(id, keys)| {
-                let keys: Option<Vec<String>> = keys.iter().map(|k| normalize_keys(k)).collect();
-                Some((id, keys?))
-            })
-            .collect();
+        let mut overrides = std::collections::BTreeMap::new();
+        let mut used = std::collections::HashSet::new();
+        for (id, keys) in raw {
+            if find(&id).is_none() {
+                continue;
+            }
+            let keys: Option<Vec<String>> = keys.iter().map(|k| normalize_keys(k)).collect();
+            let Some(keys) = keys else { continue };
+            if keys
+                .iter()
+                .any(|k| RESERVED.contains(&k.as_str()) || !has_cmd_or_ctrl(k) || used.contains(k))
+            {
+                continue;
+            }
+            used.extend(keys.iter().cloned());
+            overrides.insert(id, keys);
+        }
         Keymap { overrides }
     }
 
@@ -486,6 +515,9 @@ impl Keymap {
     pub fn rebind(&mut self, id: &str, keys: &str) -> Result<(), RebindError> {
         let cmd = find(id).ok_or(RebindError::UnknownCommand)?;
         let keys = normalize_keys(keys).ok_or(RebindError::BadKeys)?;
+        if !has_cmd_or_ctrl(&keys) {
+            return Err(RebindError::BadKeys);
+        }
         if RESERVED.contains(&keys.as_str()) {
             return Err(RebindError::Reserved);
         }
@@ -592,6 +624,9 @@ mod tests {
         assert!(m.rebind("go.shorts", "cmd+1").is_ok());
         assert_eq!(m.rebind("go.shorts", "cmd+q"), Err(RebindError::Reserved));
         assert_eq!(m.rebind("go.shorts", "bogus+x"), Err(RebindError::BadKeys));
+        assert_eq!(m.rebind("go.shorts", "k"), Err(RebindError::BadKeys));
+        assert_eq!(m.rebind("go.shorts", "shift+k"), Err(RebindError::BadKeys));
+        assert_eq!(m.rebind("go.shorts", "cmd+c"), Err(RebindError::Reserved));
         assert_eq!(m.rebind("nope", "cmd+9"), Err(RebindError::UnknownCommand));
         m.reset("go.home");
         assert_eq!(

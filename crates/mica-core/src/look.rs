@@ -3,6 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::commands::Keymap;
 use crate::settings::{Settings, clamp_value, default_value};
 use crate::spec::{Pane, SPECS};
 
@@ -53,7 +54,13 @@ pub fn import(s: &Settings, file: &Value) -> Result<usize, LookError> {
     let allowed = keys();
     let mut n = 0;
     for (k, v) in map {
-        if allowed.contains(&k.as_str()) && clamp_value(k, v).is_some() && s.set_raw(k, v.clone()) {
+        let v = if k == SHORTCUTS {
+            let Some(raw) = v.as_str() else { continue };
+            json!(Keymap::from_json(raw).to_json())
+        } else {
+            v.clone()
+        };
+        if allowed.contains(&k.as_str()) && clamp_value(k, &v).is_some() && s.set_raw(k, v) {
             n += 1;
         }
     }
@@ -124,6 +131,25 @@ mod tests {
         assert_eq!(s.get_raw("accent"), Some(json!("teal")));
         assert_eq!(s.get_raw("theme"), Some(json!("cinema")));
         assert_eq!(s.get_raw("history_paused"), Some(json!(false)));
+    }
+
+    #[test]
+    fn hostile_shortcut_overrides_are_sanitised_on_import() {
+        let s = settings();
+        let hostile = r#"{"go.home":["cmd+q"],"nope.x":["cmd+8"],"go.shorts":["a"],
+            "go.history":["cmd+9"],"go.downloads":["cmd+9"],"go.subscriptions":["cmd+shift+9"]}"#;
+        let file = json!({"format":FORMAT,"version":1,"settings":{"shortcut_overrides":hostile}});
+        import(&s, &file).expect("imports");
+        let stored = s.get_raw("shortcut_overrides").expect("stored");
+        let km = Keymap::from_json(stored.as_str().expect("string"));
+        assert_eq!(km.to_json(), stored.as_str().unwrap());
+        assert!(!stored.as_str().unwrap().contains("cmd+q"));
+        assert!(!stored.as_str().unwrap().contains("nope.x"));
+        assert!(!stored.as_str().unwrap().contains(r#""a""#));
+        let nines = stored.as_str().unwrap().matches("cmd+9").count();
+        assert!(nines <= 1, "duplicate key kept once at most");
+        let bad = json!({"format":FORMAT,"version":1,"settings":{"shortcut_overrides":42}});
+        import(&s, &bad).expect("imports");
     }
 
     #[test]
