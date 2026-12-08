@@ -7,6 +7,7 @@
 //! yt-dlp is Unlicense; no code is copied, only the public client constants.
 
 use crate::error::YtError;
+use crate::feed::{Feed, stream_feed};
 use percent_encoding::percent_decode_str;
 use reqwest::Url;
 use serde::{Deserialize, Deserializer};
@@ -440,7 +441,7 @@ struct RawCaption {
 }
 
 /// Category only: serde messages can quote the offending input.
-fn category(e: &serde_json::Error) -> &'static str {
+pub(crate) fn category(e: &serde_json::Error) -> &'static str {
     match e.classify() {
         serde_json::error::Category::Io => "io",
         serde_json::error::Category::Syntax => "syntax",
@@ -1004,13 +1005,43 @@ impl Innertube {
     /// POST `browse`, `next` or `search` through the plain WEB client (no PO token needed
     /// for these) and return the parsed body. Learns the visitor id like `player` does.
     pub async fn web_json(&self, endpoint: Endpoint, body: Value) -> Result<Value, YtError> {
-        let ep = endpoint.path();
         let visitor = self.visitor_data();
-        let raw = self
-            .call_capped(ep, "web", visitor.as_deref(), body, FEED_CAP)
+        let v: Value = self
+            .web_parsed(endpoint, body, visitor.as_deref(), |raw| {
+                serde_json::from_slice(raw)
+            })
             .await?;
-        // Parse off the async workers, and free the raw body as soon as the tree exists.
-        let v: Value = tokio::task::spawn_blocking(move || serde_json::from_slice(&raw))
+        self.learn_visitor(
+            visitor.as_deref(),
+            v["responseContext"]["visitorData"].as_str(),
+        );
+        Ok(v)
+    }
+
+    /// [`web_json`](Self::web_json) and [`parse_feed`](crate::feed::parse_feed) in one
+    /// pass, without a `Value` tree of the whole body (review O-4). For the large list
+    /// responses: Home topics, search, playlists.
+    pub async fn web_feed(&self, endpoint: Endpoint, body: Value) -> Result<Feed, YtError> {
+        let visitor = self.visitor_data();
+        let (feed, vd) = self
+            .web_parsed(endpoint, body, visitor.as_deref(), stream_feed)
+            .await?;
+        self.learn_visitor(visitor.as_deref(), vd.as_deref());
+        Ok(feed)
+    }
+
+    /// POST through the WEB client and run `parse` on the body off the async workers; the
+    /// raw body is freed as soon as `parse` returns.
+    async fn web_parsed<T: Send + 'static>(
+        &self,
+        endpoint: Endpoint,
+        body: Value,
+        visitor: Option<&str>,
+        parse: fn(&[u8]) -> Result<T, serde_json::Error>,
+    ) -> Result<T, YtError> {
+        let ep = endpoint.path();
+        let raw = self.call_capped(ep, "web", visitor, body, FEED_CAP).await?;
+        tokio::task::spawn_blocking(move || parse(&raw))
             .await
             .map_err(|e| {
                 let what = if e.is_panic() {
@@ -1020,12 +1051,7 @@ impl Innertube {
                 };
                 YtError::Parse(format!("{ep} response: parser task {what}"))
             })?
-            .map_err(|e| YtError::Parse(format!("{ep} response: {}", category(&e))))?;
-        self.learn_visitor(
-            visitor.as_deref(),
-            v["responseContext"]["visitorData"].as_str(),
-        );
-        Ok(v)
+            .map_err(|e| YtError::Parse(format!("{ep} response: {}", category(&e))))
     }
 
     /// Search through the plain WEB client (no PO token needed, verified 2026-12-06; the

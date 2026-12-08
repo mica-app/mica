@@ -1,0 +1,162 @@
+//! `cargo run -p mica-yt --example memprobe -- <empty|search|home> [--tree] [saved dir]`
+//! The app's feed data path without the window, for memory measurement: the same tokio
+//! runtime shape as mica-app, the five Home topic channels fetched one after another (or
+//! one search), only the items kept, then `malloc_zone_pressure_relief` after 2 s like the
+//! app. It prints its pid and idles, so `footprint`, `heap -s` and `vmmap -summary` can be
+//! taken at 60 s. `--tree` uses the old path (`web_json` and a `Value` tree) for
+//! comparison. With a saved dir (`dump` output: `t1..t5/browse.json`, `s/search.json`) the
+//! bodies are read from disk instead of the network, so runs are repeatable.
+
+use mica_yt::feed::{Feed, VideoItem, parse_feed, parse_feed_bytes};
+use mica_yt::{Endpoint, Innertube, YtError};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const TOPICS: [&str; 5] = [
+    "UC-9-kyTW8ZkZNDHQJ6FgpwQ",
+    "UCOpNcN46UbXVtpKMrmU4Abg",
+    "UCYfdidRxbB8Qhf0Nx7ioOYw",
+    "UCEgdi0XIXXZ-qJOFPf4JSKw",
+    "UC4R8DWoMoI7CAwX8_LjQHig",
+];
+
+struct Source {
+    yt: Innertube,
+    saved: Option<PathBuf>,
+    tree: bool,
+}
+
+impl Source {
+    async fn feed(&self, ep: Endpoint, body: Value, file: &str) -> Result<Feed, YtError> {
+        if let Some(dir) = &self.saved {
+            let raw = read(&dir.join(file))?;
+            let tree = self.tree;
+            return tokio::task::spawn_blocking(move || {
+                if tree {
+                    serde_json::from_slice::<Value>(&raw)
+                        .map(|v| parse_feed(&v))
+                        .map_err(|e| YtError::Parse(e.to_string()))
+                } else {
+                    parse_feed_bytes(&raw)
+                }
+            })
+            .await
+            .map_err(|e| YtError::Parse(e.to_string()))?;
+        }
+        if self.tree {
+            Ok(parse_feed(&self.yt.web_json(ep, body).await?))
+        } else {
+            self.yt.web_feed(ep, body).await
+        }
+    }
+}
+
+fn read(p: &Path) -> Result<Vec<u8>, YtError> {
+    std::fs::read(p).map_err(|e| YtError::Parse(format!("{}: {e}", p.display())))
+}
+
+/// mica-app's `data::interleave`.
+fn interleave(feeds: Vec<Vec<VideoItem>>) -> Vec<VideoItem> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let longest = feeds.iter().map(Vec::len).max().unwrap_or(0);
+    for i in 0..longest {
+        for f in &feeds {
+            if let Some(v) = f.get(i)
+                && seen.insert(v.id.clone())
+            {
+                out.push(v.clone());
+            }
+        }
+    }
+    out
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next().unwrap_or_default();
+    let (mut tree, mut saved) = (false, None);
+    for a in args {
+        if a == "--tree" {
+            tree = true;
+        } else {
+            saved = Some(PathBuf::from(a));
+        }
+    }
+    // `check <saved dir>`: both parsers agree on live responses (the fixtures are scrubbed).
+    if mode == "check" {
+        let dir = saved.ok_or("check needs a saved dir")?;
+        for f in ["t1", "t2", "t3", "t4", "t5"]
+            .map(|t| format!("{t}/browse.json"))
+            .into_iter()
+            .chain(["s/search.json".into()])
+        {
+            let raw = read(&dir.join(&f))?;
+            let streamed = parse_feed_bytes(&raw)?;
+            let tree = parse_feed(&serde_json::from_slice(&raw)?);
+            let same = streamed == tree;
+            println!("{f}: {} videos, same: {same}", streamed.videos.len());
+            if !same {
+                return Err(format!("{f}: parsers disagree").into());
+            }
+        }
+        return Ok(());
+    }
+    // mica-app's runtime (plan §3).
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(2)
+        .thread_stack_size(256 * 1024)
+        .enable_all()
+        .build()?;
+    println!("pid {}", std::process::id());
+    let src: &'static Source = Box::leak(Box::new(Source {
+        yt: Innertube::new()?,
+        saved,
+        tree,
+    }));
+    let items: Vec<VideoItem> = rt.block_on(async {
+        match mode.as_str() {
+            "empty" => Ok(vec![]),
+            "search" => src
+                .feed(
+                    Endpoint::Search,
+                    json!({ "query": "lofi" }),
+                    "s/search.json",
+                )
+                .await
+                .map(|f| f.videos),
+            "home" => {
+                let mut feeds = vec![];
+                for (i, id) in TOPICS.iter().enumerate() {
+                    let f = src
+                        .feed(
+                            Endpoint::Browse,
+                            json!({ "browseId": id }),
+                            &format!("t{}/browse.json", i + 1),
+                        )
+                        .await?;
+                    feeds.push(f.videos);
+                }
+                Ok(interleave(feeds))
+            }
+            _ => Err(YtError::InvalidInput("mode is empty, search or home")),
+        }
+    })?;
+    println!("{} items", items.len());
+    rt.block_on(async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let _ = tokio::task::spawn_blocking(|| {
+            unsafe extern "C" {
+                fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+            }
+            // SAFETY: a null zone means every zone; goal 0 means as much as possible.
+            unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
+        })
+        .await;
+    });
+    std::thread::sleep(Duration::from_secs(3600));
+    drop(items);
+    Ok(())
+}

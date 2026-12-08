@@ -1,7 +1,9 @@
 //! Feed parsers against WEB responses recorded on 2026-12-06 and scrubbed with
 //! `fixtures/yt/scrub.py` (no visitor ids, tracking data, signed URLs or real tokens).
 
-use mica_yt::feed::{Feed, parse_channel, parse_comments, parse_feed, parse_watch};
+use mica_yt::feed::{
+    Feed, parse_channel, parse_comments, parse_feed, parse_feed_bytes, parse_watch,
+};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -255,4 +257,49 @@ fn nesting_limit_of_serde_json_bounds_the_parsers() {
     assert_eq!(parse_feed(&deep), Feed::default());
     assert!(parse_comments(&deep).comments.is_empty());
     assert!(serde_json::from_str::<Value>(&nest(129)).is_err());
+}
+
+fn bytes(name: &str) -> Vec<u8> {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/yt")
+        .join(name);
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The streaming parser finds what the tree parser finds, in the same order.
+#[test]
+fn streamed_feed_matches_the_tree_parser() {
+    for name in [
+        "browse_topic_news.json",
+        "browse_channel_videos.json",
+        "search_web.json",
+        "search_web_full.json",
+        "search_shorts.json",
+        "next_watch.json",
+    ] {
+        let streamed = parse_feed_bytes(&bytes(name)).unwrap();
+        assert_eq!(streamed, parse_feed(&json(name)), "{name}");
+    }
+    let cont = |t: &str| json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": t}}}});
+    for v in [
+        json!({}),
+        json!([]),
+        json!(null),
+        json!([{}, {"videoRenderer": {}}, {"lockupViewModel": {}}]),
+        json!({"a": [renderer("aaaaaaaaaaa")], "b": [renderer("bbbbbbbbbbb"), renderer("aaaaaaaaaaa")]}),
+        json!({"a": {"inner": [cont("TOKEN_inner"), renderer("bbbbbbbbbbb")]}, "z": [renderer("aaaaaaaaaaa"), cont("TOKEN_real")]}),
+        json!({"z": [renderer("aaaaaaaaaaa"), cont("TOKEN_real")], "a": [[renderer("bbbbbbbbbbb"), cont("TOKEN_inner")]]}),
+    ] {
+        let streamed = parse_feed_bytes(v.to_string().as_bytes()).unwrap();
+        assert_eq!(streamed, parse_feed(&v), "{v}");
+    }
+}
+
+#[test]
+fn streamed_feed_rejects_bad_json_and_deep_nesting() {
+    let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+    assert_eq!(parse_feed_bytes(nest(127).as_bytes()), Ok(Feed::default()));
+    assert!(parse_feed_bytes(nest(129).as_bytes()).is_err());
+    assert!(parse_feed_bytes(b"{\"contents\": [").is_err());
+    assert!(parse_feed_bytes(b"").is_err());
 }

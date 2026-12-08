@@ -488,7 +488,196 @@ pub fn parse_feed(v: &Value) -> Feed {
 pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
     let mut f = Feed::default();
     collect(v, &mut f, thumb_w);
-    // First occurrence wins, across videos then shorts; ids are looked up, not cloned.
+    dedupe(f)
+}
+
+/// [`parse_feed`] straight from a response body, without building a `Value` tree for it
+/// (review O-4): only one item renderer at a time is materialised, so parsing a 2 MB body
+/// leaves no freed tree nodes scattered between the kept items.
+pub fn parse_feed_bytes(body: &[u8]) -> Result<Feed, crate::YtError> {
+    stream_feed(body)
+        .map(|(f, _)| f)
+        .map_err(|e| crate::YtError::Parse(format!("feed: {}", crate::innertube::category(&e))))
+}
+
+/// The feed and `responseContext.visitorData` of a body. Keys are visited in document
+/// order, where [`collect`] visits them sorted; item lists are arrays, so their order is
+/// the same.
+pub(crate) fn stream_feed(body: &[u8]) -> Result<(Feed, Option<String>), serde_json::Error> {
+    let mut st = Stream {
+        feed: Feed::default(),
+        visitor: None,
+    };
+    serde::de::DeserializeSeed::deserialize(
+        Node {
+            st: &mut st,
+            top: true,
+        },
+        &mut serde_json::Deserializer::from_slice(body),
+    )?;
+    Ok((dedupe(st.feed), st.visitor))
+}
+
+struct Stream {
+    feed: Feed,
+    visitor: Option<String>,
+}
+
+/// One JSON value of the walk. Yields the next-page token when the value is an object
+/// holding a `continuationItemRenderer`, so an array can keep its last item's token.
+struct Node<'s> {
+    st: &'s mut Stream,
+    top: bool,
+}
+
+/// The keys [`collect`] treats specially, read without allocating.
+enum Key {
+    Video,
+    Lockup,
+    ShortLockup,
+    Reel,
+    Channel,
+    Continuation,
+    Skip,
+    ResponseContext,
+    Other,
+}
+
+struct KeySeed;
+
+impl<'de> serde::de::DeserializeSeed<'de> for KeySeed {
+    type Value = Key;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Key, D::Error> {
+        d.deserialize_str(self)
+    }
+}
+
+impl serde::de::Visitor<'_> for KeySeed {
+    type Value = Key;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an object key")
+    }
+    fn visit_str<E>(self, k: &str) -> Result<Key, E> {
+        Ok(match k {
+            "videoRenderer"
+            | "compactVideoRenderer"
+            | "gridVideoRenderer"
+            | "playlistVideoRenderer" => Key::Video,
+            "lockupViewModel" => Key::Lockup,
+            "shortsLockupViewModel" => Key::ShortLockup,
+            "reelItemRenderer" => Key::Reel,
+            "channelRenderer" => Key::Channel,
+            "continuationItemRenderer" => Key::Continuation,
+            "commentThreadRenderer"
+            | "endScreenVideoRenderer"
+            | "playerOverlays"
+            | "frameworkUpdates"
+            | "topbar" => Key::Skip,
+            "responseContext" => Key::ResponseContext,
+            _ => Key::Other,
+        })
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for Node<'_> {
+    type Value = Option<String>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Option<String>, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Node<'_> {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+        use serde::de::IgnoredAny;
+        let mut token = None;
+        while let Some(k) = m.next_key_seed(KeySeed)? {
+            match k {
+                Key::Video => {
+                    let x: Value = m.next_value()?;
+                    if let Some(id) = x["videoId"].as_str().and_then(video_id) {
+                        let item = video_renderer(&x, id, GRID_THUMB_W);
+                        if item.short {
+                            self.st.feed.shorts.push(item);
+                        } else {
+                            self.st.feed.videos.push(item);
+                        }
+                    }
+                }
+                Key::Lockup => self
+                    .st
+                    .feed
+                    .videos
+                    .extend(lockup(&m.next_value()?, GRID_THUMB_W)),
+                Key::ShortLockup => self.st.feed.shorts.extend(short_lockup(&m.next_value()?)),
+                Key::Reel => self.st.feed.shorts.extend(reel_item(&m.next_value()?)),
+                Key::Channel => self
+                    .st
+                    .feed
+                    .channels
+                    .extend(channel_renderer(&m.next_value()?)),
+                Key::Continuation => token = token_of(&m.next_value()?),
+                Key::ResponseContext if self.top => {
+                    let rc: Value = m.next_value()?;
+                    self.st.visitor = rc["visitorData"].as_str().map(Into::into);
+                }
+                Key::Skip => {
+                    m.next_value::<IgnoredAny>()?;
+                }
+                Key::ResponseContext | Key::Other => {
+                    m.next_value_seed(Node {
+                        st: &mut *self.st,
+                        top: false,
+                    })?;
+                }
+            }
+        }
+        Ok(token)
+    }
+
+    /// As [`list_continuation`]: only the last item's token is the list's next page, and
+    /// it replaces any token from a nested list.
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> {
+        let mut last = None;
+        while let Some(t) = s.next_element_seed(Node {
+            st: &mut *self.st,
+            top: false,
+        })? {
+            last = t;
+        }
+        if last.is_some() {
+            self.st.feed.continuation = last;
+        }
+        Ok(None)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+}
+
+/// First occurrence wins, across videos then shorts.
+fn dedupe(mut f: Feed) -> Feed {
     let mut seen = HashSet::new();
     let keep: Vec<bool> = f
         .videos

@@ -16,3 +16,11 @@ opt-level = "z"
 # FFI boundary into errors instead of crashing Mica (technical plan §17, decided 2026-12-06).
 panic = "unwind"
 strip = true
+
+# Fast builds for memory measurement: release behaviour without fat LTO.
+[profile.measure]
+inherits = "release"
+lto = false
+codegen-units = 16
+opt-level = "s"
+incremental = false
