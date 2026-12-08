@@ -231,6 +231,7 @@ define_class!(
                 {
                     crate::settings::test_open(self.mtm());
                     crate::palette::test_open(self.mtm());
+                    crate::customize::test_open(self.mtm());
                 }
             })
         }
@@ -615,6 +616,11 @@ define_class!(
             })
         }
 
+        #[unsafe(method(showCustomize:))]
+        fn show_customize(&self, _s: Option<&AnyObject>) {
+            guard(|| crate::customize::toggle(self.mtm()))
+        }
+
         #[unsafe(method(laterNote:))]
         fn later_note(&self, sender: Option<&NSButton>) {
             guard(|| {
@@ -996,9 +1002,7 @@ impl Delegate {
         suggest.setAccessibilityRole(Some(unsafe { NSAccessibilityListRole }));
         suggest.setAccessibilityLabel(Some(ns_string!("Search suggestions")));
         let downloads = icon_button(mtm, icons::DOWNLOADS, "Downloads", t, sel!(showDownloads:));
-        // The Customize drawer is milestone B; until then the button says so (no dead buttons).
-        let customize = icon_button(mtm, icons::CUSTOMIZE, "Customize", t, sel!(laterNote:));
-        dim(&customize, "Customize arrives later in this build");
+        let customize = icon_button(mtm, icons::CUSTOMIZE, "Customize", t, sel!(showCustomize:));
         for v in [
             &*menu as &NSView,
             &logo,
