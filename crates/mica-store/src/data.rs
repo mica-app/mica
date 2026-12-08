@@ -7,15 +7,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const WATCH_LATER: &str = "watch_later";
-/// `search_history` keeps this many queries.
 pub const SEARCH_HISTORY_MAX: i64 = 200;
-/// `http_cache` keeps at most this many body bytes.
 pub const HTTP_CACHE_MAX_BYTES: i64 = 20 * 1024 * 1024;
-/// `error_log` keeps this many entries.
 pub const ERROR_LOG_MAX: i64 = 500;
 /// Longest accepted visitor id (§6: real ids are about 440 bytes).
 pub const VISITOR_MAX: usize = 1024;
-const VISITOR_KEY: &str = "visitor_data";
+pub(crate) const VISITOR_KEY: &str = "visitor_data";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelRow {
@@ -74,10 +71,17 @@ pub struct ErrorEntry {
     pub detail: Option<String>,
 }
 
-/// `visitorData` as YouTube's header accepts it (§6): non-empty, at most 1024 visible
-/// ASCII bytes.
+/// `visitorData` as YouTube's header accepts it (§6): visible ASCII only.
 pub fn valid_visitor(v: &str) -> bool {
     !v.is_empty() && v.len() <= VISITOR_MAX && v.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn put_setting_on(c: &Connection, key: &str, json: &str) -> rusqlite::Result<usize> {
+    c.execute(
+        "INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![key, json, now_ms()],
+    )
 }
 
 fn upsert_channel(c: &Connection, ch: &ChannelRow, now: i64) -> rusqlite::Result<()> {
@@ -141,8 +145,6 @@ fn collect<T>(it: impl Iterator<Item = rusqlite::Result<T>>) -> Result<Vec<T>> {
 }
 
 impl Store {
-    // ---- settings and visitor id ----
-
     pub fn setting_rows(&self) -> Result<Vec<(String, String)>> {
         self.read(|c| {
             let mut s = c.prepare("SELECT key, value FROM setting WHERE key != ?1")?;
@@ -153,11 +155,7 @@ impl Store {
     pub fn put_setting(&self, key: &str, json: &str) -> Result<()> {
         let (k, v) = (key.to_owned(), json.to_owned());
         self.write(move |c| {
-            c.execute(
-                "INSERT INTO setting (key, value, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                params![k, v, now_ms()],
-            )?;
+            put_setting_on(c, &k, &v)?;
             Ok(())
         })
     }
@@ -182,8 +180,6 @@ impl Store {
         }
         self.put_setting(VISITOR_KEY, &serde_json::Value::from(v).to_string())
     }
-
-    // ---- channels and subscriptions ----
 
     pub fn subscribe(&self, ch: &ChannelRow, source: &str) -> Result<()> {
         self.subscribe_all(std::slice::from_ref(ch), source)
@@ -261,8 +257,6 @@ impl Store {
         })
     }
 
-    // ---- subscription feed ----
-
     /// Store the latest videos of subscribed channels (from a channel refresh).
     pub fn put_feed(&self, videos: &[VideoRow]) -> Result<()> {
         let vs = videos.to_vec();
@@ -297,15 +291,12 @@ impl Store {
         })
     }
 
-    /// Mark every feed item seen ("all caught up").
     pub fn mark_feed_seen(&self) -> Result<()> {
         self.write(|c| {
             c.execute("UPDATE feed_item SET seen = 1 WHERE seen = 0", [])?;
             Ok(())
         })
     }
-
-    // ---- history ----
 
     pub fn add_history(&self, v: &VideoRow, seconds_watched: f64) -> Result<()> {
         let v = v.clone();
@@ -330,6 +321,7 @@ impl Store {
     pub fn search_history_entries(&self, query: &str, limit: i64) -> Result<Vec<HistoryRow>> {
         let q: Vec<String> = query
             .split_whitespace()
+            .filter(|w| w.chars().any(char::is_alphanumeric))
             .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
             .collect();
         if q.is_empty() {
@@ -367,18 +359,19 @@ impl Store {
         })
     }
 
-    /// Tombstone one entry, or all of them.
+    /// Delete one entry, or all of them. The row stays as a tombstone for sync, but its
+    /// title and channel are blanked, which also removes them from the search index and
+    /// from exports.
     pub fn delete_history(&self, id: Option<i64>) -> Result<()> {
         self.write(move |c| {
             c.execute(
-                "UPDATE history SET deleted = 1, updated_at = ?1 WHERE deleted = 0 AND (?2 IS NULL OR id = ?2)",
+                "UPDATE history SET deleted = 1, title = '', channel = '', updated_at = ?1
+                 WHERE deleted = 0 AND (?2 IS NULL OR id = ?2)",
                 params![now_ms(), id],
             )?;
             Ok(())
         })
     }
-
-    // ---- playlists and Watch later ----
 
     pub fn create_playlist(&self, title: &str) -> Result<String> {
         let title = title.trim().to_owned();
@@ -506,8 +499,6 @@ impl Store {
         })
     }
 
-    // ---- blocking and hiding ----
-
     pub fn block_channel(&self, ch: &ChannelRow, blocked: bool) -> Result<()> {
         let ch = ch.clone();
         self.write(move |c| {
@@ -559,8 +550,6 @@ impl Store {
         })
     }
 
-    // ---- search history ----
-
     pub fn record_search(&self, query: &str) -> Result<()> {
         let q = query.trim().to_owned();
         if q.is_empty() {
@@ -609,8 +598,6 @@ impl Store {
         })
     }
 
-    // ---- HTTP cache ----
-
     fn url_hash(url: &str) -> String {
         Sha256::digest(url.as_bytes())
             .iter()
@@ -618,7 +605,7 @@ impl Store {
             .collect()
     }
 
-    /// Store a small response body, then evict the oldest entries past 20 MB.
+    /// Store a small response body, then evict the oldest entries past the cap.
     pub fn cache_put(&self, url: &str, body: &[u8], etag: Option<&str>, ttl_ms: i64) -> Result<()> {
         if body.len() as i64 > HTTP_CACHE_MAX_BYTES {
             return Err(StoreError::InvalidInput("cache body over the cache size"));
@@ -663,7 +650,8 @@ impl Store {
         })
     }
 
-    pub fn cache_bytes(&self) -> Result<i64> {
+    #[cfg(test)]
+    fn cache_bytes(&self) -> Result<i64> {
         self.read(|c| {
             Ok(c.query_row(
                 "SELECT coalesce(sum(length(body)), 0) FROM http_cache",
@@ -672,8 +660,6 @@ impl Store {
             )?)
         })
     }
-
-    // ---- error log ----
 
     pub fn log_error(&self, e: ErrorEntry) -> Result<()> {
         self.write(move |c| {
@@ -689,7 +675,6 @@ impl Store {
         })
     }
 
-    /// Newest first.
     pub fn errors(&self) -> Result<Vec<ErrorEntry>> {
         self.read(|c| {
             let mut s = c.prepare(
@@ -708,34 +693,25 @@ impl Store {
     }
 }
 
-/// Settings persistence over the `setting` table. A failed save keeps the in-memory
-/// value and is written to the error log (the setting reverts on the next launch).
+/// Settings persistence over the `setting` table. Saves are queued without waiting, so
+/// `Settings::set` never blocks the main thread; a failed save is logged to `error_log`
+/// and the setting reverts on the next launch.
 pub struct StoreSettings(pub std::sync::Arc<Store>);
 
 impl mica_core::SettingsBackend for StoreSettings {
     fn load(&self) -> Vec<(String, String)> {
         self.0.setting_rows().unwrap_or_else(|e| {
-            let _ = self.0.log_error(ErrorEntry {
-                at: now_ms(),
-                kind: "settings_load".into(),
-                route: None,
-                video_id: None,
-                detail: Some(e.to_string()),
-            });
+            eprintln!("mica-store: settings could not be read, using defaults: {e}");
             vec![]
         })
     }
 
     fn save(&self, key: &str, json: &str) {
-        if let Err(e) = self.0.put_setting(key, json) {
-            let _ = self.0.log_error(ErrorEntry {
-                at: now_ms(),
-                kind: "settings_save".into(),
-                route: None,
-                video_id: None,
-                detail: Some(format!("{key}: {e}")),
-            });
-        }
+        let (k, v) = (key.to_owned(), json.to_owned());
+        self.0.write_detached("settings_save", move |c| {
+            put_setting_on(c, &k, &v)?;
+            Ok(())
+        });
     }
 }
 
