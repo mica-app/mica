@@ -2,11 +2,11 @@
 //! shortcut: no SQLite cache yet (plan §5 `http_cache`, review W-6); swap in the store's
 //! cached browse when mica-store lands.
 
-use mica_yt::YtError;
 use mica_yt::feed::{
     ChannelPage, CommentPage, Feed, VideoItem, WatchPage, parse_channel, parse_comments,
     parse_feed, parse_watch,
 };
+use mica_yt::{Endpoint, YtError};
 use serde_json::json;
 
 /// Home without subscriptions: YouTube's topic channels (plan §6, review W-6).
@@ -28,7 +28,7 @@ fn client() -> Result<&'static mica_yt::Extractor, YtError> {
 pub async fn topic(channel_id: &str) -> Result<Feed, YtError> {
     let v = client()?
         .yt
-        .web_json("browse", json!({ "browseId": channel_id }))
+        .web_json(Endpoint::Browse, json!({ "browseId": channel_id }))
         .await?;
     Ok(parse_feed(&v))
 }
@@ -36,7 +36,7 @@ pub async fn topic(channel_id: &str) -> Result<Feed, YtError> {
 pub async fn search(q: &str) -> Result<Feed, YtError> {
     let v = client()?
         .yt
-        .web_json("search", json!({ "query": q }))
+        .web_json(Endpoint::Search, json!({ "query": q }))
         .await?;
     Ok(parse_feed(&v))
 }
@@ -44,11 +44,16 @@ pub async fn search(q: &str) -> Result<Feed, YtError> {
 pub async fn channel(id: &str) -> Result<ChannelPage, YtError> {
     let yt = &client()?.yt;
     let v = yt
-        .web_json("browse", json!({ "browseId": id, "params": VIDEOS_TAB }))
+        .web_json(
+            Endpoint::Browse,
+            json!({ "browseId": id, "params": VIDEOS_TAB }),
+        )
         .await?;
     let page = parse_channel(id, &v);
     if page.feed.videos.is_empty() {
-        let v = yt.web_json("browse", json!({ "browseId": id })).await?;
+        let v = yt
+            .web_json(Endpoint::Browse, json!({ "browseId": id }))
+            .await?;
         return Ok(parse_channel(id, &v));
     }
     Ok(page)
@@ -57,7 +62,7 @@ pub async fn channel(id: &str) -> Result<ChannelPage, YtError> {
 pub async fn watch(id: &str) -> Result<WatchPage, YtError> {
     let v = client()?
         .yt
-        .web_json("next", json!({ "videoId": id }))
+        .web_json(Endpoint::Next, json!({ "videoId": id }))
         .await?;
     Ok(parse_watch(id, &v))
 }
@@ -65,7 +70,7 @@ pub async fn watch(id: &str) -> Result<WatchPage, YtError> {
 pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
     let v = client()?
         .yt
-        .web_json("next", json!({ "continuation": token }))
+        .web_json(Endpoint::Next, json!({ "continuation": token }))
         .await?;
     Ok(parse_comments(&v))
 }
