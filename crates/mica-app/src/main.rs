@@ -1,6 +1,7 @@
 //! Mica — the AppKit binary. See docs/technical-plan.md §3–4.
 
 mod channel;
+mod customize;
 mod data;
 mod fonts;
 mod icons;
