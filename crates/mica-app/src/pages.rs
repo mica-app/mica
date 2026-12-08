@@ -4,6 +4,7 @@
 
 use mica_store::{HistoryRow, PlaylistRow, VideoRow, WATCH_LATER};
 use mica_yt::feed::VideoItem;
+use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, sel};
 use objc2_app_kit::*;
 use objc2_foundation::NSString;
@@ -70,20 +71,93 @@ fn clock(s: i64) -> String {
     }
 }
 
+pub(crate) const HEAD_H: f64 = 72.0;
+
+/// Sidebar pages with a title row and buttons above their grid.
+pub(crate) fn has_head(side_index: usize) -> bool {
+    matches!(
+        crate::ui::SIDE[side_index],
+        crate::ui::Side::Item("History" | "Subscriptions", ..)
+    )
+}
+
+/// Ask before clearing history; it cannot be undone.
+pub(crate) fn confirm_clear_history(mtm: objc2::MainThreadMarker) -> bool {
+    let a = NSAlert::new(mtm);
+    a.setMessageText(&NSString::from_str("Clear all watch history?"));
+    a.setInformativeText(&NSString::from_str(
+        "This removes every video from History on this Mac. It can't be undone.",
+    ));
+    a.addButtonWithTitle(&NSString::from_str("Clear history"));
+    a.addButtonWithTitle(&NSString::from_str("Cancel"));
+    a.runModal() == NSAlertFirstButtonReturn
+}
+
 impl Delegate {
+    /// Title row for History and Subscriptions: Title 2 and the screen's buttons.
+    fn fill_page_head(&self, title: &str, buttons: &[Retained<NSButton>]) {
+        let mtm = self.mtm();
+        let head = self.views().head.clone();
+        crate::channel::clear_head(&head);
+        let t = label(mtm, title, 24.0, true, pal().ink);
+        t.setFrame(rect(PAD, 20.0, 300.0, 32.0));
+        head.addSubview(&t);
+        let mut x = PAD + 300.0;
+        for b in buttons {
+            let w = b.attributedTitle().size().width.ceil() + 32.0;
+            b.setFrame(rect(x, 18.0, w, 36.0));
+            head.addSubview(b);
+            x += w + 8.0;
+        }
+    }
+
     /// Sidebar destinations other than Home and Explore. Returns false for the ones
     /// this module does not build.
     pub(crate) fn show_library(&self, name: &str) -> bool {
         match name {
-            "History" => self.load_store("Videos you open appear here.", |s| {
-                Ok(s.history(200)?.iter().map(item_from_history).collect())
-            }),
+            "History" => {
+                let paused = state::get::<mica_core::settings::HistoryPaused>();
+                let t = self.target();
+                let mtm = self.mtm();
+                let pause = pill_button(
+                    mtm,
+                    if paused {
+                        "Turn history on"
+                    } else {
+                        "Pause history"
+                    },
+                    t,
+                    sel!(toggleHistoryPause:),
+                    false,
+                );
+                let clear = pill_button(mtm, "Clear history", t, sel!(clearHistory:), false);
+                self.fill_page_head("History", &[pause, clear]);
+                self.load_store(
+                    if paused {
+                        "History is paused: videos you open are not saved."
+                    } else {
+                        "Videos you open appear here."
+                    },
+                    |s| Ok(s.history(200)?.iter().map(item_from_history).collect()),
+                )
+            }
             "Watch later" => self.load_playlist(
                 WATCH_LATER.into(),
                 "Save videos from their page to watch them later.",
             ),
             "Playlists" => self.load_playlists(),
-            "Subscriptions" => self.load_subscriptions(),
+            "Subscriptions" => {
+                let import = pill_button(
+                    self.mtm(),
+                    "Import from Google Takeout",
+                    self.target(),
+                    sel!(laterNote:),
+                    false,
+                );
+                crate::ui::dim(&import, "Importing subscriptions arrives soon");
+                self.fill_page_head("Subscriptions", &[import]);
+                self.load_subscriptions()
+            }
             "Shorts" => {
                 self.load_grid_with("No Shorts right now.", async {
                     crate::data::search("#shorts").await.map(|f| {

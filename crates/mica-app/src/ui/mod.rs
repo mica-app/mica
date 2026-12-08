@@ -533,6 +533,34 @@ define_class!(
             })
         }
 
+        #[unsafe(method(toggleHistoryPause:))]
+        fn toggle_history_pause(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                use mica_core::settings::HistoryPaused;
+                let on = !state::get::<HistoryPaused>();
+                state::settings().set::<HistoryPaused>(on);
+                self.toast(if on { "History paused" } else { "History on" });
+                let r = self.ivars().route.borrow().clone();
+                self.show(r);
+            })
+        }
+
+        #[unsafe(method(clearHistory:))]
+        fn clear_history(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                if crate::pages::confirm_clear_history(self.mtm()) {
+                    state::with_store(
+                        |s| s.delete_history(None),
+                        |d, r| {
+                            d.toast(if r.is_some() { "History cleared" } else { "Couldn't clear history. Try again." });
+                            let route = d.ivars().route.borrow().clone();
+                            d.show(route);
+                        },
+                    );
+                }
+            })
+        }
+
         #[unsafe(method(laterNote:))]
         fn later_note(&self, sender: Option<&NSButton>) {
             guard(|| {
@@ -1169,6 +1197,7 @@ impl Delegate {
         let above = match route {
             Route::Home | Route::Search(_) => CHIP_BAR_H,
             Route::Channel(_) => crate::channel::head_height(&v.head, cw),
+            Route::Page(i) if crate::pages::has_head(i) => crate::pages::HEAD_H,
             _ => 0.0,
         };
         for (bar, chips) in [(&v.chip_bar, &v.chips), (&v.filters, &v.filter_chips)] {
@@ -1181,7 +1210,9 @@ impl Delegate {
             }
         }
         v.head.setFrame(rect(sw, TOP_BAR, cw, above));
-        crate::channel::layout_head(&v.head, cw);
+        if matches!(route, Route::Channel(_)) {
+            crate::channel::layout_head(&v.head, cw);
+        }
         let ch = h - TOP_BAR - above;
         v.scroll.setFrame(rect(sw, TOP_BAR + above, cw, ch));
         v.layout.invalidateLayout();
@@ -1370,7 +1401,11 @@ impl Delegate {
         self.purge_images();
         v.chip_bar.setHidden(!matches!(route, Route::Home));
         v.filters.setHidden(!matches!(route, Route::Search(_)));
-        v.head.setHidden(!matches!(route, Route::Channel(_)));
+        v.head.setHidden(!match &route {
+            Route::Channel(_) => true,
+            Route::Page(i) => crate::pages::has_head(*i),
+            _ => false,
+        });
         v.scroll.setHidden(false);
         if !matches!(route, Route::Search(_)) {
             v.field.setStringValue(ns_string!(""));
