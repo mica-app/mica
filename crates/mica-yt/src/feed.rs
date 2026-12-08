@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct VideoItem {
@@ -196,7 +197,9 @@ fn absolute(u: &str) -> String {
     }
 }
 
-/// First value of `key` anywhere under `v` (depth-first, document order).
+/// First value of `key` anywhere under `v`: depth-first, array elements in order, object
+/// keys alphabetically (`serde_json` maps are sorted, so this is deterministic but not the
+/// order of the response text).
 fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     match v {
         Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|x| find(x, key))),
@@ -205,7 +208,7 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
-/// First channel id (`UC…`) of a `browseEndpoint` under `v`.
+/// First channel id (`UC…`) of a `browseEndpoint` under `v`, in the order of [`find`].
 fn channel_id_in(v: &Value) -> Option<String> {
     match v {
         Value::Object(m) => m
@@ -403,6 +406,12 @@ fn token_of(c: &Value) -> Option<String> {
         .map(Into::into)
 }
 
+/// The next-page token of a list: its last item, when that is a `continuationItemRenderer`.
+/// Selecting by position (not by object key order) keeps nested lists from clobbering it.
+fn list_continuation(a: &[Value]) -> Option<String> {
+    token_of(a.last()?.get("continuationItemRenderer")?)
+}
+
 /// Collect every known item under `v` into a feed. Comment threads and end screens are
 /// skipped: their continuations are not the list's next page.
 pub fn parse_feed(v: &Value) -> Feed {
@@ -413,7 +422,7 @@ pub fn parse_feed(v: &Value) -> Feed {
 pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
     let mut f = Feed::default();
     collect(v, &mut f, thumb_w);
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     f.videos.retain(|x| seen.insert(x.id.clone()));
     f.shorts.retain(|x| seen.insert(x.id.clone()));
     f
@@ -441,12 +450,8 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                     "shortsLockupViewModel" => f.shorts.extend(short_lockup(x)),
                     "reelItemRenderer" => f.shorts.extend(reel_item(x)),
                     "channelRenderer" => f.channels.extend(channel_renderer(x)),
-                    "continuationItemRenderer" => {
-                        if let Some(t) = token_of(x) {
-                            f.continuation = Some(t);
-                        }
-                    }
                     "commentThreadRenderer"
+                    | "continuationItemRenderer"
                     | "endScreenVideoRenderer"
                     | "playerOverlays"
                     | "frameworkUpdates"
@@ -455,7 +460,12 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                 }
             }
         }
-        Value::Array(a) => a.iter().for_each(|x| collect(x, f, want)),
+        Value::Array(a) => {
+            a.iter().for_each(|x| collect(x, f, want));
+            if let Some(t) = list_continuation(a) {
+                f.continuation = Some(t);
+            }
+        }
         _ => {}
     }
 }
@@ -545,6 +555,7 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
     }
 }
 
+/// First `itemSectionRenderer` with this `sectionIdentifier`, in the order of [`find`].
 fn find_section<'a>(v: &'a Value, ident: &str) -> Option<&'a Value> {
     match v {
         Value::Object(m) => {
@@ -560,29 +571,43 @@ fn find_section<'a>(v: &'a Value, ident: &str) -> Option<&'a Value> {
     }
 }
 
-/// One page of comments from a `next` continuation response.
+/// One page of comments from a `next` continuation response, in thread order. Payloads
+/// that no thread names (reply pages) follow in the order of the mutations.
 pub fn parse_comments(v: &Value) -> CommentPage {
     let mut page = CommentPage::default();
-    // Thread renderers carry the reply tokens; the text lives in entity payloads.
-    let mut replies = std::collections::HashMap::new();
     let mut threads = vec![];
     walk_comments(v, &mut threads, &mut page);
-    for t in threads {
-        let cvm = &t["commentViewModel"]["commentViewModel"];
-        if let Some(id) = cvm["commentId"].as_str() {
-            replies.insert(
-                id.to_string(),
-                token_of(&t["replies"]["commentRepliesRenderer"]),
-            );
-        }
-    }
     let muts = v["frameworkUpdates"]["entityBatchUpdate"]["mutations"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    for m in muts {
-        let p = &m["payload"]["commentEntityPayload"];
-        let Some(id) = p["properties"]["commentId"].as_str() else {
+    let payloads: HashMap<&str, &Value> = muts
+        .iter()
+        .filter_map(|m| {
+            let p = &m["payload"]["commentEntityPayload"];
+            Some((p["properties"]["commentId"].as_str()?, p))
+        })
+        .collect();
+    // Thread renderers carry the reply tokens and the order; the text lives in payloads.
+    let mut order: Vec<(&str, Option<String>)> = threads
+        .iter()
+        .filter_map(|t| {
+            let id = t["commentViewModel"]["commentViewModel"]["commentId"].as_str()?;
+            Some((id, token_of(&t["replies"]["commentRepliesRenderer"])))
+        })
+        .collect();
+    let in_threads: HashSet<&str> = order.iter().map(|(id, _)| *id).collect();
+    order.extend(
+        muts.iter()
+            .filter_map(|m| {
+                m["payload"]["commentEntityPayload"]["properties"]["commentId"].as_str()
+            })
+            .filter(|id| !in_threads.contains(id))
+            .map(|id| (id, None)),
+    );
+    let mut seen = HashSet::new();
+    for (id, replies_token) in order {
+        let Some(p) = payloads.get(id).filter(|_| seen.insert(id)) else {
             continue;
         };
         let tb = &p["toolbar"];
@@ -607,7 +632,7 @@ pub fn parse_comments(v: &Value) -> CommentPage {
                 .as_str()
                 .filter(|s| !s.is_empty() && *s != "0")
                 .map(Into::into),
-            replies_token: replies.get(id).cloned().flatten(),
+            replies_token,
             hearted: tb["heartState"] == "TOOLBAR_HEART_STATE_HEARTED",
         });
     }
@@ -632,17 +657,17 @@ fn walk_comments<'a>(v: &'a Value, threads: &mut Vec<&'a Value>, page: &mut Comm
                             }
                         }
                     }
-                    "continuationItemRenderer" => {
-                        if let Some(t) = token_of(x) {
-                            page.continuation = Some(t);
-                        }
-                    }
-                    "frameworkUpdates" => {}
+                    "continuationItemRenderer" | "frameworkUpdates" => {}
                     _ => walk_comments(x, threads, page),
                 }
             }
         }
-        Value::Array(a) => a.iter().for_each(|x| walk_comments(x, threads, page)),
+        Value::Array(a) => {
+            a.iter().for_each(|x| walk_comments(x, threads, page));
+            if let Some(t) = list_continuation(a) {
+                page.continuation = Some(t);
+            }
+        }
         _ => {}
     }
 }
@@ -796,6 +821,57 @@ mod tests {
         assert_eq!(short_lockup(&s).unwrap().id, "-ab-cd_ef-g");
         let s = serde_json::json!({"entityId": "x-short"});
         assert!(short_lockup(&s).is_none());
+    }
+
+    fn cont(t: &str) -> Value {
+        serde_json::json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": t}}}})
+    }
+
+    #[test]
+    fn feed_continuation_is_the_last_item_of_the_list() {
+        // "a" sorts before "z" in a sorted map: neither key order may decide.
+        let v = serde_json::json!({
+            "a": [{"x": 1}, cont("TOKEN_next")],
+            "z": {"nested": [cont("TOKEN_inner"), {"x": 2}]},
+        });
+        assert_eq!(parse_feed(&v).continuation.as_deref(), Some("TOKEN_next"));
+        let v = serde_json::json!({"z": [cont("TOKEN_z")], "a": [cont("TOKEN_a")]});
+        // Two lists in distinct keys: the later list in traversal order wins, deterministically.
+        assert_eq!(parse_feed(&v).continuation.as_deref(), Some("TOKEN_z"));
+    }
+
+    #[test]
+    fn comments_follow_thread_order_not_mutation_order() {
+        let thread = |id: &str| serde_json::json!({"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {"commentId": id}}}});
+        let mutation = |id: &str, text: &str| {
+            serde_json::json!({"payload": {"commentEntityPayload": {
+                "properties": {"commentId": id, "content": {"content": text}}}}})
+        };
+        let v = serde_json::json!({
+            "onResponseReceivedEndpoints": [{"reloadContinuationItemsCommand": {"continuationItems": [
+                thread("c1"), thread("c2"), thread("c3"), cont("TOKEN_more"),
+            ]}}],
+            "frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+                mutation("c3", "third"), mutation("c1", "first"), mutation("c2", "second"),
+                mutation("c3", "dup"), mutation("r1", "reply"),
+            ]}},
+        });
+        let p = parse_comments(&v);
+        let got: Vec<(&str, &str)> = p
+            .comments
+            .iter()
+            .map(|c| (c.id.as_str(), c.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("c1", "first"),
+                ("c2", "second"),
+                ("c3", "dup"),
+                ("r1", "reply")
+            ]
+        );
+        assert_eq!(p.continuation.as_deref(), Some("TOKEN_more"));
     }
 
     #[test]
