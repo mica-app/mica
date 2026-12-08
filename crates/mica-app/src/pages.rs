@@ -81,6 +81,52 @@ pub(crate) fn has_head(side_index: usize) -> bool {
     )
 }
 
+/// A file chosen in an open panel, or `None` if the user cancelled.
+pub(crate) fn choose_import_file(mtm: objc2::MainThreadMarker) -> Option<std::path::PathBuf> {
+    let p = NSOpenPanel::openPanel(mtm);
+    p.setCanChooseFiles(true);
+    p.setCanChooseDirectories(false);
+    p.setAllowsMultipleSelection(false);
+    p.setMessage(Some(&NSString::from_str(
+        "Choose subscriptions.csv from Google Takeout, or an OPML file.",
+    )));
+    if p.runModal() != NSModalResponseOK {
+        return None;
+    }
+    p.URL()?
+        .path()
+        .map(|s| std::path::PathBuf::from(s.to_string()))
+}
+
+/// "212 channels, 3 skipped, 1 listed twice" and ask before writing anything.
+pub(crate) fn confirm_import(
+    mtm: objc2::MainThreadMarker,
+    plan: &mica_store::import::ImportPlan,
+) -> bool {
+    let n = plan.channels.len();
+    let mut parts = vec![format!("{n} channel{}", if n == 1 { "" } else { "s" })];
+    if plan.skipped > 0 {
+        parts.push(format!("{} skipped", plan.skipped));
+    }
+    if plan.duplicates > 0 {
+        parts.push(format!("{} listed twice", plan.duplicates));
+    }
+    let a = NSAlert::new(mtm);
+    a.setMessageText(&NSString::from_str("Import these subscriptions?"));
+    a.setInformativeText(&NSString::from_str(&parts.join(", ")));
+    a.addButtonWithTitle(&NSString::from_str("Import"));
+    a.addButtonWithTitle(&NSString::from_str("Cancel"));
+    n > 0 && a.runModal() == NSAlertFirstButtonReturn
+}
+
+/// One plain sentence in a sheet-less alert.
+pub(crate) fn tell(mtm: objc2::MainThreadMarker, title: &str, text: &str) {
+    let a = NSAlert::new(mtm);
+    a.setMessageText(&NSString::from_str(title));
+    a.setInformativeText(&NSString::from_str(text));
+    a.runModal();
+}
+
 /// Ask before clearing history; it cannot be undone.
 pub(crate) fn confirm_clear_history(mtm: objc2::MainThreadMarker) -> bool {
     let a = NSAlert::new(mtm);
@@ -149,12 +195,14 @@ impl Delegate {
             "Subscriptions" => {
                 let import = pill_button(
                     self.mtm(),
-                    "Import from Google Takeout",
+                    "Import subscriptions",
                     self.target(),
-                    sel!(laterNote:),
+                    sel!(importSubscriptions:),
                     false,
                 );
-                crate::ui::dim(&import, "Importing subscriptions arrives soon");
+                import.setToolTip(Some(&NSString::from_str(
+                    "From a Google Takeout subscriptions.csv or an OPML file",
+                )));
                 self.fill_page_head("Subscriptions", &[import]);
                 self.load_subscriptions()
             }

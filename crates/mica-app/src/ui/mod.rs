@@ -545,6 +545,51 @@ define_class!(
             })
         }
 
+        /// Subscriptions → Import: pick a file, show the counts, then write.
+        #[unsafe(method(importSubscriptions:))]
+        fn import_subscriptions(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let Some(path) = crate::pages::choose_import_file(self.mtm()) else { return };
+                crate::runtime().spawn(async move {
+                    let plan = tokio::task::spawn_blocking(move || {
+                        mica_store::import::import_subscriptions(&path)
+                    })
+                    .await;
+                    crate::on_main(move |d| {
+                        let mtm = d.mtm();
+                        let plan = match plan {
+                            Ok(Ok(p)) => p,
+                            Ok(Err(mica_store::StoreError::Import(msg))) => {
+                                crate::pages::tell(mtm, "Couldn't import that file", &msg);
+                                return;
+                            }
+                            _ => {
+                                crate::pages::tell(mtm, "Couldn't import that file", "Try another file.");
+                                return;
+                            }
+                        };
+                        if !crate::pages::confirm_import(mtm, &plan) {
+                            return;
+                        }
+                        state::with_store(
+                            move |s| s.subscribe_all(&plan.channels, plan.source),
+                            |d, r| {
+                                match r {
+                                    Some(n) => d.toast(&format!(
+                                        "Added {n} channel{}",
+                                        if n == 1 { "" } else { "s" }
+                                    )),
+                                    None => d.toast("Couldn't save the subscriptions. Try again."),
+                                }
+                                let route = d.ivars().route.borrow().clone();
+                                d.show(route);
+                            },
+                        );
+                    });
+                });
+            })
+        }
+
         #[unsafe(method(clearHistory:))]
         fn clear_history(&self, _s: Option<&AnyObject>) {
             guard(|| {
