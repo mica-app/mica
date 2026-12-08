@@ -1,9 +1,14 @@
-//! Developer commands (technical plan §2, §12), std only.
+//! Developer commands (technical plan §2, §12): std and serde_json only.
 //!
 //! - `cargo xtask bundle`: release build of `mica-app`, assembled into `target/Mica.app`,
 //!   ad-hoc signed with the hardened runtime and verified.
+//! - `cargo xtask gate contrast`: design token contrast, banned colours, DESIGN.md match.
 //! - `cargo xtask run`: `bundle`, then open the app in the background (`open -g -j`), so it
 //!   never takes focus.
+
+mod contrast;
+#[path = "../../crates/mica-app/build/tokens.rs"]
+mod tokens;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,7 +28,11 @@ fn main() {
         Some("run") => {
             bundle().and_then(|app| run("/usr/bin/open", &["-g", "-j", path_str(&app)?]))
         }
-        _ => Err("usage: cargo xtask bundle | run".into()),
+        Some("gate") => match args.get(1).map(String::as_str) {
+            Some("contrast") => contrast::gate(&root()),
+            _ => Err("usage: cargo xtask gate contrast".into()),
+        },
+        _ => Err("usage: cargo xtask bundle | run | gate contrast".into()),
     };
     if let Err(e) = r {
         eprintln!("xtask: {e}");
