@@ -162,7 +162,11 @@ fn pick_image(list: &Value, want: u64, wide: bool) -> Option<String> {
     let w = |t: &Value| t["width"].as_u64().unwrap_or(0);
     let h = |t: &Value| t["height"].as_u64().unwrap_or(0);
     let ok = |t: &&Value| {
-        t["url"].is_string() && (!wide || (w(t) > 0 && (w(t) * 9).abs_diff(h(t) * 16) <= w(t) / 2))
+        t["url"].is_string()
+            && (!wide
+                || (w(t) > 0
+                    && (u128::from(w(t)) * 9).abs_diff(u128::from(h(t)) * 16)
+                        <= u128::from(w(t) / 2)))
     };
     let a: Vec<&Value> = list.as_array()?.iter().filter(ok).collect();
     a.iter()
@@ -721,6 +725,17 @@ mod tests {
         assert_eq!(f.videos.len(), 1);
         assert_eq!(f.videos[0].id, "ab-_cdefgh1");
         assert!(f.shorts.is_empty() && f.channels.is_empty());
+    }
+
+    #[test]
+    fn huge_image_sizes_do_not_overflow() {
+        let l = src(&[(
+            "https://i.ytimg.com/vi/abcdefghijk/a.jpg",
+            u64::MAX,
+            u64::MAX,
+        )]);
+        assert_eq!(pick_image(&l, 720, true), None);
+        assert!(pick_image(&l, 720, false).is_some());
     }
 
     #[test]
