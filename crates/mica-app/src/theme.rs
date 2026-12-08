@@ -51,7 +51,8 @@ fn accent_key(a: AccentName) -> &'static str {
 }
 
 /// The tokens for a theme, mode and accent. build.rs guarantees all six palettes and
-/// every accent exist, so the fallbacks (the first palette and accent) never apply.
+/// every accent exist; the fallbacks (first palette and accent, then abort on empty
+/// tokens) only guard against a broken build.
 pub fn palette(theme: ThemeName, dark: bool, acc: AccentName) -> Palette {
     let mode = if dark { "dark" } else { "light" };
     let base = PALETTES

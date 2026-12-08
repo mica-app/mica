@@ -214,7 +214,7 @@ pub(crate) fn is_hero(key: &str) -> bool {
 }
 
 /// Columns for a grid `grid_w` points wide: the "videos per row" setting from 860, 2
-/// from 520, else 1 (plan §4, the prototype's rule).
+/// from 520, else 1 (plan §4).
 pub(crate) fn cols_for(grid_w: f64) -> usize {
     if grid_w >= 860.0 {
         usize::from(crate::state::get::<mica_core::settings::VideosPerRow>())
