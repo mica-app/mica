@@ -27,7 +27,7 @@ use objc2_app_kit::{
 use objc2_av_foundation::{
     AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest,
     AVMediaTypeAudio, AVMutableAudioMix, AVMutableAudioMixInputParameters, AVPlayer, AVPlayerItem,
-    AVPlayerItemStatus, AVPlayerLayer, AVPlayerTimeControlStatus, AVRouteDetector, AVURLAsset,
+    AVPlayerItemPlaybackStalledNotification, AVPlayerItemStatus, AVPlayerLayer, AVPlayerTimeControlStatus, AVRouteDetector, AVURLAsset,
     NSValueAVFoundationExtensions,
 };
 use objc2_av_kit::{
@@ -44,7 +44,7 @@ use objc2_core_graphics::{
 use objc2_core_media::{CMItemCount, CMTime};
 use objc2_foundation::{
     NSArray, NSData, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSString,
-    NSTimer, NSURL, NSValue, ns_string,
+    NSNotification, NSNotificationCenter, NSOperationQueue, NSTimer, NSURL, NSValue, ns_string,
 };
 use objc2_image_io::{
     CGImageSource, kCGImageSourceCreateThumbnailFromImageAlways,
@@ -122,6 +122,15 @@ define_class!(
         fn should_wait(&self, _loader: &AVAssetResourceLoader, req: &AVAssetResourceLoadingRequest) -> bool {
             let body = self.ivars();
             unsafe {
+                if std::env::var("MICA_DIAG").is_ok() {
+                    let d = req.dataRequest();
+                    println!(
+                        "loader: {} info={} data={:?}",
+                        req.request().URL().and_then(|u| u.absoluteString()).map_or(String::new(), |u| u.to_string()),
+                        req.contentInformationRequest().is_some(),
+                        d.map(|d| (d.requestedOffset(), d.requestedLength(), d.requestsAllDataToEndOfResource()))
+                    );
+                }
                 if let Some(info) = req.contentInformationRequest() {
                     info.setContentType(Some(ns_string!("public.m3u-playlist")));
                     info.setContentLength(body.len() as i64);
@@ -304,6 +313,9 @@ struct State {
     boundary_hit: bool,
     pos_at_rate: f64,
     stuck: (f64, u32), // (last position, seconds without progress while waiting)
+    pref_buffer: f64,
+    nudged: bool,
+    stall_obs: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
 }
 thread_local!(static STATE: RefCell<State> = RefCell::default());
 
@@ -509,8 +521,18 @@ fn start_playback(
             });
             layer
         });
+        // Fix for the refill deadlock (see `on_stall`): react to the stall notification.
+        let stall_block = RcBlock::new(|_n: NonNull<NSNotification>| on_stall());
+        let obs = NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(AVPlayerItemPlaybackStalledNotification),
+            Some(&item),
+            Some(&NSOperationQueue::mainQueue()),
+            &stall_block,
+        );
         player.play();
         STATE.with_borrow_mut(|s| {
+            s.pref_buffer = buf;
+            s.stall_obs = Some(obs);
             s.player = Some(player);
             s.item = Some(item);
             s.layer = layer;
@@ -521,6 +543,9 @@ fn start_playback(
 }
 
 fn stop_playback() {
+    if let Some(o) = STATE.with_borrow_mut(|s| s.stall_obs.take()) {
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver(o.as_ref()) };
+    }
     let (player, item, layer, loader, keep) = STATE.with_borrow_mut(|s| {
         (
             s.player.take(),
@@ -580,6 +605,88 @@ fn status_line(t: u32) {
 /// waits forever (timeControlStatus = waiting, reason "minimize stalls", position 3.0, 0.1 s buffered):
 /// 1 of 22 measurement runs, then about 22 of 25 short runs an hour later; not seen with 5 s. A seek to the current
 /// time does not help; playImmediatelyAtRate (or raising the buffer) does, so after 3 s stuck, do that.
+/// MICA_DIAG: everything AVPlayer reports about loading, once a second.
+fn diag_line(t: u32) {
+    STATE.with_borrow(|s| unsafe {
+        let (Some(p), Some(i)) = (&s.player, &s.item) else { return };
+        let ranges: Vec<String> = i
+            .loadedTimeRanges()
+            .iter()
+            .map(|v| {
+                let r = v.CMTimeRangeValue();
+                format!("{:.2}+{:.2}", r.start.seconds(), r.duration.seconds())
+            })
+            .collect();
+        println!(
+            "diag t={t} pos={:.2} tcs={} keepUp={} empty={} full={} ranges={ranges:?}",
+            p.currentTime().seconds(),
+            p.timeControlStatus().0,
+            i.isPlaybackLikelyToKeepUp(),
+            i.isPlaybackBufferEmpty(),
+            i.isPlaybackBufferFull()
+        );
+        if let Some(log) = i.accessLog() {
+            for e in log.events().iter() {
+                println!(
+                    "  access: uri={} requests={} bytes={} segdur={:.2} transfer={:.2} indicated={:.0}k",
+                    e.URI().map_or(String::new(), |u| u.to_string().chars().rev().take(40).collect::<String>().chars().rev().collect()),
+                    e.numberOfMediaRequests(),
+                    e.numberOfBytesTransferred(),
+                    e.segmentsDownloadedDuration(),
+                    e.transferDuration(),
+                    e.indicatedBitrate() / 1000.0
+                );
+            }
+        }
+        if let Some(log) = i.errorLog() {
+            for e in log.events().iter() {
+                println!(
+                    "  error: status={} domain={} comment={}",
+                    e.errorStatusCode(),
+                    e.errorDomain(),
+                    e.errorComment().map_or(String::new(), |c| c.to_string())
+                );
+            }
+        }
+    });
+}
+
+/// Root cause of the freeze at ~3.0 s (from CoreMedia's os_log): YouTube HLS is demuxed and the
+/// audio rendition loads ahead of video. When the first video segment (3.09 s) arrives, the stream
+/// player decides video "has enough" for a 3 s forward buffer and defers its "needs more" check to a
+/// time computed from the *audio* level (6.55 - 3.0 = 3.55 s), after video runs dry at 3.09 s. That
+/// check is scheduled on the playback timebase, which stops when playback stalls, so it never fires:
+/// video is never refilled, and `isPlaybackBufferFull` stays true while `isPlaybackBufferEmpty` is true.
+/// Re-running the buffer-level check un-sticks it (a rate change or a new
+/// `preferredForwardBufferDuration`; a seek in place does not).
+/// Fix: on the stall notification, if the buffer claims to be full while stalled (a network stall has
+/// it not full), re-set `preferredForwardBufferDuration` (+1 s) to force the check, and restore the
+/// preferred value once playback runs again.
+fn on_stall() {
+    STATE.with_borrow_mut(|s| unsafe {
+        let Some(i) = &s.item else { return };
+        let (full, empty) = (i.isPlaybackBufferFull(), i.isPlaybackBufferEmpty());
+        println!("stall: bufferFull={full} bufferEmpty={empty} pos={:.2}", i.currentTime().seconds());
+        if full && s.pref_buffer > 0.0 && std::env::var("MICA_NO_STALLFIX").is_err() {
+            i.setPreferredForwardBufferDuration(s.pref_buffer + 1.0);
+            s.nudged = true;
+            println!("stall-fix: refill deadlock, forward buffer {} -> {}", s.pref_buffer, s.pref_buffer + 1.0);
+        }
+    });
+}
+
+/// After a stall-fix nudge, put the preferred forward buffer back once playback runs again.
+fn restore_buffer() {
+    STATE.with_borrow_mut(|s| unsafe {
+        let (Some(p), Some(i)) = (&s.player, &s.item) else { return };
+        if s.nudged && p.timeControlStatus() == AVPlayerTimeControlStatus::Playing {
+            i.setPreferredForwardBufferDuration(s.pref_buffer);
+            s.nudged = false;
+            println!("stall-fix: playing again, forward buffer back to {}", s.pref_buffer);
+        }
+    });
+}
+
 fn stall_watchdog() {
     STATE.with_borrow_mut(|s| unsafe {
         let Some(p) = &s.player else { return };
@@ -592,7 +699,8 @@ fn stall_watchdog() {
             (pos, 0)
         };
         if s.stuck.1 >= 3 {
-            println!("watchdog: no progress for 3 s at {pos:.1}, playImmediatelyAtRate");
+            // Safety net only; should not fire now that on_stall handles the refill deadlock.
+            println!("watchdog: FIRED, no progress for 3 s at {pos:.1}, playImmediatelyAtRate");
             p.playImmediatelyAtRate(1.0);
             s.stuck.1 = 0;
         }
@@ -888,9 +996,13 @@ fn main() {
                 return;
             };
             let pt = t - started;
+            if std::env::var("MICA_DIAG").is_ok() {
+                diag_line(pt);
+            }
             if std::env::var("MICA_NO_WATCHDOG").is_err() {
                 stall_watchdog();
             }
+            restore_buffer();
             if mode == "spike2" {
                 if pt.is_multiple_of(4) {
                     status_line(pt);

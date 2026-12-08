@@ -143,6 +143,8 @@ pub fn measure(bin: &Path, args: &[String], log: &Path) -> Measurement {
     let idle = args.get(4).is_some_and(|m| m == "idle");
     let mut ours: HashMap<i32, bool> = HashMap::new();
     let mut m = Measurement::default();
+    let trace = std::env::var("MICA_TRACE").is_ok(); // one stderr line per sample
+    let start = std::time::Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(250));
         if exited(pid) {
@@ -174,6 +176,10 @@ pub fn measure(bin: &Path, args: &[String], log: &Path) -> Measurement {
         m.peak_app = m.peak_app.max(app);
         m.peak_decoder = m.peak_decoder.max(dec);
         (m.last_app, m.last_decoder, m.decoders_alive) = (app, dec, alive);
+        if trace {
+            let last = text.lines().last().unwrap_or("");
+            eprintln!("trace {:.1}s app {app} MB decoder {dec} MB ({alive} alive) | {last:.60}", start.elapsed().as_secs_f64());
+        }
     }
     let text = std::fs::read_to_string(log).unwrap_or_default();
     m.status = text
