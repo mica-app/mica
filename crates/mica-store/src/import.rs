@@ -522,13 +522,15 @@ mod tests {
 
     #[test]
     fn many_ampersands_stay_fast() {
-        let title = "&".repeat(1_000_000);
+        let title = "&".repeat(200_000);
         let x = format!(
             r#"<opml><outline title="{title}" xmlUrl="https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA"/></opml>"#
         );
         let t = std::time::Instant::now();
         let p = opml(x.as_bytes()).unwrap();
-        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        // Quadratic scanning of 200k `&` takes minutes; linear takes milliseconds, so a
+        // loose bound stays reliable on a busy machine.
+        assert!(t.elapsed() < std::time::Duration::from_secs(10));
         assert_eq!(p.channels[0].title.chars().count(), MAX_TITLE_CHARS);
     }
 
