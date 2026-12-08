@@ -140,6 +140,13 @@ fn video_from(r: &rusqlite::Row, i: usize) -> rusqlite::Result<VideoRow> {
 const VIDEO_COLS: &str = "v.id, v.title, v.channel_id, v.channel_title, v.duration_s, v.views, \
                           v.published_at, v.is_short, v.thumb_url";
 
+/// Largest page a list query returns.
+pub const MAX_PAGE: i64 = 1000;
+
+fn page(limit: i64) -> i64 {
+    limit.clamp(0, MAX_PAGE)
+}
+
 fn collect<T>(it: impl Iterator<Item = rusqlite::Result<T>>) -> Result<Vec<T>> {
     Ok(it.collect::<rusqlite::Result<Vec<T>>>()?)
 }
@@ -258,11 +265,13 @@ impl Store {
     }
 
     /// Store the latest videos of subscribed channels (from a channel refresh).
-    pub fn put_feed(&self, videos: &[VideoRow]) -> Result<()> {
+    /// Returns how many videos were skipped for having no channel id.
+    pub fn put_feed(&self, videos: &[VideoRow]) -> Result<usize> {
         let vs = videos.to_vec();
         self.write(move |c| {
             let t = c.transaction()?;
             let now = now_ms();
+            let skipped = vs.iter().filter(|v| v.channel_id.is_none()).count();
             for v in vs.iter().filter(|v| v.channel_id.is_some()) {
                 upsert_video(&t, v, now)?;
                 t.execute(
@@ -272,7 +281,7 @@ impl Store {
                 )?;
             }
             t.commit()?;
-            Ok(())
+            Ok(skipped)
         })
     }
 
@@ -287,7 +296,7 @@ impl Store {
                    AND f.channel_id NOT IN (SELECT channel_id FROM blocked_channel WHERE deleted = 0)
                  ORDER BY f.published_at DESC LIMIT ?1"
             ))?;
-            collect(s.query_map([limit], |r| Ok((video_from(r, 0)?, r.get(9)?)))?)
+            collect(s.query_map([page(limit)], |r| Ok((video_from(r, 0)?, r.get(9)?)))?)
         })
     }
 
@@ -352,9 +361,9 @@ impl Store {
                 })
             };
             if clause.is_empty() {
-                collect(s.query_map(params![limit], map)?)
+                collect(s.query_map(params![page(limit)], map)?)
             } else {
-                collect(s.query_map(params![limit, arg], map)?)
+                collect(s.query_map(params![page(limit), arg], map)?)
             }
         })
     }
@@ -587,7 +596,7 @@ impl Store {
                 "SELECT query FROM search_history WHERE query LIKE ?1 ESCAPE '\\'
                  ORDER BY last_used_at DESC LIMIT ?2",
             )?;
-            collect(s.query_map(params![like, limit], |r| r.get(0))?)
+            collect(s.query_map(params![like, page(limit)], |r| r.get(0))?)
         })
     }
 
@@ -614,6 +623,7 @@ impl Store {
         self.write(move |c| {
             let t = c.transaction()?;
             let now = now_ms();
+            t.execute("DELETE FROM http_cache WHERE expires_at < ?1", [now])?;
             t.execute(
                 "INSERT OR REPLACE INTO http_cache (url_hash, body, etag, expires_at, stored_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -973,5 +983,40 @@ mod tests {
         let st = std::sync::Arc::new(Store::open(&t.path()).unwrap());
         let s = mica_core::Settings::new(StoreSettings(st));
         assert_eq!(s.get::<Accent>(), AccentName::Green);
+    }
+
+    #[test]
+    fn feed_reports_videos_without_a_channel() {
+        let (_t, s) = store("feed-skip");
+        let mut orphan = vid("v0", "UCa", 1);
+        orphan.channel_id = None;
+        assert_eq!(s.put_feed(&[orphan, vid("v1", "UCa", 1)]).unwrap(), 1);
+    }
+
+    #[test]
+    fn list_limits_are_clamped() {
+        let (_t, s) = store("limits");
+        s.record_search("a").unwrap();
+        assert!(s.recent_searches("", -5).unwrap().is_empty());
+        assert_eq!(s.recent_searches("", i64::MAX).unwrap(), ["a"]);
+    }
+
+    #[test]
+    fn expired_cache_entries_are_purged_on_put() {
+        let (_t, s) = store("cache-purge");
+        s.cache_put("https://www.youtube.com/old", b"x", None, -1)
+            .unwrap();
+        s.cache_put("https://www.youtube.com/new", b"y", None, 60_000)
+            .unwrap();
+        assert!(
+            s.cache_get("https://www.youtube.com/old")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            s.cache_get("https://www.youtube.com/new")
+                .unwrap()
+                .is_some()
+        );
     }
 }
