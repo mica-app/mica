@@ -488,7 +488,285 @@ pub fn parse_feed(v: &Value) -> Feed {
 pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
     let mut f = Feed::default();
     collect(v, &mut f, thumb_w);
-    // First occurrence wins, across videos then shorts; ids are looked up, not cloned.
+    dedupe(f)
+}
+
+/// [`parse_feed`] straight from a response body, without building a `Value` tree for it
+/// (review O-4): only one item renderer at a time is materialised, so parsing a 2 MB body
+/// leaves no freed tree nodes scattered between the kept items.
+pub fn parse_feed_bytes(body: &[u8]) -> Result<Feed, crate::YtError> {
+    stream_feed(body)
+        .map(|(f, _)| f)
+        .map_err(|e| crate::YtError::Parse(format!("feed: {}", crate::innertube::category(&e))))
+}
+
+/// The feed and `responseContext.visitorData` of a body. Keys are visited in document
+/// order, where [`collect`] visits them sorted; item lists are arrays, so their order is
+/// the same.
+pub(crate) fn stream_feed(body: &[u8]) -> Result<(Feed, Option<String>), serde_json::Error> {
+    let mut st = Stream {
+        feed: Feed::default(),
+        visitor: None,
+    };
+    let mut de = serde_json::Deserializer::from_slice(body);
+    serde::de::DeserializeSeed::deserialize(
+        Node {
+            st: &mut st,
+            top: true,
+        },
+        &mut de,
+    )?;
+    de.end()?;
+    Ok((dedupe(st.feed), st.visitor))
+}
+
+/// Keys no parser here reads: tracking, logging, screen-reader (`accessibility`, not the
+/// `accessibilityLabel` that `lockup` reads) and top-bar data. None of them holds an item, a token or an id.
+const UNREAD_KEYS: [&str; 11] = [
+    "trackingParams",
+    "clickTrackingParams",
+    "loggingDirectives",
+    "loggingContext",
+    "commandMetadata",
+    "serviceTrackingParams",
+    "mainAppWebResponseContext",
+    "webResponseContextExtensionData",
+    "accessibility",
+    "accessibilityContext",
+    "topbar",
+];
+
+/// A body as a `Value` tree without the [`UNREAD_KEYS`] subtrees: fewer small
+/// allocations to scatter freed pages over (review O-4) for the parsers that need a tree.
+pub fn parse_pruned(body: &[u8]) -> Result<Value, serde_json::Error> {
+    let mut de = serde_json::Deserializer::from_slice(body);
+    let v = serde::de::DeserializeSeed::deserialize(Pruned, &mut de)?;
+    de.end()?;
+    Ok(v)
+}
+
+struct Pruned;
+
+impl<'de> serde::de::DeserializeSeed<'de> for Pruned {
+    type Value = Value;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Pruned {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Value, A::Error> {
+        let mut out = serde_json::Map::new();
+        while let Some(k) = m.next_key::<String>()? {
+            if UNREAD_KEYS.contains(&k.as_str()) {
+                m.next_value::<serde::de::IgnoredAny>()?;
+            } else {
+                out.insert(k, m.next_value_seed(Pruned)?);
+            }
+        }
+        Ok(Value::Object(out))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Value, A::Error> {
+        let mut out = Vec::with_capacity(s.size_hint().unwrap_or(0));
+        while let Some(v) = s.next_element_seed(Pruned)? {
+            out.push(v);
+        }
+        Ok(Value::Array(out))
+    }
+
+    fn visit_bool<E>(self, b: bool) -> Result<Value, E> {
+        Ok(Value::Bool(b))
+    }
+    fn visit_i64<E>(self, n: i64) -> Result<Value, E> {
+        Ok(n.into())
+    }
+    fn visit_u64<E>(self, n: u64) -> Result<Value, E> {
+        Ok(n.into())
+    }
+    fn visit_f64<E>(self, n: f64) -> Result<Value, E> {
+        Ok(n.into())
+    }
+    fn visit_str<E>(self, s: &str) -> Result<Value, E> {
+        Ok(s.into())
+    }
+    fn visit_string<E>(self, s: String) -> Result<Value, E> {
+        Ok(s.into())
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+}
+
+struct Stream {
+    feed: Feed,
+    visitor: Option<String>,
+}
+
+/// One JSON value of the walk. Yields the next-page token when the value is an object
+/// holding a `continuationItemRenderer`, so an array can keep its last item's token.
+struct Node<'s> {
+    st: &'s mut Stream,
+    /// The document root: only its `responseContext` carries the visitor id.
+    top: bool,
+}
+
+/// The keys [`collect`] treats specially, read without allocating.
+enum Key {
+    Video,
+    Lockup,
+    ShortLockup,
+    Reel,
+    Channel,
+    Continuation,
+    Skip,
+    ResponseContext,
+    Other,
+}
+
+struct KeySeed;
+
+impl<'de> serde::de::DeserializeSeed<'de> for KeySeed {
+    type Value = Key;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Key, D::Error> {
+        d.deserialize_str(self)
+    }
+}
+
+impl serde::de::Visitor<'_> for KeySeed {
+    type Value = Key;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an object key")
+    }
+    fn visit_str<E>(self, k: &str) -> Result<Key, E> {
+        Ok(match k {
+            "videoRenderer"
+            | "compactVideoRenderer"
+            | "gridVideoRenderer"
+            | "playlistVideoRenderer" => Key::Video,
+            "lockupViewModel" => Key::Lockup,
+            "shortsLockupViewModel" => Key::ShortLockup,
+            "reelItemRenderer" => Key::Reel,
+            "channelRenderer" => Key::Channel,
+            "continuationItemRenderer" => Key::Continuation,
+            "commentThreadRenderer"
+            | "endScreenVideoRenderer"
+            | "playerOverlays"
+            | "frameworkUpdates"
+            | "topbar" => Key::Skip,
+            "responseContext" => Key::ResponseContext,
+            _ => Key::Other,
+        })
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for Node<'_> {
+    type Value = Option<String>;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Option<String>, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Node<'_> {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+        use serde::de::IgnoredAny;
+        let mut token = None;
+        while let Some(k) = m.next_key_seed(KeySeed)? {
+            match k {
+                Key::Video => {
+                    let x: Value = m.next_value()?;
+                    if let Some(id) = x["videoId"].as_str().and_then(video_id) {
+                        let item = video_renderer(&x, id, GRID_THUMB_W);
+                        if item.short {
+                            self.st.feed.shorts.push(item);
+                        } else {
+                            self.st.feed.videos.push(item);
+                        }
+                    }
+                }
+                Key::Lockup => self
+                    .st
+                    .feed
+                    .videos
+                    .extend(lockup(&m.next_value()?, GRID_THUMB_W)),
+                Key::ShortLockup => self.st.feed.shorts.extend(short_lockup(&m.next_value()?)),
+                Key::Reel => self.st.feed.shorts.extend(reel_item(&m.next_value()?)),
+                Key::Channel => self
+                    .st
+                    .feed
+                    .channels
+                    .extend(channel_renderer(&m.next_value()?)),
+                Key::Continuation => token = token_of(&m.next_value()?),
+                Key::ResponseContext if self.top => {
+                    let rc: Value = m.next_value()?;
+                    if let Some(vd) = rc["visitorData"].as_str() {
+                        self.st.visitor = Some(vd.into());
+                    }
+                }
+                Key::Skip => {
+                    m.next_value::<IgnoredAny>()?;
+                }
+                Key::ResponseContext | Key::Other => {
+                    m.next_value_seed(Node {
+                        st: &mut *self.st,
+                        top: false,
+                    })?;
+                }
+            }
+        }
+        Ok(token)
+    }
+
+    /// As [`list_continuation`]: only the last item's token is the list's next page, and
+    /// it replaces any token from a nested list.
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> {
+        let mut last = None;
+        while let Some(t) = s.next_element_seed(Node {
+            st: &mut *self.st,
+            top: false,
+        })? {
+            last = t;
+        }
+        if last.is_some() {
+            self.st.feed.continuation = last;
+        }
+        Ok(None)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+}
+
+/// First occurrence wins, across videos then shorts.
+fn dedupe(mut f: Feed) -> Feed {
     let mut seen = HashSet::new();
     let keep: Vec<bool> = f
         .videos
@@ -1143,5 +1421,40 @@ mod tests {
             Some("ab")
         );
         assert_eq!(text(&Value::Null), None);
+    }
+
+    /// Every parser reads the same from the pruned tree as from the full one.
+    #[test]
+    fn pruned_tree_parses_the_same() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/yt");
+        for name in [
+            "browse_topic_news.json",
+            "browse_channel_videos.json",
+            "search_web_full.json",
+            "search_shorts.json",
+            "next_watch.json",
+            "next_comments.json",
+        ] {
+            let raw = std::fs::read(dir.join(name)).unwrap();
+            let full: Value = serde_json::from_slice(&raw).unwrap();
+            let pruned = parse_pruned(&raw).unwrap();
+            assert_eq!(parse_feed(&pruned), parse_feed(&full), "{name}");
+            assert_eq!(parse_watch("x", &pruned), parse_watch("x", &full), "{name}");
+            assert_eq!(parse_comments(&pruned), parse_comments(&full), "{name}");
+            assert_eq!(
+                parse_channel("x", &pruned),
+                parse_channel("x", &full),
+                "{name}"
+            );
+        }
+        let v = parse_pruned(
+            br#"{"trackingParams":"t","a":[1,-2,0.5,true,null,{"accessibility":{}}]}"#,
+        );
+        assert_eq!(
+            v.unwrap(),
+            serde_json::json!({"a": [1, -2, 0.5, true, null, {}]})
+        );
+        assert!(parse_pruned(b"{} x").is_err());
+        assert!(stream_feed(b"{} x").is_err());
     }
 }

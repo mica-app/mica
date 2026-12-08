@@ -1,7 +1,9 @@
 //! Feed parsers against WEB responses recorded on 2026-12-06 and scrubbed with
 //! `fixtures/yt/scrub.py` (no visitor ids, tracking data, signed URLs or real tokens).
 
-use mica_yt::feed::{Feed, parse_channel, parse_comments, parse_feed, parse_watch};
+use mica_yt::feed::{
+    Feed, parse_channel, parse_comments, parse_feed, parse_feed_bytes, parse_watch,
+};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -255,4 +257,86 @@ fn nesting_limit_of_serde_json_bounds_the_parsers() {
     assert_eq!(parse_feed(&deep), Feed::default());
     assert!(parse_comments(&deep).comments.is_empty());
     assert!(serde_json::from_str::<Value>(&nest(129)).is_err());
+}
+
+fn bytes(name: &str) -> Vec<u8> {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/yt")
+        .join(name);
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The streaming parser finds what the tree parser finds, in the same order.
+#[test]
+fn streamed_feed_matches_the_tree_parser() {
+    for name in [
+        "browse_topic_news.json",
+        "browse_channel_videos.json",
+        "search_web.json",
+        "search_web_full.json",
+        "search_shorts.json",
+        "next_watch.json",
+    ] {
+        let streamed = parse_feed_bytes(&bytes(name)).unwrap();
+        assert_eq!(streamed, parse_feed(&json(name)), "{name}");
+    }
+    let cont = |t: &str| json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": t}}}});
+    for v in [
+        json!({}),
+        json!([]),
+        json!(null),
+        json!([{}, {"videoRenderer": {}}, {"lockupViewModel": {}}]),
+        json!({"a": [renderer("aaaaaaaaaaa")], "b": [renderer("bbbbbbbbbbb"), renderer("aaaaaaaaaaa")]}),
+        json!({"a": {"inner": [cont("TOKEN_inner"), renderer("bbbbbbbbbbb")]}, "z": [renderer("aaaaaaaaaaa"), cont("TOKEN_real")]}),
+        json!({"z": [renderer("aaaaaaaaaaa"), cont("TOKEN_real")], "a": [[renderer("bbbbbbbbbbb"), cont("TOKEN_inner")]]}),
+    ] {
+        let streamed = parse_feed_bytes(v.to_string().as_bytes()).unwrap();
+        assert_eq!(streamed, parse_feed(&v), "{v}");
+    }
+}
+
+#[test]
+fn streamed_feed_rejects_bad_json_and_deep_nesting() {
+    let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+    assert_eq!(parse_feed_bytes(nest(127).as_bytes()), Ok(Feed::default()));
+    assert!(parse_feed_bytes(nest(129).as_bytes()).is_err());
+    assert!(parse_feed_bytes(b"{\"contents\": [").is_err());
+    assert!(parse_feed_bytes(b"").is_err());
+}
+
+/// The app parses on tokio blocking threads with 256 KiB stacks (plan §3).
+/// shortcut: optimised builds only; unoptimised frames overflow 256 KiB at this depth on
+/// the old `Value` path too (open bug: debug builds of the app need bigger stacks). Run with
+/// `cargo test --release` or `--profile measure`.
+#[test]
+#[cfg_attr(debug_assertions, ignore)]
+fn streamed_feed_handles_the_deepest_body_on_a_small_stack() {
+    let deep = |open: &str, close: &str| format!("{}{}", open.repeat(127), close.repeat(127));
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            for body in [
+                deep("[", "]"),
+                format!("{}1{}", "{\"a\":".repeat(127), "}".repeat(127)),
+            ] {
+                assert_eq!(parse_feed_bytes(body.as_bytes()), Ok(Feed::default()));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Raw bodies are not key-sorted: the next-page token is that of the list read last in
+/// the document, and items keep document order.
+#[test]
+fn streamed_feed_follows_document_order() {
+    let body = br#"{"z": [{"videoRenderer": {"videoId": "zzzzzzzzzzz"}},
+        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "TOKEN_z"}}}}],
+      "a": [{"videoRenderer": {"videoId": "aaaaaaaaaaa"}},
+        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "TOKEN_a"}}}}]}"#;
+    let f = parse_feed_bytes(body).unwrap();
+    let ids: Vec<&str> = f.videos.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(ids, ["zzzzzzzzzzz", "aaaaaaaaaaa"]);
+    assert_eq!(f.continuation.as_deref(), Some("TOKEN_a"));
 }
