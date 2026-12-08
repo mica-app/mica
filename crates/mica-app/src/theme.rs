@@ -80,6 +80,27 @@ pub fn palette(theme: ThemeName, dark: bool, acc: AccentName) -> Palette {
     }
 }
 
+/// `fg` drawn at `alpha` over `bg`.
+fn mix(fg: u32, bg: u32, alpha: f64) -> u32 {
+    let ch = |s: u32| {
+        let (f, b) = (f64::from((fg >> s) & 0xFF), f64::from((bg >> s) & 0xFF));
+        ((f * alpha + b * (1.0 - alpha)).round() as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// The Increase contrast and Window background settings applied to a palette.
+pub fn adjust(mut p: Palette, contrast: bool, soft_backdrop: bool) -> Palette {
+    if contrast {
+        p.mute = mix(p.ink, p.mute, 0.7);
+        p.line = mix(p.ink, p.line, 0.35);
+    }
+    if soft_backdrop {
+        p.bg = mix(p.soft, p.bg, 0.5);
+    }
+    p
+}
+
 thread_local! {
     static CURRENT: Cell<Option<Palette>> = const { Cell::new(None) };
     static ROW_GAP: Cell<CGFloat> = const { Cell::new(layout::GRID_GAP_Y) };

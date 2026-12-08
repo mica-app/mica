@@ -368,6 +368,18 @@ impl Store {
         })
     }
 
+    /// Delete entries watched before `cutoff_ms` (the retention setting), as tombstones.
+    pub fn prune_history(&self, cutoff_ms: i64) -> Result<()> {
+        self.write(move |c| {
+            c.execute(
+                "UPDATE history SET deleted = 1, title = '', channel = '', updated_at = ?1
+                 WHERE deleted = 0 AND watched_at < ?2",
+                params![now_ms(), cutoff_ms],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Delete one entry, or all of them. The row stays as a tombstone for sync, but its
     /// title and channel are blanked, which also removes them from the search index and
     /// from exports.

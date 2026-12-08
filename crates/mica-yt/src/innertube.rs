@@ -18,6 +18,15 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 
+static REGION: Mutex<Option<String>> = Mutex::new(None);
+
+/// The `gl` country code sent with every request (`None` lets YouTube decide).
+pub fn set_region(gl: Option<String>) {
+    if let Ok(mut r) = REGION.lock() {
+        *r = gl;
+    }
+}
+
 /// One Innertube client identity. Owned strings so a signed rules file can replace the table.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ClientDef {
@@ -121,6 +130,9 @@ impl ClientDef {
         });
         // Infallible: `c` is the object literal built just above.
         let m = c.as_object_mut().expect("json! object literal");
+        if let Some(gl) = REGION.lock().ok().and_then(|r| r.clone()) {
+            m.insert("gl".into(), json!(gl));
+        }
         for (k, v) in [
             ("userAgent", &self.user_agent),
             ("deviceMake", &self.device_make),

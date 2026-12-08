@@ -175,7 +175,7 @@ pub const SPECS: &[SettingSpec] = &[
             ("BR", "Brazil"),
         ]),
         Some("region"),
-        Soon
+        Now
     ),
     row!(
         "shorts_on_home",
@@ -185,7 +185,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["short", "vertical", "reels"],
         Choice(&[("show", "Show"), ("fewer", "Fewer"), ("hide", "Hide")]),
         Some("shorts_on_home"),
-        Soon
+        Now
     ),
     row!(
         "autoplay",
@@ -843,7 +843,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["incognito"],
         Toggle,
         Some("private_session"),
-        Soon
+        Now
     ),
     row!(
         "history_retention",
@@ -858,7 +858,7 @@ pub const SPECS: &[SettingSpec] = &[
             ("days30", "30 days")
         ]),
         Some("history_retention"),
-        Soon
+        Now
     ),
     row!(
         "search_retention",
@@ -903,7 +903,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["thumbnail", "big", "small"],
         Choice(&[("small", "Small"), ("medium", "Medium"), ("large", "Large")]),
         Some("card_size"),
-        Soon
+        Now
     ),
     row!(
         "title_lines",
@@ -983,7 +983,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["grid", "rows"],
         Toggle,
         Some("list_view"),
-        Soon
+        Now
     ),
     row!(
         "hide_watched",
@@ -993,7 +993,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["seen", "history"],
         Toggle,
         Some("hide_watched"),
-        Soon
+        Now
     ),
     row!(
         "home_continue",
@@ -1013,7 +1013,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["home", "feed"],
         Toggle,
         Some("home_subscriptions"),
-        Soon
+        Now
     ),
     row!(
         "home_topics",
@@ -1023,7 +1023,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["home", "topics", "explore"],
         Toggle,
         Some("home_topics"),
-        Soon
+        Now
     ),
     row!(
         "chips_bar",
@@ -1033,7 +1033,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["chips", "filters"],
         Toggle,
         Some("chips_bar"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_collapsed",
@@ -1143,7 +1143,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["accessibility", "low vision"],
         Toggle,
         Some("contrast_boost"),
-        Soon
+        Now
     ),
     row!(
         "motion",
@@ -1173,7 +1173,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["backdrop", "wallpaper"],
         Choice(&[("solid", "Solid"), ("soft", "Soft")]),
         Some("window_background"),
-        Soon
+        Now
     ),
     row!(
         "toolbar_downloads",

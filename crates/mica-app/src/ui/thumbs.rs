@@ -296,8 +296,16 @@ pub(crate) fn is_hero(key: &str) -> bool {
 /// Columns for a grid `grid_w` points wide: the "videos per row" setting from 860, 2
 /// from 520, else 1 (plan §4).
 pub(crate) fn cols_for(grid_w: f64) -> usize {
-    if grid_w >= 860.0 {
-        usize::from(crate::state::get::<mica_core::settings::VideosPerRow>())
+    use mica_core::settings::{CardSize, ListView, VideosPerRow};
+    if crate::state::get::<ListView>() {
+        1
+    } else if grid_w >= 860.0 {
+        let n = usize::from(crate::state::get::<VideosPerRow>());
+        match crate::state::get::<mica_core::settings::Card>() {
+            CardSize::Small => n + 1,
+            CardSize::Medium => n,
+            CardSize::Large => n.saturating_sub(1).max(1),
+        }
     } else if grid_w >= 520.0 {
         2
     } else {

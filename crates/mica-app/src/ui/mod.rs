@@ -855,11 +855,15 @@ impl Delegate {
                 .to_string()
                 .contains("Dark"),
         };
-        crate::theme::set_palette(crate::theme::palette(
-            state::get::<Theme>(),
-            dark,
-            state::get::<Accent>(),
+        crate::theme::set_palette(crate::theme::adjust(
+            crate::theme::palette(state::get::<Theme>(), dark, state::get::<Accent>()),
+            state::get::<mica_core::settings::ContrastBoost>(),
+            state::get::<mica_core::settings::Backdrop>()
+                == mica_core::settings::WindowBackground::Soft,
         ));
+        mica_yt::set_region(
+            Some(state::get::<mica_core::settings::Region>()).filter(|r| r != "system"),
+        );
         crate::theme::set_density(state::get::<mica_core::settings::Density>());
         crate::fonts::set_prefs(
             state::get::<mica_core::settings::TextSize>(),
@@ -881,7 +885,9 @@ impl Delegate {
     fn on_setting(&self, key: &str) {
         state::follow_settings();
         match key {
-            "theme" | "appearance" | "accent" | "text_size" | "font" | "*" => self.rebuild(),
+            "theme" | "appearance" | "accent" | "text_size" | "font" | "contrast_boost"
+            | "window_background" | "region" | "chips_bar" | "*" => self.rebuild(),
+            "history_retention" => self.prune_history(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
             k if k.starts_with("sidebar_show_") => self.relayout(),
@@ -890,7 +896,7 @@ impl Delegate {
                 self.views().grid.reloadData();
                 self.views().layout.invalidateLayout();
             }
-            "density" | "videos_per_row" => {
+            "density" | "videos_per_row" | "card_size" | "list_view" => {
                 self.apply_theme();
                 self.views().layout.setMinimumLineSpacing(gap_y());
                 self.relayout();
@@ -1395,6 +1401,7 @@ impl Delegate {
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();
         let above = match route {
+            Route::Home if !state::get::<mica_core::settings::ChipsBar>() => 0.0,
             Route::Home | Route::Search(_) => CHIP_BAR_H,
             Route::Channel(_) => crate::channel::head_height(&v.head, cw),
             Route::Page(i) if crate::pages::has_head(i) => crate::pages::HEAD_H,
@@ -1608,7 +1615,9 @@ impl Delegate {
         v.show_log.setHidden(true);
         crate::channel::clear_head(&v.head);
         self.purge_images();
-        v.chip_bar.setHidden(!matches!(route, Route::Home));
+        v.chip_bar.setHidden(
+            !matches!(route, Route::Home) || !state::get::<mica_core::settings::ChipsBar>(),
+        );
         v.filters.setHidden(!matches!(route, Route::Search(_)));
         v.head.setHidden(!match &route {
             Route::Channel(_) => true,
@@ -1667,6 +1676,7 @@ impl Delegate {
     fn load_home(&self) {
         let chip = self.ivars().chip.get();
         self.ivars().more_topics.borrow_mut().clear();
+        self.prune_history();
         if chip > 0 {
             let name = CHIPS[chip];
             // Chips that are topic channels browse them; the rest search.
@@ -1686,19 +1696,38 @@ impl Delegate {
                 if generation != d.ivars().generation.get() {
                     return;
                 }
+                use mica_core::settings::{HomeSubscriptions, HomeTopics};
                 let sources: Vec<data::HomeSource> = match subs {
-                    Some(subs) if !subs.is_empty() => subs
+                    Some(subs) if !subs.is_empty() && state::get::<HomeSubscriptions>() => subs
                         .into_iter()
                         .map(|c| data::HomeSource::Channel(c.id))
                         .collect(),
-                    _ => data::TOPICS
-                        .iter()
-                        .map(|t| data::HomeSource::Topic(t.1))
-                        .collect(),
+                    _ if state::get::<HomeTopics>() || !state::get::<HomeSubscriptions>() => {
+                        data::TOPICS
+                            .iter()
+                            .map(|t| data::HomeSource::Topic(t.1))
+                            .collect()
+                    }
+                    _ => Vec::new(),
                 };
                 d.load_home_from(sources);
             },
         );
+    }
+
+    /// Delete history older than the "Keep watch history" setting.
+    fn prune_history(&self) {
+        use mica_core::settings::{HistoryRetention, Retention};
+        let days: i64 = match state::get::<HistoryRetention>() {
+            Retention::Forever => return,
+            Retention::Year => 365,
+            Retention::Days90 => 90,
+            Retention::Days30 => 30,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        state::write(move |s| s.prune_history(now - days * 86_400_000));
     }
 
     /// Two sources first; the rest load as the grid nears its end. Each page parse leaves
@@ -1706,6 +1735,7 @@ impl Delegate {
     pub(crate) fn load_home_from(&self, mut sources: Vec<data::HomeSource>) {
         let rest = sources.split_off(sources.len().min(2));
         *self.ivars().more_topics.borrow_mut() = rest;
+        let shorts = state::get::<mica_core::settings::ShortsOnHome>();
         self.load_grid(async move {
             let mut feeds = Vec::new();
             let mut last_err = None;
@@ -1720,7 +1750,7 @@ impl Delegate {
             }
             match (feeds.is_empty(), last_err) {
                 (true, Some(e)) => Err(e),
-                _ => Ok(data::interleave(feeds)),
+                _ => Ok(shorts_filtered(data::interleave(feeds), shorts)),
             }
         });
     }
@@ -1788,6 +1818,33 @@ impl Delegate {
         if *self.ivars().route.borrow() == Route::Home {
             crate::pages::report_start_time();
         }
+        if state::get::<mica_core::settings::HideWatched>()
+            && let Ok(items) = r
+        {
+            state::with_store(
+                |s| s.history(5000),
+                move |d, seen| {
+                    let seen: std::collections::HashSet<String> = seen
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|h| h.video_id)
+                        .collect();
+                    let items = items
+                        .into_iter()
+                        .filter(|v| !seen.contains(&v.id))
+                        .collect();
+                    d.show_videos(generation, Ok(items));
+                },
+            );
+            return;
+        }
+        self.show_videos(generation, r);
+    }
+
+    fn show_videos(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
         match r {
             Ok(items) => {
                 let empty = items.is_empty();
@@ -1848,7 +1905,9 @@ impl Delegate {
         match r {
             Ok(page) => {
                 self.show_status("", false);
-                if !state::get::<HistoryPaused>() {
+                if !state::get::<HistoryPaused>()
+                    && !state::get::<mica_core::settings::PrivateSession>()
+                {
                     let row = video_row(&page);
                     state::write(move |s| s.add_history(&row, 0.0));
                 }
@@ -2050,6 +2109,22 @@ impl Delegate {
         self.ivars().waiting.borrow_mut().clear();
         g
     }
+}
+
+/// Home's Shorts setting: hide them all, or keep one in four.
+fn shorts_filtered(items: Vec<VideoItem>, mode: mica_core::settings::ShortsMode) -> Vec<VideoItem> {
+    use mica_core::settings::ShortsMode;
+    let mut n = 0;
+    items
+        .into_iter()
+        .filter(|v| {
+            if !v.short || mode == ShortsMode::Show {
+                return true;
+            }
+            n += 1;
+            mode == ShortsMode::Fewer && n % 4 == 1
+        })
+        .collect()
 }
 
 /// A place in back/forward history and how far down it was scrolled.
