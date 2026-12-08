@@ -83,6 +83,20 @@ define_class!(
     unsafe impl NSSearchFieldDelegate for Controller {}
 
     unsafe impl NSControlTextEditingDelegate for Controller {
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn do_command(&self, _c: &NSControl, _t: &NSTextView, cmd: objc2::runtime::Sel) -> bool {
+            guard(|| {
+                if cmd != sel!(insertNewline:) {
+                    return false;
+                }
+                let first = self.ivars().matches.borrow().first().copied();
+                if let (View::Search(_), Some(s)) = (&*self.ivars().view.borrow(), first) {
+                    self.open(s.pane, Some(s.id));
+                }
+                true
+            })
+        }
+
         #[unsafe(method(controlTextDidChange:))]
         fn text_changed(&self, _n: &NSNotification) {
             guard(|| {
