@@ -9,7 +9,9 @@ use objc2_app_kit::*;
 use objc2_foundation::NSString;
 
 use crate::theme::*;
-use crate::ui::{Delegate, avatar_hue, dim, flip, join, label, pill_button, rect};
+use objc2::DefinedClass;
+
+use crate::ui::{Delegate, avatar_hue, flip, join, label, pill_button, rect};
 
 const BASE_H: f64 = 148.0;
 /// YouTube channel banners are about 6.2 : 1.
@@ -25,7 +27,7 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
     let mtm = d.mtm();
     let head = &d.views().head;
     clear_head(head);
-    let banner = flip(mtm, Some(SOFT), 16.0);
+    let banner = flip(mtm, Some(pal().soft), 16.0);
     banner.setHidden(page.banner.is_none());
     if let Some(url) = &page.banner {
         d.image_into(&banner, &format!("banner/{url}"), url, 2400);
@@ -40,13 +42,13 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
                 .next()
                 .map(String::from)
                 .unwrap_or_default();
-            let letter = label(mtm, &initial, 32.0, true, INK);
+            let letter = label(mtm, &initial, 32.0, true, pal().ink);
             letter.setAlignment(NSTextAlignment::Center);
             letter.setFrame(rect(0.0, 20.0, 80.0, 40.0));
             avatar.addSubview(&letter);
         }
     }
-    let name = label(mtm, &page.title, 34.0, true, INK);
+    let name = label(mtm, &page.title, 34.0, true, pal().ink);
     let meta = label(
         mtm,
         &join(
@@ -59,17 +61,23 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
         ),
         13.0,
         false,
-        MUTE,
+        pal().mute,
     );
     let desc = label(
         mtm,
         page.description.lines().next().unwrap_or(""),
         13.0,
         false,
-        MUTE,
+        pal().mute,
     );
-    let subscribe = pill_button(mtm, "Subscribe", d.target(), sel!(laterNote:), true);
-    dim(&subscribe, "Subscriptions arrive later in this build");
+    let subscribe = pill_button(mtm, "Subscribe", d.target(), sel!(toggleSubscribe:), true);
+    *d.ivars().channel_row.borrow_mut() = Some(mica_store::ChannelRow {
+        id: page.id.clone(),
+        title: page.title.clone(),
+        handle: page.handle.clone(),
+        avatar_url: page.avatar.clone(),
+    });
+    crate::ui::sync_subscribe(&subscribe, page.id.clone());
     for v in [
         &*banner as &NSView,
         &avatar,

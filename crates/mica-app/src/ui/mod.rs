@@ -21,7 +21,8 @@ use crate::fonts::font;
 use crate::icons;
 use crate::images::{self, CACHE_BYTES, Lru, Surface};
 use crate::theme::*;
-use crate::{data, guard};
+use crate::{data, guard, state};
+use mica_core::settings::{HistoryPaused, SearchHistoryPaused, SearchSuggestionsOnline};
 
 mod thumbs;
 mod views;
@@ -129,7 +130,8 @@ impl Route {
 
 pub struct Ivars {
     pub(crate) window: OnceCell<Retained<NSWindow>>,
-    v: OnceCell<Views>,
+    /// Rebuilt whole when the theme changes (every view takes its colours at build time).
+    v: RefCell<Option<Rc<Views>>>,
     pub(crate) route: RefCell<Route>,
     back: RefCell<Vec<Visit>>,
     fwd: RefCell<Vec<Visit>>,
@@ -148,14 +150,16 @@ pub struct Ivars {
     /// Whether the rail was showing at the last layout.
     rail_shown: Cell<bool>,
     chip: Cell<usize>,
-    /// shortcut: in memory until mica-store's `search_history` lands; feeds suggestions.
-    searches: RefCell<Vec<String>>,
+    /// Bumped per keystroke so a late online answer for older text is dropped.
+    suggest_seq: Cell<u64>,
+    /// The channel on screen (channel page or watch page), for Subscribe.
+    pub(crate) channel_row: RefCell<Option<mica_store::ChannelRow>>,
     pub(crate) watch: RefCell<Option<crate::watch::WatchViews>>,
     /// The watch page's large image, outside the LRU.
     pinned: RefCell<Vec<Rc<Surface>>>,
     toast_seq: Cell<u64>,
     /// Home's topic channels not loaded yet.
-    more_topics: RefCell<Vec<&'static str>>,
+    more_topics: RefCell<Vec<data::HomeSource>>,
     fetching_more: Cell<bool>,
 }
 
@@ -202,10 +206,30 @@ define_class!(
         fn did_finish_launching(&self, _n: &NSNotification) {
             guard(|| {
                 self.build();
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
+                if let Ok(spec) = std::env::var("MICA_TEST_SET") {
+                    test_settings_later(spec);
+                }
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 let start = std::env::var("MICA_TEST_ROUTE").ok().and_then(|r| test_route(&r));
+                #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+                let start = None;
                 self.navigate(start.unwrap_or(Route::Home));
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
+                }
+            })
+        }
+
+        /// Queued settings and history writes reach the disk before quitting (a quit right
+        /// after the intro could lose its last choices).
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _n: &NSNotification) {
+            guard(|| {
+                if let Some(s) = crate::startup::store()
+                    && s.flush().is_err()
+                {
+                    eprintln!("mica: some changes may not have been saved");
                 }
             })
         }
@@ -449,6 +473,41 @@ define_class!(
             })
         }
 
+        #[unsafe(method(toggleSubscribe:))]
+        fn toggle_subscribe(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                let Some(row) = self.ivars().channel_row.borrow().clone() else { return };
+                let Some(b) = sender.map(|b| b.retain()) else { return };
+                let now = b.tag() == 1; // tag 1 = subscribed
+                let b = dispatch2::MainThreadBound::new(b, self.mtm());
+                let id = row.id.clone();
+                state::with_store(
+                    move |s| {
+                        if now { s.unsubscribe(&id) } else { s.subscribe(&row, "mica") }?;
+                        Ok(!now)
+                    },
+                    move |d, r| match r {
+                        Some(on) => {
+                            style_subscribe(b.get(d.mtm()), on);
+                            d.toast(if on { "Subscribed" } else { "Unsubscribed" });
+                        }
+                        None => d.toast("Couldn't save that. Try again."),
+                    },
+                );
+            })
+        }
+
+        #[unsafe(method(saveWatchLater:))]
+        fn save_watch_later(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let Some(row) = self.watch_video_row() else { return };
+                state::with_store(
+                    move |s| s.add_to_playlist(mica_store::WATCH_LATER, &row),
+                    |d, r| d.toast(if r.is_some() { "Saved to Watch later" } else { "Couldn't save that. Try again." }),
+                );
+            })
+        }
+
         #[unsafe(method(laterNote:))]
         fn later_note(&self, sender: Option<&NSButton>) {
             guard(|| {
@@ -470,12 +529,47 @@ define_class!(
     }
 );
 
+/// `MICA_TEST_SET=theme=paper,appearance=light,...` changes settings 5 s after launch,
+/// to check they apply live.
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_settings_later(spec: String) {
+    use mica_core::settings::*;
+    crate::runtime().spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        crate::on_main(move |_| {
+            let s = state::settings();
+            for kv in spec.split(',') {
+                let Some((k, v)) = kv.split_once('=') else {
+                    continue;
+                };
+                let j = serde_json::Value::String(v.into());
+                let n = v.parse::<u8>().ok();
+                match k {
+                    "theme" => serde_json::from_value(j).map(|x| s.set::<Theme>(x)).is_ok(),
+                    "appearance" => serde_json::from_value(j)
+                        .map(|x| s.set::<Appearance>(x))
+                        .is_ok(),
+                    "accent" => serde_json::from_value(j)
+                        .map(|x| s.set::<Accent>(x))
+                        .is_ok(),
+                    "density" => serde_json::from_value(j)
+                        .map(|x| s.set::<Density>(x))
+                        .is_ok(),
+                    "videos_per_row" => n.map(|x| s.set::<VideosPerRow>(x)).is_some(),
+                    _ => false,
+                };
+            }
+        });
+    });
+}
+
 /// `MICA_TEST_ROUTE=watch:<id>|channel:<id>|search:<q>` opens a screen in a test window.
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
 fn test_route(s: &str) -> Option<Route> {
     let (kind, arg) = s.split_once(':')?;
     Some(match kind {
-        "watch" => Route::Watch(arg.into()),
-        "channel" => Route::Channel(arg.into()),
+        "watch" if data::valid_video_id(arg) => Route::Watch(arg.into()),
+        "channel" if data::valid_channel_id(arg) => Route::Channel(arg.into()),
         "search" => Route::Search(arg.into()),
         _ => return None,
     })
@@ -485,7 +579,7 @@ impl Delegate {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             window: OnceCell::new(),
-            v: OnceCell::new(),
+            v: RefCell::new(None),
             route: RefCell::new(Route::Home),
             back: RefCell::new(Vec::new()),
             fwd: RefCell::new(Vec::new()),
@@ -501,7 +595,8 @@ impl Delegate {
             collapsed: Cell::new(false),
             rail_shown: Cell::new(false),
             chip: Cell::new(0),
-            searches: RefCell::new(Vec::new()),
+            suggest_seq: Cell::new(0),
+            channel_row: RefCell::new(None),
             watch: RefCell::new(None),
             pinned: RefCell::new(Vec::new()),
             toast_seq: Cell::new(0),
@@ -511,11 +606,92 @@ impl Delegate {
         unsafe { msg_send![super(this), init] }
     }
 
-    pub(crate) fn views(&self) -> &Views {
+    pub(crate) fn views(&self) -> Rc<Views> {
         self.ivars()
             .v
-            .get()
+            .borrow()
+            .clone()
             .unwrap_or_else(|| crate::fatal("views used before the window was built"))
+    }
+
+    fn built(&self) -> bool {
+        self.ivars().v.borrow().is_some()
+    }
+
+    /// Theme, appearance and accent from settings into the palette and AppKit's
+    /// appearance (so text fields, scrollers and menus match).
+    fn apply_theme(&self) {
+        use mica_core::settings::{Accent, Appearance, AppearanceMode, Theme};
+        let app = NSApplication::sharedApplication(self.mtm());
+        let mode = state::get::<Appearance>();
+        let name = match mode {
+            AppearanceMode::Dark => Some(unsafe { NSAppearanceNameDarkAqua }),
+            AppearanceMode::Light => Some(unsafe { NSAppearanceNameAqua }),
+            AppearanceMode::System => None,
+        };
+        app.setAppearance(name.and_then(NSAppearance::appearanceNamed).as_deref());
+        let dark = match mode {
+            AppearanceMode::Dark => true,
+            AppearanceMode::Light => false,
+            AppearanceMode::System => app
+                .effectiveAppearance()
+                .name()
+                .to_string()
+                .contains("Dark"),
+        };
+        crate::theme::set_palette(crate::theme::palette(
+            state::get::<Theme>(),
+            dark,
+            state::get::<Accent>(),
+        ));
+        crate::theme::set_density(state::get::<mica_core::settings::Density>());
+    }
+
+    /// Follow settings live: re-read them whenever one changes.
+    fn watch_settings(&self) {
+        let mut rx = state::settings().subscribe();
+        crate::runtime().spawn(async move {
+            while rx.changed().await.is_ok() {
+                let key = rx.borrow_and_update().key;
+                crate::on_main(move |d| d.on_setting(key));
+            }
+        });
+    }
+
+    fn on_setting(&self, key: &str) {
+        state::follow_settings();
+        match key {
+            "theme" | "appearance" | "accent" | "*" => self.rebuild(),
+            "density" | "videos_per_row" => {
+                self.apply_theme();
+                self.views().layout.setMinimumLineSpacing(gap_y());
+                self.relayout();
+            }
+            "sidebar_collapsed" => {
+                self.ivars()
+                    .collapsed
+                    .set(state::get::<mica_core::settings::SidebarCollapsed>());
+                self.relayout();
+            }
+            _ => {}
+        }
+    }
+
+    /// Build every view again in the current palette and show the same screen.
+    fn rebuild(&self) {
+        self.apply_theme();
+        let Some(window) = self.ivars().window.get() else {
+            return;
+        };
+        let v = Rc::new(self.build_views(self.mtm()));
+        window.setBackgroundColor(Some(&color(pal().bg)));
+        window.setContentView(Some(&v.root));
+        *self.ivars().v.borrow_mut() = Some(v);
+        self.ivars().rail_shown.set(!self.ivars().rail_shown.get());
+        self.style_chips();
+        self.style_filters();
+        let r = self.ivars().route.borrow().clone();
+        self.show(r);
     }
 
     pub(crate) fn target(&self) -> Option<&AnyObject> {
@@ -525,15 +701,19 @@ impl Delegate {
     fn build(&self) {
         let mtm = self.mtm();
         let app = NSApplication::sharedApplication(mtm);
-        let test = std::env::var_os("MICA_TEST_WINDOW").is_some();
+        // Test hooks exist only in debug builds or with `--features test-hooks`, never in
+        // a release bundle (security review).
+        let test = cfg!(any(debug_assertions, feature = "test-hooks"))
+            && std::env::var_os("MICA_TEST_WINDOW").is_some();
         app.setActivationPolicy(if test {
             NSApplicationActivationPolicy::Accessory
         } else {
             NSApplicationActivationPolicy::Regular
         });
-        app.setAppearance(
-            NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
-        );
+        self.apply_theme();
+        self.ivars()
+            .collapsed
+            .set(state::get::<mica_core::settings::SidebarCollapsed>());
         app.setMainMenu(Some(&main_menu(mtm)));
 
         let style = NSWindowStyleMask::Titled
@@ -561,7 +741,7 @@ impl Delegate {
         window.setToolbarStyle(NSWindowToolbarStyle::Unified);
         // Plan §4 / review E-4: small enough for split view on a 13-inch MacBook.
         window.setContentMinSize(NSSize::new(720.0, 480.0));
-        window.setBackgroundColor(Some(&color(BG)));
+        window.setBackgroundColor(Some(&color(pal().bg)));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
 
         let v = self.build_views(mtm);
@@ -571,11 +751,12 @@ impl Delegate {
             v.field.setNextKeyView(Some(&v.grid));
             v.grid.setNextKeyView(Some(&v.field));
         }
-        let _ = self.ivars().v.set(v);
+        *self.ivars().v.borrow_mut() = Some(Rc::new(v));
         let _ = self.ivars().window.set(window.clone());
         self.style_chips();
         self.style_filters();
         self.watch_swipes();
+        self.watch_settings();
 
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
@@ -607,7 +788,7 @@ impl Delegate {
         let root: Retained<RootView> = unsafe { msg_send![RootView::alloc(mtm), init] };
         root.setWantsLayer(true);
         if let Some(l) = root.layer() {
-            l.setBackgroundColor(Some(&color(BG).CGColor()));
+            l.setBackgroundColor(Some(&color(pal().bg).CGColor()));
         }
 
         // Top bar.
@@ -623,19 +804,19 @@ impl Delegate {
         logo.setImage(logo_image().as_deref());
         logo.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
         logo.setAccessibilityLabel(Some(ns_string!("Mica")));
-        let name = label(mtm, "Mica", 18.0, true, INK);
-        let pill = flip(mtm, Some(BG), 20.0);
+        let name = label(mtm, "Mica", 18.0, true, pal().ink);
+        let pill = flip(mtm, Some(pal().bg), 20.0);
         if let Some(l) = pill.layer() {
             l.setBorderWidth(1.0);
-            l.setBorderColor(Some(&color(LINE).CGColor()));
+            l.setBorderColor(Some(&color(pal().line).CGColor()));
         }
         let field = NSTextField::new(mtm);
         field.setBordered(false);
         field.setDrawsBackground(false);
         field.setFocusRingType(NSFocusRingType::None);
         field.setFont(Some(&font(14.0, false)));
-        field.setTextColor(Some(&color(INK)));
-        field.setPlaceholderAttributedString(Some(&attributed("Search", 14.0, false, MUTE)));
+        field.setTextColor(Some(&color(pal().ink)));
+        field.setPlaceholderAttributedString(Some(&attributed("Search", 14.0, false, pal().mute)));
         field.setAccessibilityLabel(Some(ns_string!("Search YouTube")));
         unsafe {
             field.setTarget(t);
@@ -645,13 +826,13 @@ impl Delegate {
         let go = icon_button(mtm, icons::SEARCH, "Search", t, sel!(runSearch:));
         go.setWantsLayer(true);
         if let Some(l) = go.layer() {
-            l.setBackgroundColor(Some(&color(SOFT).CGColor()));
+            l.setBackgroundColor(Some(&color(pal().soft).CGColor()));
         }
-        let divider = flip(mtm, Some(LINE), 0.0);
+        let divider = flip(mtm, Some(pal().line), 0.0);
         pill.addSubview(&field);
         pill.addSubview(&go);
         pill.addSubview(&divider);
-        let suggest = flip(mtm, Some(SOFT), 12.0);
+        let suggest = flip(mtm, Some(pal().soft), 12.0);
         suggest.setHidden(true);
         suggest.setAccessibilityRole(Some(unsafe { NSAccessibilityListRole }));
         suggest.setAccessibilityLabel(Some(ns_string!("Search suggestions")));
@@ -671,7 +852,7 @@ impl Delegate {
         }
 
         // Sidebar.
-        let side_doc = flip(mtm, Some(BG), 0.0);
+        let side_doc = flip(mtm, Some(pal().bg), 0.0);
         let mut side = Vec::new();
         for (i, entry) in SIDE.iter().enumerate() {
             let row = flip(mtm, None, 10.0);
@@ -681,19 +862,19 @@ impl Delegate {
                     if let Some(l) = row.layer() {
                         l.setMasksToBounds(false);
                     }
-                    row.addSubview(&icons::view(mtm, svg, 20.0, &color(INK).CGColor()));
-                    row.addSubview(&label(mtm, text, 14.0, false, INK));
+                    row.addSubview(&icons::view(mtm, svg, 20.0, &color(pal().ink).CGColor()));
+                    row.addSubview(&label(mtm, text, 14.0, false, pal().ink));
                     let hit = text_button(mtm, "", t, sel!(navClicked:));
                     hit.setTransparent(true);
                     hit.setTag(i as NSInteger);
                     hit.setAccessibilityLabel(Some(&NSString::from_str(text)));
                     row.addSubview(&hit);
                 }
-                Side::Header(text) => row.addSubview(&label(mtm, text, 15.0, true, INK)),
+                Side::Header(text) => row.addSubview(&label(mtm, text, 15.0, true, pal().ink)),
                 Side::Rule => {
                     row.setWantsLayer(true);
                     if let Some(l) = row.layer() {
-                        l.setBackgroundColor(Some(&color(LINE).CGColor()));
+                        l.setBackgroundColor(Some(&color(pal().line).CGColor()));
                     }
                 }
             }
@@ -707,7 +888,7 @@ impl Delegate {
         side_scroll.setHasVerticalScroller(false);
 
         // Chip bar (Home only).
-        let chip_bar = flip(mtm, Some(BG), 0.0);
+        let chip_bar = flip(mtm, Some(pal().bg), 0.0);
         let chips: Vec<_> = CHIPS
             .iter()
             .enumerate()
@@ -724,7 +905,7 @@ impl Delegate {
             .collect();
 
         // Search filters (Search only).
-        let filters = flip(mtm, Some(BG), 0.0);
+        let filters = flip(mtm, Some(pal().bg), 0.0);
         filters.setHidden(true);
         filters.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
         filters.setAccessibilityLabel(Some(ns_string!("Search filters")));
@@ -749,12 +930,12 @@ impl Delegate {
             .collect();
 
         // Channel header (Channel only), filled in `fill_head`.
-        let head = flip(mtm, Some(BG), 0.0);
+        let head = flip(mtm, Some(pal().bg), 0.0);
 
         // Grid.
         let layout = NSCollectionViewFlowLayout::new(mtm);
         layout.setMinimumInteritemSpacing(GAP_X);
-        layout.setMinimumLineSpacing(GAP_Y);
+        layout.setMinimumLineSpacing(gap_y());
         layout.setSectionInset(NSEdgeInsets {
             top: 12.0,
             left: PAD,
@@ -772,26 +953,26 @@ impl Delegate {
             grid.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
         grid.setSelectable(true);
-        grid.setBackgroundColors(Some(&NSArray::from_retained_slice(&[color(BG)])));
+        grid.setBackgroundColors(Some(&NSArray::from_retained_slice(&[color(pal().bg)])));
         grid.setAccessibilityLabel(Some(ns_string!("Videos")));
         let scroll = NSScrollView::new(mtm);
         scroll.setDocumentView(Some(&grid));
         scroll.setHasVerticalScroller(true);
-        scroll.setBackgroundColor(&color(BG));
+        scroll.setBackgroundColor(&color(pal().bg));
 
         let watch_scroll = NSScrollView::new(mtm);
         watch_scroll.setHasVerticalScroller(true);
-        watch_scroll.setBackgroundColor(&color(BG));
+        watch_scroll.setBackgroundColor(&color(pal().bg));
         watch_scroll.setHidden(true);
 
-        let status = label(mtm, "", 14.0, false, MUTE);
+        let status = label(mtm, "", 14.0, false, pal().mute);
         status.setAlignment(NSTextAlignment::Center);
         let retry = pill_button(mtm, "Try again", t, sel!(retry:), false);
         retry.setHidden(true);
-        let toast = label(mtm, "", 14.0, true, BG);
+        let toast = label(mtm, "", 14.0, true, pal().bg);
         toast.setAlignment(NSTextAlignment::Center);
         toast.setDrawsBackground(true);
-        toast.setBackgroundColor(Some(&color(INK)));
+        toast.setBackgroundColor(Some(&color(pal().ink)));
         toast.setWantsLayer(true);
         if let Some(l) = toast.layer() {
             l.setCornerRadius(18.0);
@@ -845,7 +1026,7 @@ impl Delegate {
     }
 
     pub(crate) fn relayout(&self) {
-        let Some(v) = self.ivars().v.get() else {
+        let Some(v) = self.ivars().v.borrow().clone() else {
             return;
         };
         let NSSize {
@@ -1002,7 +1183,7 @@ impl Delegate {
             let on = nav == Some(k);
             row.setWantsLayer(true);
             if let Some(l) = row.layer() {
-                let fill = on.then(|| color(SOFT).CGColor());
+                let fill = on.then(|| color(pal().soft).CGColor());
                 l.setBackgroundColor(fill.as_deref());
             }
             if let Some(t) = row
@@ -1030,7 +1211,7 @@ impl Delegate {
     pub(crate) fn navigate(&self, route: Route) {
         let y = self.scroll_y();
         let prev = self.ivars().route.replace(route.clone());
-        if self.ivars().v.get().is_some() && prev != route {
+        if self.built() && prev != route {
             push_capped(
                 &mut self.ivars().back.borrow_mut(),
                 Visit { route: prev, y },
@@ -1058,19 +1239,20 @@ impl Delegate {
         self.show(visit.route);
     }
 
-    fn active_scroll(&self) -> &NSScrollView {
+    fn active_scroll(&self) -> Retained<NSScrollView> {
         let v = self.views();
         if v.watch_scroll.isHidden() {
-            &v.scroll
+            v.scroll.clone()
         } else {
-            &v.watch_scroll
+            v.watch_scroll.clone()
         }
     }
 
     fn scroll_y(&self) -> f64 {
-        match self.ivars().v.get() {
-            Some(_) => self.active_scroll().contentView().bounds().origin.y,
-            None => 0.0,
+        if self.built() {
+            self.active_scroll().contentView().bounds().origin.y
+        } else {
+            0.0
         }
     }
 
@@ -1183,8 +1365,8 @@ impl Delegate {
         }
     }
 
-    /// Home: the topic channels until subscriptions exist (spec "Data"); a chip runs a
-    /// search for its topic.
+    /// Home: the latest from subscribed channels, else the topic channels (spec "Data");
+    /// a chip browses or searches its topic.
     fn load_home(&self) {
         let chip = self.ivars().chip.get();
         self.ivars().more_topics.borrow_mut().clear();
@@ -1199,21 +1381,40 @@ impl Delegate {
             }
             return;
         }
-        // Two topics first; the rest load as the grid nears its end. Each topic page
-        // parse leaves 2–3 MB of malloc residue (open bug), so five at launch broke the
-        // idle gate (50 MB).
-        let (first, rest) = data::TOPICS.split_at(2);
-        self.ivars()
-            .more_topics
-            .borrow_mut()
-            .extend(rest.iter().map(|t| t.1));
-        let first: Vec<&'static str> = first.iter().map(|t| t.1).collect();
+        let generation = self.ivars().generation.get();
+        self.show_status("Loading videos…", false);
+        state::with_store(
+            |s| s.subscriptions(),
+            move |d, subs| {
+                if generation != d.ivars().generation.get() {
+                    return;
+                }
+                let sources: Vec<data::HomeSource> = match subs {
+                    Some(subs) if !subs.is_empty() => subs
+                        .into_iter()
+                        .map(|c| data::HomeSource::Channel(c.id))
+                        .collect(),
+                    _ => data::TOPICS
+                        .iter()
+                        .map(|t| data::HomeSource::Topic(t.1))
+                        .collect(),
+                };
+                d.load_home_from(sources);
+            },
+        );
+    }
+
+    /// Two sources first; the rest load as the grid nears its end. Each page parse leaves
+    /// 2–3 MB of malloc residue (open bug), so five at launch broke the idle gate (50 MB).
+    fn load_home_from(&self, mut sources: Vec<data::HomeSource>) {
+        let rest = sources.split_off(sources.len().min(2));
+        *self.ivars().more_topics.borrow_mut() = rest;
         self.load_grid(async move {
             let mut feeds = Vec::new();
             let mut last_err = None;
-            for id in first {
-                match data::topic(id).await {
-                    Ok(f) => feeds.push(f.videos),
+            for src in &sources {
+                match data::home_videos(src).await {
+                    Ok(v) => feeds.push(v),
                     Err(e) => last_err = Some(e),
                 }
             }
@@ -1237,12 +1438,12 @@ impl Delegate {
             let mut m = self.ivars().more_topics.borrow_mut();
             (!m.is_empty()).then(|| m.remove(0))
         };
-        let Some(id) = next else { return };
+        let Some(src) = next else { return };
         self.ivars().fetching_more.set(true);
         let generation = self.ivars().generation.get();
         crate::runtime().spawn(async move {
-            let r = data::topic(id).await;
-            crate::on_main(move |d| d.on_more(generation, r.map(|f| f.videos)));
+            let r = data::home_videos(&src).await;
+            crate::on_main(move |d| d.on_more(generation, r));
         });
     }
 
@@ -1343,6 +1544,10 @@ impl Delegate {
         match r {
             Ok(page) => {
                 self.show_status("", false);
+                if !state::get::<HistoryPaused>() {
+                    let row = video_row(&page);
+                    state::write(move |s| s.add_history(&row, 0.0));
+                }
                 self.open_watch(page);
                 self.restore_scroll();
             }
@@ -1360,24 +1565,42 @@ impl Delegate {
     // ---- Search suggestions ----
 
     fn remember_search(&self, q: &str) {
-        let mut s = self.ivars().searches.borrow_mut();
-        s.retain(|x| !x.eq_ignore_ascii_case(q));
-        s.insert(0, q.to_owned());
-        s.truncate(50);
+        if state::get::<SearchHistoryPaused>() {
+            return;
+        }
+        let q = q.to_owned();
+        state::write(move |s| s.record_search(&q));
     }
 
-    /// Past searches that start with what is typed (plan §4: suggestions also come from
-    /// YouTube; that source is an open bug until its host is allowed).
+    /// Past searches starting with what is typed, then YouTube's suggestions when the
+    /// user has switched them on (Settings → Privacy; off by default).
     fn update_suggestions(&self) {
+        let typed = self.views().field.stringValue().to_string();
+        let local = state::read_now(|s| s.recent_searches(typed.trim(), 8)).unwrap_or_default();
+        self.show_suggestions(merge_suggestions(local.clone(), Vec::new(), &typed));
+        let seq = self.ivars().suggest_seq.get() + 1;
+        self.ivars().suggest_seq.set(seq);
+        if typed.trim().is_empty() || !state::get::<SearchSuggestionsOnline>() {
+            return;
+        }
+        crate::runtime().spawn(async move {
+            let online = data::online_suggestions(typed.trim()).await;
+            crate::on_main(move |d| {
+                if d.ivars().suggest_seq.get() == seq {
+                    d.show_suggestions(merge_suggestions(local, online, &typed));
+                }
+            });
+        });
+    }
+
+    fn show_suggestions(&self, matches: Vec<String>) {
         let v = self.views();
-        let typed = v.field.stringValue().to_string().to_lowercase();
-        let matches = suggestions(&self.ivars().searches.borrow(), &typed);
         for old in v.suggest.subviews().iter() {
             old.removeFromSuperview();
         }
         for (i, q) in matches.iter().enumerate() {
             let b = text_button(self.mtm(), q, self.target(), sel!(pickSuggestion:));
-            b.setAttributedTitle(&attributed(q, 14.0, false, INK));
+            b.setAttributedTitle(&attributed(q, 14.0, false, pal().ink));
             b.setAlignment(NSTextAlignment::Left);
             b.setFrame(rect(16.0, 6.0 + i as f64 * 36.0, 400.0, 36.0));
             v.suggest.addSubview(&b);
@@ -1413,7 +1636,11 @@ impl Delegate {
     fn style_filters(&self) {
         let on = self.ivars().filter.get();
         for (i, c) in self.views().filter_chips.iter().enumerate() {
-            let (fg, bg) = if i == on { (BG, INK) } else { (INK, SOFT) };
+            let (fg, bg) = if i == on {
+                (pal().bg, pal().ink)
+            } else {
+                (pal().ink, pal().soft)
+            };
             c.setAttributedTitle(&attributed(SEARCH_FILTERS[i].0, 14.0, true, fg));
             c.setAccessibilitySelected(i == on);
             if let Some(l) = c.layer() {
@@ -1425,7 +1652,11 @@ impl Delegate {
     fn style_chips(&self) {
         let on = self.ivars().chip.get();
         for (i, c) in self.views().chips.iter().enumerate() {
-            let (fg, bg) = if i == on { (BG, INK) } else { (INK, SOFT) };
+            let (fg, bg) = if i == on {
+                (pal().bg, pal().ink)
+            } else {
+                (pal().ink, pal().soft)
+            };
             c.setAttributedTitle(&attributed(CHIPS[i], 14.0, true, fg));
             c.setAccessibilitySelected(i == on);
             if let Some(l) = c.layer() {
@@ -1436,7 +1667,9 @@ impl Delegate {
 
     fn pill_focus(&self, on: bool) {
         if let Some(l) = self.views().pill.layer() {
-            l.setBorderColor(Some(&color(if on { ACC } else { LINE }).CGColor()));
+            l.setBorderColor(Some(
+                &color(if on { pal().acc } else { pal().line }).CGColor(),
+            ));
         }
     }
 
@@ -1501,15 +1734,58 @@ fn push_capped(list: &mut Vec<Visit>, r: Visit) {
     list.push(r);
 }
 
-/// Up to 8 past searches starting with `typed` (case-insensitive), most recent first.
-fn suggestions(past: &[String], typed: &str) -> Vec<String> {
-    if typed.is_empty() {
-        return past.iter().take(8).cloned().collect();
+/// What the store keeps of a watch page's video.
+pub(crate) fn video_row(p: &WatchPage) -> mica_store::VideoRow {
+    mica_store::VideoRow {
+        id: p.id.clone(),
+        title: p.title.clone(),
+        channel_id: p.channel_id.clone(),
+        channel_title: Some(p.channel.clone()),
+        views: p.views.clone(),
+        thumb_url: images::thumb_url(&p.id),
+        ..Default::default()
     }
-    past.iter()
-        .filter(|q| q.to_lowercase().starts_with(typed) && q.to_lowercase() != typed)
-        .take(8)
-        .cloned()
+}
+
+/// A Subscribe button's look for `on` (tag 1 = subscribed): `ink` fill to subscribe,
+/// `soft` once subscribed (DESIGN.md "Buttons").
+pub(crate) fn style_subscribe(b: &NSButton, on: bool) {
+    let (title, fg, bg) = if on {
+        ("Subscribed", pal().ink, pal().soft)
+    } else {
+        ("Subscribe", pal().bg, pal().ink)
+    };
+    b.setTag(on as NSInteger);
+    b.setAttributedTitle(&attributed(title, 14.0, true, fg));
+    if let Some(l) = b.layer() {
+        l.setBackgroundColor(Some(&color(bg).CGColor()));
+    }
+}
+
+/// Show whether the channel on screen is subscribed, once the store answers.
+pub(crate) fn sync_subscribe(b: &NSButton, channel_id: String) {
+    let b = dispatch2::MainThreadBound::new(b.retain(), b.mtm());
+    state::with_store(
+        move |s| s.is_subscribed(&channel_id),
+        move |d, r| {
+            style_subscribe(b.get(d.mtm()), r.unwrap_or(false));
+        },
+    );
+}
+
+/// Past searches first, then online ones, without repeats or the typed text itself;
+/// at most 10.
+fn merge_suggestions(local: Vec<String>, online: Vec<String>, typed: &str) -> Vec<String> {
+    let typed = typed.trim().to_lowercase();
+    let mut seen = HashSet::new();
+    local
+        .into_iter()
+        .chain(online)
+        .filter(|q| {
+            let k = q.trim().to_lowercase();
+            k != typed && seen.insert(k)
+        })
+        .take(10)
         .collect()
 }
 
@@ -1584,15 +1860,15 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_match_prefix_recent_first() {
-        let past = vec![
-            "rust talks".to_string(),
-            "Rust tutorial".into(),
-            "jazz".into(),
-        ];
-        assert_eq!(suggestions(&past, "ru"), ["rust talks", "Rust tutorial"]);
-        assert_eq!(suggestions(&past, "jazz"), Vec::<String>::new());
-        assert_eq!(suggestions(&past, "").len(), 3);
+    fn suggestions_put_history_first_without_repeats() {
+        let local = vec!["rust talks".to_string(), "rust".into()];
+        let online = vec!["Rust Talks".to_string(), "rust book".into()];
+        assert_eq!(
+            merge_suggestions(local, online, "Rust"),
+            ["rust talks", "rust book"]
+        );
+        let many: Vec<String> = (0..20).map(|i| format!("q{i}")).collect();
+        assert_eq!(merge_suggestions(many, vec![], "").len(), 10);
     }
 
     #[test]
@@ -1632,7 +1908,12 @@ mod tests {
 
     #[test]
     fn test_routes_parse() {
-        assert_eq!(test_route("watch:abc"), Some(Route::Watch("abc".into())));
+        assert_eq!(
+            test_route("watch:dQw4w9WgXcQ"),
+            Some(Route::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(test_route("watch:../x"), None);
+        assert_eq!(test_route("channel:UCnot-an-id"), None);
         assert_eq!(test_route("search:a:b"), Some(Route::Search("a:b".into())));
         assert_eq!(test_route("nope"), None);
     }

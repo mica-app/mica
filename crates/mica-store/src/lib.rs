@@ -323,6 +323,12 @@ impl Store {
         }
     }
 
+    /// Wait until every write queued so far (detached ones included) is done. The queue
+    /// runs in order, so an empty job behind them finishes last. Call before quitting.
+    pub fn flush(&self) -> Result<()> {
+        self.write(|_| Ok(()))
+    }
+
     /// Detached writes dropped because the queue was full or closed.
     pub fn dropped_writes(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
@@ -408,6 +414,27 @@ mod tests {
             .unwrap()
             .collect::<std::result::Result<_, _>>()
             .unwrap()
+    }
+
+    /// `flush` returns only after earlier detached writes are on disk.
+    #[test]
+    fn flush_waits_for_detached_writes() {
+        let t = TempDb::new("flush");
+        let s = Store::open(&t.path()).unwrap();
+        for i in 0..50 {
+            s.write_detached("test", move |c| {
+                c.execute(
+                    "INSERT OR REPLACE INTO setting (key, value, updated_at) VALUES (?1, '1', 0)",
+                    [format!("k{i}")],
+                )?;
+                Ok(())
+            });
+        }
+        s.flush().unwrap();
+        let n: i64 = s
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM setting", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(n, 50);
     }
 
     /// Migration 0001 from an empty (version 0) file: every table of UI build 1 exists,

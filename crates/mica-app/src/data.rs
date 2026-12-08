@@ -99,6 +99,90 @@ pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
     Ok(parse_comments(&v))
 }
 
+/// YouTube's suggestions for `q` (only reachable while the user has them switched on:
+/// the host policy follows the setting). Empty on any failure.
+pub async fn online_suggestions(q: &str) -> Vec<String> {
+    let Some(http) = crate::state::http() else {
+        return Vec::new();
+    };
+    let url = format!(
+        "https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&ds=yt&q={}",
+        percent_encode(q)
+    );
+    match http.get(&url, mica_core::Body::Addon).await {
+        Ok(body) => parse_suggestions(&body),
+        Err(_) => {
+            eprintln!("mica: online suggestions failed");
+            Vec::new()
+        }
+    }
+}
+
+/// `["query", ["s1", "s2", ...]]`.
+fn parse_suggestions(body: &[u8]) -> Vec<String> {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get(1)?.as_array().map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(String::from))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// RFC 3986: everything but unreserved characters as %XX (UTF-8 bytes).
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// YouTube's video id shape: 11 of `A–Z a–z 0–9 - _`.
+pub fn valid_video_id(s: &str) -> bool {
+    s.len() == 11
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A channel id: `UC` and 22 of `A–Z a–z 0–9 - _`.
+pub fn valid_channel_id(s: &str) -> bool {
+    s.len() == 24
+        && s.starts_with("UC")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Where Home's videos come from: subscribed channels, else the topic channels.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HomeSource {
+    Topic(&'static str),
+    Channel(String),
+}
+
+pub async fn home_videos(src: &HomeSource) -> Result<Vec<VideoItem>, YtError> {
+    match src {
+        HomeSource::Topic(id) => Ok(topic(id).await?.videos),
+        HomeSource::Channel(id) => {
+            let page = channel(id).await?;
+            let mut videos = page.feed.videos;
+            // A channel's own Videos tab does not repeat the channel on each item.
+            for v in videos.iter_mut().filter(|v| v.channel.is_empty()) {
+                v.channel = page.title.clone();
+                v.channel_id = Some(page.id.clone());
+                v.avatar = page.avatar.clone();
+            }
+            Ok(videos)
+        }
+    }
+}
+
 /// Interleave several feeds so Home mixes topics instead of showing one block each,
 /// skipping repeats.
 pub fn interleave(feeds: Vec<Vec<VideoItem>>) -> Vec<VideoItem> {
@@ -126,6 +210,16 @@ mod tests {
             id: id.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn suggestions_parse_and_queries_encode() {
+        assert_eq!(
+            parse_suggestions(br#"["ru",["rust","ruby"]]"#),
+            ["rust", "ruby"]
+        );
+        assert!(parse_suggestions(b"not json").is_empty());
+        assert_eq!(percent_encode("a b&c=é"), "a%20b%26c%3D%C3%A9");
     }
 
     #[test]

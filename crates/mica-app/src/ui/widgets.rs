@@ -159,7 +159,11 @@ pub(crate) fn pill_button(
     primary: bool,
 ) -> Retained<NSButton> {
     let b = text_button(mtm, title, target, action);
-    let (fg, bg) = if primary { (BG, INK) } else { (INK, SOFT) };
+    let (fg, bg) = if primary {
+        (pal().bg, pal().ink)
+    } else {
+        (pal().ink, pal().soft)
+    };
     b.setAttributedTitle(&attributed(title, 14.0, true, fg));
     b.setWantsLayer(true);
     if let Some(l) = b.layer() {
@@ -169,11 +173,15 @@ pub(crate) fn pill_button(
     b
 }
 
+/// Opacity of a control for a feature that arrives later; text stays at 4.5:1
+/// (tested in theme.rs).
+pub(crate) const DIM_ALPHA: f64 = 0.65;
+
 /// A control for a feature that arrives later: dimmed, and its tooltip and VoiceOver
 /// help say when (spec "Controls for features that arrive later").
 /// Pressing it shows that line as a toast, so it never silently does nothing.
 pub(crate) fn dim(b: &NSButton, when: &str) {
-    b.setAlphaValue(0.6);
+    b.setAlphaValue(DIM_ALPHA);
     b.setToolTip(Some(&NSString::from_str(when)));
     b.setAccessibilityHelp(Some(&NSString::from_str(when)));
     unsafe { b.setAction(Some(sel!(laterNote:))) };
@@ -189,7 +197,7 @@ pub(crate) fn icon_button(
     action: Sel,
 ) -> Retained<NSButton> {
     let b = text_button(mtm, "", target, action);
-    let icon = icons::view(mtm, svg, 20.0, &color(INK).CGColor());
+    let icon = icons::view(mtm, svg, 20.0, &color(pal().ink).CGColor());
     icon.setFrameOrigin(NSPoint::new(10.0, 10.0));
     b.addSubview(&icon);
     b.setAccessibilityLabel(Some(&NSString::from_str(a11y)));

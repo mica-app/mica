@@ -46,7 +46,7 @@ impl Delegate {
         let mtm = self.mtm();
         let t = self.target();
         let v = self.views();
-        let doc = flip(mtm, Some(BG), 0.0);
+        let doc = flip(mtm, Some(pal().bg), 0.0);
 
         let player = flip(mtm, Some(0x0B0E10), CARD_RADIUS);
         if let Some(l) = player.layer() {
@@ -77,13 +77,13 @@ impl Delegate {
             self.image_into(&player, &format!("hq720/{}", page.id), &url, 1920);
         }
 
-        let title = wrapping(mtm, &page.title, 20.0, true, INK, 0);
+        let title = wrapping(mtm, &page.title, 20.0, true, pal().ink, 0);
         let avatar = flip(mtm, Some(avatar_hue(&page.channel)), 20.0);
         if let Some(url) = &page.avatar {
             self.image_into(&avatar, url, url, 120);
         }
         let channel = text_button(mtm, &page.channel, t, sel!(openWatchTarget:));
-        channel.setAttributedTitle(&attributed(&page.channel, 15.0, true, INK));
+        channel.setAttributedTitle(&attributed(&page.channel, 15.0, true, pal().ink));
         if let Some(id) = &page.channel_id {
             channel.setIdentifier(Some(&NSString::from_str(&format!("channel:{id}"))));
         } else {
@@ -95,10 +95,21 @@ impl Delegate {
             page.subscribers.as_deref().unwrap_or(""),
             12.5,
             false,
-            MUTE,
+            pal().mute,
         );
-        let subscribe = pill_button(mtm, "Subscribe", t, sel!(retry:), true);
-        dim(&subscribe, "Subscriptions arrive later in this build");
+        let subscribe = pill_button(mtm, "Subscribe", t, sel!(toggleSubscribe:), true);
+        match &page.channel_id {
+            Some(id) => {
+                *self.ivars().channel_row.borrow_mut() = Some(mica_store::ChannelRow {
+                    id: id.clone(),
+                    title: page.channel.clone(),
+                    handle: None,
+                    avatar_url: page.avatar.clone(),
+                });
+                crate::ui::sync_subscribe(&subscribe, id.clone());
+            }
+            None => dim(&subscribe, "This channel can't be subscribed to from here"),
+        }
 
         let mut pills = Vec::new();
         if let Some(likes) = &page.likes {
@@ -107,10 +118,6 @@ impl Delegate {
             pills.push(b);
         }
         for (title, when) in [
-            (
-                "Save",
-                "Watch later and playlists arrive later in this build",
-            ),
             ("Download", "Downloads arrive in a later build"),
             ("Audio only", "Playback arrives in the next build"),
             (
@@ -122,33 +129,35 @@ impl Delegate {
             dim(&b, when);
             pills.push(b);
         }
+        let save = pill_button(mtm, "Save to Watch later", t, sel!(saveWatchLater:), false);
+        pills.insert(usize::from(page.likes.is_some()), save);
         let share = pill_button(mtm, "Copy link", t, sel!(copyLink:), false);
         share.setToolTip(Some(&NSString::from_str("Copy the video's link")));
         pills.push(share);
 
-        let desc_box = flip(mtm, Some(SOFT), 12.0);
+        let desc_box = flip(mtm, Some(pal().soft), 12.0);
         let desc_meta = label(
             mtm,
             &join([page.views.as_deref(), page.published.as_deref()], " · "),
             14.0,
             true,
-            INK,
+            pal().ink,
         );
-        let desc = wrapping(mtm, &page.description, 14.0, false, INK, 0);
+        let desc = wrapping(mtm, &page.description, 14.0, false, pal().ink, 0);
         desc.setSelectable(true);
         let chapters: Vec<_> = page
             .chapters
             .iter()
             .map(|c| {
-                let l = label(mtm, "", 14.0, false, INK);
+                let l = label(mtm, "", 14.0, false, pal().ink);
                 let stamp = clock(c.start);
-                let s = attributed(&format!("{stamp}  {}", c.title), 14.0, false, INK);
+                let s = attributed(&format!("{stamp}  {}", c.title), 14.0, false, pal().ink);
                 let m = NSMutableAttributedString::initWithAttributedString(
                     NSMutableAttributedString::alloc(),
                     &s,
                 );
                 // Chapter timestamps in the accent (DESIGN.md §2).
-                let acc = color(ACC);
+                let acc = color(pal().acc);
                 unsafe {
                     m.addAttribute_value_range(
                         NSForegroundColorAttributeName,
@@ -167,11 +176,11 @@ impl Delegate {
             desc_box.addSubview(c);
         }
 
-        let comments_head = label(mtm, "Comments", 20.0, true, INK);
+        let comments_head = label(mtm, "Comments", 20.0, true, pal().ink);
         let more = pill_button(mtm, "Show more comments", t, sel!(moreComments:), false);
         more.setHidden(true);
 
-        let up_next_head = label(mtm, "Up next", 20.0, true, INK);
+        let up_next_head = label(mtm, "Up next", 20.0, true, pal().ink);
         let up_next: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
 
         for c in [
@@ -231,7 +240,7 @@ impl Delegate {
         let mtm = self.mtm();
         let row = flip(mtm, None, 0.0);
         let (tw, th) = UP_NEXT_THUMB;
-        let thumb = flip(mtm, Some(SOFT), 8.0);
+        let thumb = flip(mtm, Some(pal().soft), 8.0);
         thumb.setFrame(rect(0.0, 0.0, tw, th));
         if let Some(l) = thumb.layer() {
             l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
@@ -247,14 +256,14 @@ impl Delegate {
         if let Some(url) = crate::images::thumb_url(&r.id) {
             self.image_into(&thumb, &r.id, &url, (tw * 1.5) as i32);
         }
-        let title = wrapping(mtm, &r.title, 14.0, true, INK, 2);
-        let channel = label(mtm, &r.channel, 12.5, false, MUTE);
+        let title = wrapping(mtm, &r.title, 14.0, true, pal().ink, 2);
+        let channel = label(mtm, &r.channel, 12.5, false, pal().mute);
         let meta = label(
             mtm,
             &join([r.views.as_deref(), r.published.as_deref()], " · "),
             12.5,
             false,
-            MUTE,
+            pal().mute,
         );
         let hit = text_button(mtm, "", self.target(), sel!(openWatchTarget:));
         hit.setTransparent(true);
@@ -439,9 +448,9 @@ impl Delegate {
             &join([Some(c.author.as_str()), Some(c.published.as_str())], " · "),
             13.0,
             true,
-            INK,
+            pal().ink,
         );
-        let text = wrapping(mtm, &c.text, 14.0, false, INK, 0);
+        let text = wrapping(mtm, &c.text, 14.0, false, pal().ink, 0);
         text.setSelectable(true);
         let likes = label(
             mtm,
@@ -454,7 +463,7 @@ impl Delegate {
             ),
             12.5,
             false,
-            MUTE,
+            pal().mute,
         );
         for v in [&*avatar as &NSView, &head, &text, &likes] {
             row.addSubview(v);
@@ -465,6 +474,14 @@ impl Delegate {
             c.author, c.text
         ))));
         row
+    }
+
+    pub(crate) fn watch_video_row(&self) -> Option<mica_store::VideoRow> {
+        self.ivars()
+            .watch
+            .borrow()
+            .as_ref()
+            .map(|w| crate::ui::video_row(&w.page))
     }
 
     pub(crate) fn copy_watch_link(&self) {
@@ -478,7 +495,7 @@ impl Delegate {
         });
         announce(&w.doc, "Link copied");
         if let Some(b) = w.pills.last() {
-            b.setAttributedTitle(&attributed("Link copied", 14.0, true, INK));
+            b.setAttributedTitle(&attributed("Link copied", 14.0, true, pal().ink));
         }
     }
 }
