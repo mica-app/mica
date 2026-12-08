@@ -115,7 +115,7 @@ impl Delegate {
 
         let mut pills = Vec::new();
         if let Some(likes) = &page.likes {
-            let b = pill_button(mtm, &format!("{likes} likes"), t, sel!(retry:), false);
+            let b = pill_button(mtm, &format!("{likes} likes"), t, sel!(laterNote:), false);
             dim(&b, "Likes are shown only; rating arrives in a later build");
             pills.push(b);
         }
@@ -127,7 +127,7 @@ impl Delegate {
                 "Transcripts arrive with playback in the next build",
             ),
         ] {
-            let b = pill_button(mtm, title, t, sel!(retry:), false);
+            let b = pill_button(mtm, title, t, sel!(laterNote:), false);
             dim(&b, when);
             pills.push(b);
         }

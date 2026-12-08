@@ -951,7 +951,7 @@ impl Delegate {
         suggest.setAccessibilityLabel(Some(ns_string!("Search suggestions")));
         let downloads = icon_button(mtm, icons::DOWNLOADS, "Downloads", t, sel!(showDownloads:));
         // The Customize drawer is milestone B; until then the button says so (no dead buttons).
-        let customize = icon_button(mtm, icons::CUSTOMIZE, "Customize", t, sel!(retry:));
+        let customize = icon_button(mtm, icons::CUSTOMIZE, "Customize", t, sel!(laterNote:));
         dim(&customize, "Customize arrives later in this build");
         for v in [
             &*menu as &NSView,
@@ -1002,6 +1002,9 @@ impl Delegate {
 
         // Chip bar (Home only).
         let chip_bar = flip(mtm, Some(pal().bg), 0.0);
+        // SAFETY: framework constants, only read.
+        chip_bar.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
+        chip_bar.setAccessibilityLabel(Some(ns_string!("Topics")));
         let chips: Vec<_> = CHIPS
             .iter()
             .enumerate()
@@ -1012,6 +1015,8 @@ impl Delegate {
                     l.setCornerRadius(8.0);
                 }
                 b.setTag(i as NSInteger);
+                // SAFETY: framework constants, only read.
+                b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
                 chip_bar.addSubview(&b);
                 b
             })

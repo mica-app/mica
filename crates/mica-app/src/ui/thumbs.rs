@@ -50,6 +50,7 @@ impl Delegate {
         if let Some(l) = avatar.layer() {
             l.setBackgroundColor(Some(&color(avatar_hue(&v.channel)).CGColor()));
         }
+        avatar.setHidden(self.ivars().grid_kind.get() == crate::pages::GridKind::Playlists);
         avatar.setIdentifier(None);
         set_image(&avatar, None);
         if let Some(url) = &v.avatar {
