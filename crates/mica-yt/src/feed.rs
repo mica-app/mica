@@ -344,7 +344,11 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
 fn short_lockup(s: &Value) -> Option<VideoItem> {
     let id = find(s, "reelWatchEndpoint")
         .and_then(|r| r["videoId"].as_str())
-        .or_else(|| s["entityId"].as_str()?.rsplit('-').next())?;
+        .or_else(|| {
+            // The entity id ends with the video id, which may itself contain '-'.
+            let e = s["entityId"].as_str()?;
+            e.get(e.len().checked_sub(11)?..)
+        })?;
     let id = video_id(id)?;
     Some(VideoItem {
         id: id.into(),
@@ -784,6 +788,14 @@ mod tests {
         assert_eq!(v.views.as_deref(), Some("1.6B views"));
         // "Watching Party" is a channel, not a live count.
         assert!(!lockup_with(&[("Watching Party", "")]).live);
+    }
+
+    #[test]
+    fn short_entity_id_keeps_hyphens_in_the_video_id() {
+        let s = serde_json::json!({"entityId": "shorts-shelf-item--ab-cd_ef-g"});
+        assert_eq!(short_lockup(&s).unwrap().id, "-ab-cd_ef-g");
+        let s = serde_json::json!({"entityId": "x-short"});
+        assert!(short_lockup(&s).is_none());
     }
 
     #[test]
