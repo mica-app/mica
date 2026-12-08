@@ -21,6 +21,24 @@ pub const TOPICS: [(&str, &str); 5] = [
 /// The channel page's Videos tab.
 const VIDEOS_TAB: &str = "EgZ2aWRlb3PyBgQKAjoA";
 
+/// The error's kind only: messages can carry response text or URLs (security review).
+pub fn err_kind(e: &YtError) -> &'static str {
+    match e {
+        YtError::Offline => "offline",
+        YtError::Timeout => "timeout",
+        YtError::Network(_) => "network",
+        YtError::RateLimited => "rate limited",
+        YtError::Http(_) => "http status",
+        YtError::BotCheck(_) => "bot check",
+        YtError::StreamForbidden => "stream forbidden",
+        YtError::TooLarge => "response too large",
+        YtError::UntrustedUrl => "untrusted url",
+        YtError::Parse(_) => "parse",
+        YtError::InvalidInput(_) => "invalid input",
+        _ => "unavailable",
+    }
+}
+
 fn client() -> Result<&'static mica_yt::Extractor, YtError> {
     crate::yt().ok_or(YtError::InvalidInput("network client did not start"))
 }

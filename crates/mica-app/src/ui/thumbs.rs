@@ -9,6 +9,16 @@ pub(crate) static GENERATION: AtomicU64 = AtomicU64::new(0);
 impl Delegate {
     // ---- Cards and thumbnails ----
 
+    /// Free every decoded image: the screen they belonged to is gone (plan §9 (5)).
+    pub(crate) fn purge_images(&self) {
+        for s in self.ivars().cache.borrow_mut().drain() {
+            s.purge();
+        }
+        for s in self.ivars().pinned.borrow_mut().drain(..) {
+            s.purge();
+        }
+    }
+
     pub(crate) fn configure(&self, view: &NSView, v: &VideoItem, index: usize) {
         let subs = view.subviews();
         let sub = |k: usize| subs.iter().nth(k);
@@ -93,10 +103,10 @@ impl Delegate {
     /// Fetch and decode one thumbnail with at most 6 in flight; a page the user has left
     /// is dropped before its bytes are decoded (review G-3).
     fn load_thumb(&self, id: &str, url: String, max_px: i32) {
+        let Some(yt) = crate::yt() else { return };
         if !self.ivars().inflight.borrow_mut().insert(id.to_owned()) {
             return;
         }
-        let Some(yt) = crate::yt() else { return };
         let (id, generation) = (id.to_owned(), self.ivars().generation.get());
         let current = move || GENERATION.load(Ordering::Acquire) == generation;
         crate::runtime().spawn(async move {
@@ -109,7 +119,7 @@ impl Delegate {
                     .yt
                     .get_image(&url)
                     .await
-                    .inspect_err(|e| eprintln!("mica: thumbnail {id}: {e}"))
+                    .inspect_err(|e| eprintln!("mica: thumbnail: {}", data::err_kind(e)))
                     .ok()?;
                 if !current() {
                     return None;
@@ -138,23 +148,27 @@ impl Delegate {
         if settled {
             crate::release_free_memory_soon();
         }
+        // Taken first so a failed fetch does not keep the views alive; they keep the
+        // `soft` placeholder fill.
+        let waiting = self.ivars().waiting.borrow_mut().remove(&id);
         let Some(img) = img else { return };
         let img = Rc::new(img);
-        let cost = img.bytes();
-        let evicted = self
-            .ivars()
-            .cache
-            .borrow_mut()
-            .put(id.clone(), img.clone(), cost);
-        for old in evicted {
-            if Rc::strong_count(&old) == 1 {
-                old.purge();
-            }
+        if is_hero(&id) {
+            // One large image per page; kept out of the LRU so it cannot evict the grid.
+            self.ivars().pinned.borrow_mut().push(img.clone());
+        } else {
+            // Evicted surfaces are only dropped, not purged: a card on screen may still
+            // show one (review). Everything is purged when the screen changes.
+            let cost = img.bytes();
+            drop(
+                self.ivars()
+                    .cache
+                    .borrow_mut()
+                    .put(id.clone(), img.clone(), cost),
+            );
         }
-        if let Some(views) = self.ivars().waiting.borrow_mut().remove(&id) {
-            for v in views {
-                set_image(&v, Some(&img));
-            }
+        for v in waiting.into_iter().flatten() {
+            set_image(&v, Some(&img));
         }
         let grid = &self.views().grid;
         let items = self.ivars().items.borrow();
@@ -174,6 +188,11 @@ impl Delegate {
 }
 
 pub(crate) const TITLE_2_LINES: f64 = 38.0;
+
+/// Cache keys with a size prefix (`hq720/<id>`) are the watch page's large image.
+pub(crate) fn is_hero(key: &str) -> bool {
+    key.contains('/')
+}
 
 /// Columns for a grid `grid_w` points wide: 3 from 860, 2 from 520, else 1 (plan §4,
 /// the prototype's rule).

@@ -383,7 +383,7 @@ impl Delegate {
         let page = match r {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("mica: comments: {e}");
+                eprintln!("mica: comments: {}", crate::data::err_kind(&e));
                 self.set_comments_head("Couldn't load comments.");
                 return;
             }

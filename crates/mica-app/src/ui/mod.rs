@@ -123,6 +123,8 @@ pub struct Ivars {
     /// shortcut: in memory until mica-store's `search_history` lands; feeds suggestions.
     searches: RefCell<Vec<String>>,
     pub(crate) watch: RefCell<Option<crate::watch::WatchViews>>,
+    /// The watch page's large image, outside the LRU.
+    pinned: RefCell<Vec<Rc<Surface>>>,
     toast_seq: Cell<u64>,
     /// Home's topic channels not loaded yet.
     more_topics: RefCell<Vec<&'static str>>,
@@ -450,6 +452,7 @@ impl Delegate {
             chip: Cell::new(0),
             searches: RefCell::new(Vec::new()),
             watch: RefCell::new(None),
+            pinned: RefCell::new(Vec::new()),
             toast_seq: Cell::new(0),
             more_topics: RefCell::new(Vec::new()),
             fetching_more: Cell::new(false),
@@ -964,6 +967,7 @@ impl Delegate {
         self.ivars().items.borrow_mut().clear();
         v.grid.reloadData();
         self.close_watch();
+        self.purge_images();
         v.chip_bar.setHidden(!matches!(route, Route::Home));
         v.head.setHidden(!matches!(route, Route::Channel(_)));
         v.scroll.setHidden(false);
@@ -1083,7 +1087,7 @@ impl Delegate {
                 self.views().grid.reloadData();
                 crate::release_free_memory_soon();
             }
-            Err(e) => eprintln!("mica: more for Home: {e}"),
+            Err(e) => eprintln!("mica: more for Home: {}", data::err_kind(&e)),
         }
     }
 
@@ -1254,7 +1258,7 @@ impl Delegate {
 
     /// One plain line and a retry button (DESIGN.md "Empty and error states").
     fn show_error(&self, e: &YtError) {
-        eprintln!("mica: {e}");
+        eprintln!("mica: {}", data::err_kind(e));
         let line = match e {
             YtError::RateLimited => "YouTube is asking Mica to slow down. Try again in a minute.",
             YtError::BotCheck(_) => "YouTube wants to check this connection.",
