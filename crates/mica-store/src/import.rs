@@ -528,7 +528,8 @@ mod tests {
         );
         let t = std::time::Instant::now();
         let p = opml(x.as_bytes()).unwrap();
-        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        // Quadratic parsing would take minutes; the margin covers a loaded debug build.
+        assert!(t.elapsed() < std::time::Duration::from_secs(10));
         assert_eq!(p.channels[0].title.chars().count(), MAX_TITLE_CHARS);
     }
 
