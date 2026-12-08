@@ -239,7 +239,7 @@ impl Delegate {
         }
     }
 
-    fn up_next_row(&self, r: &VideoItem) -> Retained<FlipView> {
+    pub(crate) fn up_next_row(&self, r: &VideoItem) -> Retained<FlipView> {
         let mtm = self.mtm();
         let row = flip(mtm, None, 0.0);
         let (tw, th) = UP_NEXT_THUMB;
@@ -289,6 +289,7 @@ impl Delegate {
     /// Also clears any other page shown in the same scroll view (Help).
     pub(crate) fn close_watch(&self) {
         self.ivars().watch.borrow_mut().take();
+        self.ivars().history.borrow_mut().take();
         let v = self.views();
         v.watch_scroll.setDocumentView(None);
         v.watch_scroll.setHidden(true);
@@ -512,7 +513,7 @@ impl Delegate {
     }
 }
 
-fn layout_up_next_row(row: &NSView, w: f64) -> f64 {
+pub(crate) fn layout_up_next_row(row: &NSView, w: f64) -> f64 {
     let subs = row.subviews();
     let (tw, th) = UP_NEXT_THUMB;
     let tx = tw + 8.0;

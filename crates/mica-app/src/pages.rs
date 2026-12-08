@@ -34,7 +34,7 @@ pub(crate) fn item_from_row(v: &VideoRow) -> VideoItem {
     }
 }
 
-fn item_from_history(h: &HistoryRow) -> VideoItem {
+pub(crate) fn item_from_history(h: &HistoryRow) -> VideoItem {
     VideoItem {
         id: h.video_id.clone(),
         title: h.title.clone(),
@@ -77,7 +77,7 @@ pub(crate) const HEAD_H: f64 = 72.0;
 pub(crate) fn has_head(side_index: usize) -> bool {
     matches!(
         crate::ui::SIDE[side_index],
-        crate::ui::Side::Item("History" | "Subscriptions", ..)
+        crate::ui::Side::Item("Subscriptions", ..)
     )
 }
 
@@ -161,32 +161,7 @@ impl Delegate {
     /// this module does not build.
     pub(crate) fn show_library(&self, name: &str) -> bool {
         match name {
-            "History" => {
-                let paused = state::get::<mica_core::settings::HistoryPaused>();
-                let t = self.target();
-                let mtm = self.mtm();
-                let pause = pill_button(
-                    mtm,
-                    if paused {
-                        "Turn history on"
-                    } else {
-                        "Pause history"
-                    },
-                    t,
-                    sel!(toggleHistoryPause:),
-                    false,
-                );
-                let clear = pill_button(mtm, "Clear history", t, sel!(clearHistory:), false);
-                self.fill_page_head("History", &[pause, clear]);
-                self.load_store(
-                    if paused {
-                        "History is paused: videos you open are not saved."
-                    } else {
-                        "Videos you open appear here."
-                    },
-                    |s| Ok(s.history(200)?.iter().map(item_from_history).collect()),
-                )
-            }
+            "History" => self.show_history(None),
             "Watch later" => self.load_playlist(
                 WATCH_LATER.into(),
                 "Save videos from their page to watch them later.",

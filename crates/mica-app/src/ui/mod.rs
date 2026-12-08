@@ -158,6 +158,7 @@ pub struct Ivars {
     /// The channel on screen (channel page or watch page), for Subscribe.
     pub(crate) channel_row: RefCell<Option<mica_store::ChannelRow>>,
     pub(crate) watch: RefCell<Option<crate::watch::WatchViews>>,
+    pub(crate) history: RefCell<Option<crate::history::HistoryViews>>,
     /// The watch page's large image, outside the LRU.
     pinned: RefCell<Vec<Rc<Surface>>>,
     toast_seq: Cell<u64>,
@@ -609,6 +610,14 @@ define_class!(
             })
         }
 
+        #[unsafe(method(historySearch:))]
+        fn history_search(&self, sender: Option<&NSSearchField>) {
+            guard(|| {
+                let q = sender.map(|f| f.stringValue().to_string());
+                self.show_history(q);
+            })
+        }
+
         #[unsafe(method(clearHistory:))]
         fn clear_history(&self, _s: Option<&AnyObject>) {
             guard(|| {
@@ -721,6 +730,7 @@ impl Delegate {
             suggest_seq: Cell::new(0),
             channel_row: RefCell::new(None),
             watch: RefCell::new(None),
+            history: RefCell::new(None),
             pinned: RefCell::new(Vec::new()),
             toast_seq: Cell::new(0),
             grid_kind: Cell::new(crate::pages::GridKind::Videos),
@@ -1344,6 +1354,7 @@ impl Delegate {
         v.watch_scroll.setFrame(rect(sw, TOP_BAR, cw, h - TOP_BAR));
         if !v.watch_scroll.isHidden() {
             self.layout_watch();
+            self.layout_history();
         }
         v.status.setFrame(rect(
             sw + PAD,

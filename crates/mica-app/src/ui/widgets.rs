@@ -46,6 +46,11 @@ pub(crate) fn text_height(label: &NSView, w: f64) -> f64 {
         })
 }
 
+/// Any view as a plain `NSView`, for lists of mixed controls.
+pub(crate) fn retained_view(v: &impl AsRef<NSView>) -> Retained<NSView> {
+    objc2::Message::retain(v.as_ref())
+}
+
 pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
