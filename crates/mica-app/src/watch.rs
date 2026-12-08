@@ -282,12 +282,12 @@ impl Delegate {
         row
     }
 
+    /// Also clears any other page shown in the same scroll view (Help).
     pub(crate) fn close_watch(&self) {
-        if self.ivars().watch.borrow_mut().take().is_some() {
-            let v = self.views();
-            v.watch_scroll.setDocumentView(None);
-            v.watch_scroll.setHidden(true);
-        }
+        self.ivars().watch.borrow_mut().take();
+        let v = self.views();
+        v.watch_scroll.setDocumentView(None);
+        v.watch_scroll.setHidden(true);
     }
 
     /// Position the page for the current width: two columns from 980 pt, else Up next

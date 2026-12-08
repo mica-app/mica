@@ -140,7 +140,6 @@ fn sink() -> Rc<dyn SettingsSink> {
 }
 
 /// Help → Replay the intro (command `help.intro`).
-#[allow(dead_code)] // the Help screen calls this once it exists
 pub fn replay_intro(mtm: MainThreadMarker) {
     open_intro(mtm, sink(), launch::reduce_motion_enabled());
 }

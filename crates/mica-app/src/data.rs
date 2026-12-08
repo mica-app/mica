@@ -133,7 +133,7 @@ fn parse_suggestions(body: &[u8]) -> Vec<String> {
 }
 
 /// RFC 3986: everything but unreserved characters as %XX (UTF-8 bytes).
-fn percent_encode(s: &str) -> String {
+pub fn percent_encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {

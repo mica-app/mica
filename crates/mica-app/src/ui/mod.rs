@@ -115,6 +115,8 @@ pub(crate) enum Route {
     Search(String),
     Channel(String),
     Watch(String),
+    /// A local playlist (Watch later is a sidebar page).
+    Playlist(String),
 }
 
 impl Route {
@@ -123,6 +125,7 @@ impl Route {
         match self {
             Route::Home => Some(0),
             Route::Page(i) => Some(*i),
+            Route::Playlist(_) => side_index("Playlists"),
             _ => None,
         }
     }
@@ -158,6 +161,10 @@ pub struct Ivars {
     /// The watch page's large image, outside the LRU.
     pinned: RefCell<Vec<Rc<Surface>>>,
     toast_seq: Cell<u64>,
+    pub(crate) grid_kind: Cell<crate::pages::GridKind>,
+    /// Playlist ids by card index while the Playlists screen shows.
+    pub(crate) playlist_ids: RefCell<Vec<String>>,
+    empty_line: Cell<&'static str>,
     /// Home's topic channels not loaded yet.
     more_topics: RefCell<Vec<data::HomeSource>>,
     fetching_more: Cell<bool>,
@@ -183,13 +190,15 @@ pub(crate) struct Views {
     filters: Retained<FlipView>,
     filter_chips: Vec<Retained<NSButton>>,
     pub(crate) head: Retained<FlipView>,
-    scroll: Retained<NSScrollView>,
+    pub(crate) scroll: Retained<NSScrollView>,
     grid: Retained<GridView>,
     layout: Retained<NSCollectionViewFlowLayout>,
     pub(crate) watch_scroll: Retained<NSScrollView>,
     status: Retained<NSTextField>,
     retry: Retained<NSButton>,
     toast: Retained<NSTextField>,
+    pub(crate) meter: Retained<NSTextField>,
+    browser: Retained<NSButton>,
 }
 
 define_class!(
@@ -508,6 +517,22 @@ define_class!(
             })
         }
 
+        #[unsafe(method(replayIntro:))]
+        fn replay_intro(&self, _s: Option<&AnyObject>) {
+            guard(|| crate::startup::replay_intro(self.mtm()))
+        }
+
+        /// The block screen's way out: the same page on youtube.com.
+        #[unsafe(method(openInBrowser:))]
+        fn open_in_browser(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let url = web_url(&self.ivars().route.borrow());
+                if let Some(u) = NSURL::URLWithString(&NSString::from_str(&url)) {
+                    NSWorkspace::sharedWorkspace().openURL(&u);
+                }
+            })
+        }
+
         #[unsafe(method(laterNote:))]
         fn later_note(&self, sender: Option<&NSButton>) {
             guard(|| {
@@ -571,6 +596,7 @@ fn test_route(s: &str) -> Option<Route> {
         "watch" if data::valid_video_id(arg) => Route::Watch(arg.into()),
         "channel" if data::valid_channel_id(arg) => Route::Channel(arg.into()),
         "search" => Route::Search(arg.into()),
+        "page" => Route::Page(side_index(arg)?),
         _ => return None,
     })
 }
@@ -600,6 +626,9 @@ impl Delegate {
             watch: RefCell::new(None),
             pinned: RefCell::new(Vec::new()),
             toast_seq: Cell::new(0),
+            grid_kind: Cell::new(crate::pages::GridKind::Videos),
+            playlist_ids: RefCell::new(Vec::new()),
+            empty_line: Cell::new("No videos here."),
             more_topics: RefCell::new(Vec::new()),
             fetching_more: Cell::new(false),
         });
@@ -757,6 +786,7 @@ impl Delegate {
         self.style_filters();
         self.watch_swipes();
         self.watch_settings();
+        self.start_memory_meter();
 
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
@@ -979,6 +1009,10 @@ impl Delegate {
             l.setMasksToBounds(true);
         }
         toast.setHidden(true);
+        let meter = label(mtm, "", 12.0, false, pal().mute);
+        meter.setAccessibilityLabel(Some(ns_string!("Memory used by Mica")));
+        let browser = pill_button(mtm, "Open in browser", t, sel!(openInBrowser:), false);
+        browser.setHidden(true);
 
         for v in [
             &*top as &NSView,
@@ -992,6 +1026,8 @@ impl Delegate {
             &retry,
             &suggest,
             &toast,
+            &meter,
+            &browser,
         ] {
             root.addSubview(v);
         }
@@ -1022,6 +1058,8 @@ impl Delegate {
             status,
             retry,
             toast,
+            meter,
+            browser,
         }
     }
 
@@ -1156,6 +1194,13 @@ impl Delegate {
             TOP_BAR + above + ch / 3.0,
             cw - 2.0 * PAD,
             20.0,
+        ));
+        v.meter.setFrame(rect(24.0, h - 32.0, SIDEBAR - 48.0, 18.0));
+        v.browser.setFrame(rect(
+            sw + cw / 2.0 + 70.0,
+            TOP_BAR + above + ch / 3.0 + 36.0,
+            150.0,
+            36.0,
         ));
         v.retry.setFrame(rect(
             sw + cw / 2.0 - 60.0,
@@ -1315,8 +1360,12 @@ impl Delegate {
         let v = self.views();
         self.next_generation();
         self.ivars().items.borrow_mut().clear();
+        self.ivars().grid_kind.set(crate::pages::GridKind::Videos);
+        self.ivars().playlist_ids.borrow_mut().clear();
+        self.set_empty_line("No videos here.");
         v.grid.reloadData();
         self.close_watch();
+        v.browser.setHidden(true);
         crate::channel::clear_head(&v.head);
         self.purge_images();
         v.chip_bar.setHidden(!matches!(route, Route::Home));
@@ -1345,6 +1394,7 @@ impl Delegate {
                 self.load_watch(id);
             }
             Route::Page(i) => self.show_page(i),
+            Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
         }
     }
 
@@ -1352,6 +1402,9 @@ impl Delegate {
         let Side::Item(name, ..) = SIDE[i] else {
             return;
         };
+        if self.show_library(name) {
+            return;
+        }
         let topic = data::TOPICS.iter().find(|(n, _)| *n == name).map(|t| t.1);
         if let Some(id) = topic {
             self.load_grid(async move { data::topic(id).await.map(|f| f.videos) });
@@ -1406,7 +1459,7 @@ impl Delegate {
 
     /// Two sources first; the rest load as the grid nears its end. Each page parse leaves
     /// 2–3 MB of malloc residue (open bug), so five at launch broke the idle gate (50 MB).
-    fn load_home_from(&self, mut sources: Vec<data::HomeSource>) {
+    pub(crate) fn load_home_from(&self, mut sources: Vec<data::HomeSource>) {
         let rest = sources.split_off(sources.len().min(2));
         *self.ivars().more_topics.borrow_mut() = rest;
         self.load_grid(async move {
@@ -1480,7 +1533,7 @@ impl Delegate {
         });
     }
 
-    fn on_videos(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
+    pub(crate) fn on_videos(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
         if generation != self.ivars().generation.get() {
             return;
         }
@@ -1490,7 +1543,8 @@ impl Delegate {
                 let empty = items.is_empty();
                 *self.ivars().items.borrow_mut() = items;
                 self.views().grid.reloadData();
-                self.show_status(if empty { "No videos here." } else { "" }, empty);
+                let line = self.ivars().empty_line.get();
+                self.show_status(if empty { line } else { "" }, false);
                 self.restore_scroll();
                 crate::release_free_memory_soon();
             }
@@ -1556,6 +1610,9 @@ impl Delegate {
     }
 
     pub(crate) fn open_card(&self, i: usize) {
+        if self.open_playlist_card(i) {
+            return;
+        }
         let id = self.ivars().items.borrow().get(i).map(|v| v.id.clone());
         if let Some(id) = id {
             self.navigate(Route::Watch(id));
@@ -1688,10 +1745,34 @@ impl Delegate {
         eprintln!("mica: {}", data::err_kind(e));
         let line = match e {
             YtError::RateLimited => "YouTube is asking Mica to slow down. Try again in a minute.",
-            YtError::BotCheck(_) => "YouTube wants to check this connection.",
+            YtError::BotCheck(_) => {
+                "YouTube wants to check this connection. Try again, or open it in your browser."
+            }
             _ => "Couldn't load this page. Check your connection.",
         };
         self.show_status(line, true);
+        self.views()
+            .browser
+            .setHidden(!matches!(e, YtError::BotCheck(_)));
+    }
+
+    /// The one line shown when the current screen's grid comes back empty.
+    pub(crate) fn set_empty_line(&self, line: &'static str) {
+        self.ivars().empty_line.set(line);
+    }
+
+    pub(crate) fn rail_now(&self) -> bool {
+        self.ivars().rail_shown.get()
+    }
+
+    /// [`Self::load_grid`] with the line to show if it comes back empty.
+    pub(crate) fn load_grid_with(
+        &self,
+        empty: &'static str,
+        fetch: impl Future<Output = Result<Vec<VideoItem>, YtError>> + Send + 'static,
+    ) {
+        self.set_empty_line(empty);
+        self.load_grid(fetch);
     }
 
     /// Start a new page: thumbnails still loading for the old one are dropped.
@@ -1732,6 +1813,19 @@ fn push_capped(list: &mut Vec<Visit>, r: Visit) {
         list.remove(0);
     }
     list.push(r);
+}
+
+/// The youtube.com page for a route (ids are validated where routes are made).
+fn web_url(r: &Route) -> String {
+    match r {
+        Route::Watch(id) => format!("https://www.youtube.com/watch?v={id}"),
+        Route::Channel(id) => format!("https://www.youtube.com/channel/{id}"),
+        Route::Search(q) => format!(
+            "https://www.youtube.com/results?search_query={}",
+            data::percent_encode(q)
+        ),
+        _ => "https://www.youtube.com/".into(),
+    }
 }
 
 /// What the store keeps of a watch page's video.
