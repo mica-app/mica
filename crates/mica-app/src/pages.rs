@@ -492,6 +492,37 @@ mod tests {
         assert!(ms < 600_000, "{ms}");
     }
 
+    /// The meter must show what `footprint` (the tool the RAM gates use) reports.
+    #[test]
+    fn meter_matches_the_footprint_tool() {
+        let mb = || footprint_bytes().expect("rusage") as f64 / 1_048_576.0;
+        let before = mb();
+        let out = std::process::Command::new("/usr/bin/footprint")
+            .arg(std::process::id().to_string())
+            .output()
+            .expect("footprint runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut it = text
+            .split("Footprint: ")
+            .nth(1)
+            .map(|r| r.split_whitespace())
+            .expect("footprint prints a size");
+        let n: f64 = it.next().and_then(|n| n.parse().ok()).expect("a number");
+        let tool = match it.next() {
+            Some("KB") => n / 1024.0,
+            Some("GB") => n * 1024.0,
+            _ => n,
+        };
+        // Other tests allocate in parallel: the tool's sample falls between the two
+        // readings taken around it.
+        let after = mb();
+        let (lo, hi) = (before.min(after) - 1.0, before.max(after) + 1.0);
+        assert!(
+            (lo..=hi).contains(&tool),
+            "meter {before:.1}–{after:.1} MB vs footprint {tool:.1} MB"
+        );
+    }
+
     #[test]
     fn footprint_is_plausible() {
         let b = footprint_bytes().expect("rusage");
