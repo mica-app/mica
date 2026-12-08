@@ -34,3 +34,7 @@ objc2-core-audio = "0.3"
 
 [dev-dependencies]
 libc = "0.2"
+
+[features]
+# Hooks for hidden-window screenshot runs; the release bundle is built without them.
+test-hooks = []

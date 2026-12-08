@@ -44,7 +44,9 @@ fn finish_settings(v: &serde_json::Value) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     let mut text = |key: &'static str, field: &str, options: &[&str]| {
         if let Some(s) = allowed(v, field, options) {
-            out.push((key, s.to_owned()));
+            // The page says "auto" and "reel-less"; the settings say "system" and "reel_less".
+            let s = if s == "auto" { "system" } else { s };
+            out.push((key, s.replace('-', "_")));
         }
     };
     text("layout_preset", "preset", &["lean", "browse", "focus"]);
@@ -60,35 +62,32 @@ fn finish_settings(v: &serde_json::Value) -> Vec<(&'static str, String)> {
         "icon",
         &["reel-less", "sheet", "frame", "flake", "paper", "mono"],
     );
-    text(
-        "import_source",
-        "source",
-        &["takeout", "file", "fresh", "later"],
-    );
-    text("shorts", "shorts", &["show", "fewer", "hide"]);
+    text("shorts_on_home", "shorts", &["show", "fewer", "hide"]);
     // Opt-in features are off unless the page says exactly `true` (plan section 10).
     for (key, field) in [
-        ("dislike_counts", "dislikes"),
-        ("dearrow", "dearrow"),
+        ("addon_dislikes", "dislikes"),
+        ("addon_dearrow", "dearrow"),
         ("memory_meter", "memory_meter"),
     ] {
         let on = v.get(field).and_then(|b| b.as_bool()) == Some(true);
-        out.push((key, if on { "1" } else { "0" }.to_owned()));
+        out.push((key, on.to_string()));
     }
-    out.push((KEY_INTRO_DONE, "1".to_owned()));
+    out.push((KEY_INTRO_DONE, "true".to_owned()));
     out
 }
 
 /// True until the intro has been finished or skipped once.
 pub fn is_first_launch(settings: &dyn SettingsSink) -> bool {
-    settings.get(KEY_INTRO_DONE).as_deref() != Some("1")
+    settings.get(KEY_INTRO_DONE).as_deref() != Some("true")
 }
 
 /// Blocks every request, then re-allows `file:` (WebKit content blocker rules).
 const BLOCK_ALL_BUT_FILE: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}}]"#;
 
 #[cfg(target_os = "macos")]
-pub use mac::{IntroError, Options, is_open, run_script, show, snapshot_png, teardown};
+pub use mac::{IntroError, Options, is_open, show, teardown};
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+pub use mac::{run_script, snapshot_png};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -129,6 +128,7 @@ mod mac {
         /// Force Reduce Motion (test flag `--reduce-motion`); the system setting is read by the page.
         pub reduce_motion: bool,
         /// Test mode: an invisible, click-through window that is never activated.
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
         pub hidden_test_window: bool,
         /// Content size in points; defaults to 1100 x 720.
         pub size: Option<(f64, f64)>,
@@ -187,7 +187,7 @@ mod mac {
             fn will_close(&self, _n: &NSNotification) {
                 // Closing with the red button counts as skipping.
                 if !self.ivars().done.get() {
-                    self.ivars().settings.set(KEY_INTRO_DONE, "1");
+                    self.ivars().settings.set(KEY_INTRO_DONE, "true");
                     self.ivars().done.set(true);
                     schedule_teardown();
                 }
@@ -260,10 +260,13 @@ mod mac {
         web: Retained<WKWebView>,
     }
 
-    impl Window {
-        pub fn web_view(&self) -> &WKWebView {
-            &self.web
-        }
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    fn hidden_test(o: &Options) -> bool {
+        o.hidden_test_window
+    }
+    #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+    fn hidden_test(_: &Options) -> bool {
+        false
     }
 
     thread_local! {
@@ -276,6 +279,7 @@ mod mac {
     }
 
     /// Run `f` with the live intro window (test harness hook).
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
     pub fn with_live<R>(f: impl FnOnce(&Window) -> R) -> Option<R> {
         LIVE.with(|l| l.borrow().as_ref().map(f))
     }
@@ -360,7 +364,7 @@ mod mac {
 
         let web = unsafe { WKWebView::initWithFrame_configuration(mtm.alloc(), frame, &config) };
         unsafe { web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
-        if options.hidden_test_window {
+        if hidden_test(&options) {
             // Test windows are never on screen, so WebKit would treat the page as hidden and stop
             // rendering. This private WKWebView setting (checked at runtime) keeps it rendering.
             let sel = objc2::sel!(_setWindowOcclusionDetectionEnabled:);
@@ -375,7 +379,7 @@ mod mac {
         *delegate.ivars().window.borrow_mut() = Some(window.clone());
         *delegate.ivars().webview.borrow_mut() = Some(web.clone());
 
-        if options.hidden_test_window {
+        if hidden_test(&options) {
             window.setAlphaValue(1.0);
             window.setLevel(-2_147_483_630); // below the desktop picture
             window.setIgnoresMouseEvents(true);
@@ -481,6 +485,7 @@ mod mac {
     }
 
     /// Snapshot the page to a PNG file (test harness).
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
     pub fn snapshot_png(path: String) {
         with_live(|w| {
             let done = RcBlock::new(
@@ -516,6 +521,7 @@ mod mac {
     }
 
     /// Run a fixed script in the page; used only by the demo to step through scenes.
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
     pub fn run_script(js: &str) {
         with_live(|w| {
             let report = RcBlock::new(
@@ -555,30 +561,29 @@ mod tests {
     #[test]
     fn maps_a_full_finish_message() {
         let p = finish(
-            r#"{"type":"finish","preset":"focus","theme":"paper","mode":"auto","accent":"teal","icon":"flake","source":"takeout","shorts":"hide","dislikes":true,"dearrow":false,"memory_meter":true}"#,
+            r#"{"type":"finish","preset":"focus","theme":"paper","mode":"auto","accent":"teal","icon":"reel-less","source":"takeout","shorts":"hide","dislikes":true,"dearrow":false,"memory_meter":true}"#,
         );
         assert_eq!(get(&p, "layout_preset"), Some("focus"));
         assert_eq!(get(&p, "theme"), Some("paper"));
-        assert_eq!(get(&p, "appearance"), Some("auto"));
+        assert_eq!(get(&p, "appearance"), Some("system"));
         assert_eq!(get(&p, "accent"), Some("teal"));
-        assert_eq!(get(&p, "app_icon"), Some("flake"));
-        assert_eq!(get(&p, "import_source"), Some("takeout"));
-        assert_eq!(get(&p, "shorts"), Some("hide"));
-        assert_eq!(get(&p, "dislike_counts"), Some("1"));
-        assert_eq!(get(&p, "dearrow"), Some("0"));
-        assert_eq!(get(&p, "memory_meter"), Some("1"));
-        assert_eq!(get(&p, KEY_INTRO_DONE), Some("1"));
+        assert_eq!(get(&p, "app_icon"), Some("reel_less"));
+        assert_eq!(get(&p, "shorts_on_home"), Some("hide"));
+        assert_eq!(get(&p, "addon_dislikes"), Some("true"));
+        assert_eq!(get(&p, "addon_dearrow"), Some("false"));
+        assert_eq!(get(&p, "memory_meter"), Some("true"));
+        assert_eq!(get(&p, KEY_INTRO_DONE), Some("true"));
     }
 
     #[test]
     fn dislikes_default_to_off_and_bad_values_are_dropped() {
         let p = finish(r#"{"type":"finish","accent":"red","preset":"x","dislikes":"yes"}"#);
-        assert_eq!(get(&p, "dislike_counts"), Some("0"));
-        assert_eq!(get(&p, "dearrow"), Some("0"));
-        assert_eq!(get(&p, "memory_meter"), Some("0"));
+        assert_eq!(get(&p, "addon_dislikes"), Some("false"));
+        assert_eq!(get(&p, "addon_dearrow"), Some("false"));
+        assert_eq!(get(&p, "memory_meter"), Some("false"));
         assert_eq!(get(&p, "accent"), None);
         assert_eq!(get(&p, "layout_preset"), None);
-        assert_eq!(get(&p, KEY_INTRO_DONE), Some("1"));
+        assert_eq!(get(&p, KEY_INTRO_DONE), Some("true"));
     }
 
     #[test]
@@ -598,7 +603,7 @@ mod tests {
     fn first_launch_until_intro_done() {
         let s = MemorySettings::default();
         assert!(is_first_launch(&s));
-        s.set(KEY_INTRO_DONE, "1");
+        s.set(KEY_INTRO_DONE, "true");
         assert!(!is_first_launch(&s));
     }
 

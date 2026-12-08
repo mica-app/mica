@@ -49,7 +49,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flags = launch::Flags::parse(&args);
     let settings = MemorySettings::default();
-    settings.set(launch::KEY_INTRO_DONE, "1");
+    settings.set(launch::KEY_INTRO_DONE, "true");
     let mode = launch::resolve_mode(&settings, flags);
     let reduce = flags.reduce_motion || launch::reduce_motion_enabled();
     let ready_after = arg(&args, "--ready-after-ms=")

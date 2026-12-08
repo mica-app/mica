@@ -1,0 +1,212 @@
+//! Startup wiring: settings over the store, then the launch animation, or the intro on the
+//! first launch.
+//!
+//! Test flags: `--data-dir=PATH` (use another data folder), `--force-first-launch` (play the
+//! intro again; only honoured together with `--data-dir`, so real data is never reset by
+//! accident), plus the flags of [`launch::Flags`].
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, OnceLock};
+
+use mica_core::Settings;
+use mica_core::settings::MemoryBackend;
+use mica_store::{Store, StoreSettings};
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSWindow;
+use serde_json::Value;
+
+use crate::sink::SettingsSink;
+use crate::{intro, launch};
+
+const KEY_IMPORT_PENDING: &str = "import_pending_path";
+
+fn data_dir(args: &[String]) -> Option<PathBuf> {
+    if let Some(dir) = args.iter().find_map(|a| a.strip_prefix("--data-dir=")) {
+        return Some(PathBuf::from(dir));
+    }
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/Application Support/Mica"))
+}
+
+/// The app's database, opened on first use; `None` (logged once) if it cannot be opened,
+/// in which case settings stay in memory for this run.
+pub fn store() -> Option<&'static Arc<Store>> {
+    static STORE: OnceLock<Option<Arc<Store>>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            let args: Vec<String> = std::env::args().collect();
+            let dir = data_dir(&args).or_else(|| {
+                eprintln!("mica: no data folder (HOME is not set)");
+                None
+            })?;
+            let opened = std::fs::create_dir_all(&dir)
+                .map_err(|e| e.to_string())
+                .and_then(|()| Store::open(&dir.join("mica.db")).map_err(|e| e.to_string()));
+            opened
+                .map(Arc::new)
+                .inspect_err(|e| eprintln!("mica: could not open the database: {e}"))
+                .ok()
+        })
+        .as_ref()
+}
+
+pub fn settings() -> &'static Arc<Settings> {
+    static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
+    SETTINGS.get_or_init(|| {
+        Arc::new(match store() {
+            Some(s) => Settings::new(StoreSettings(s.clone())),
+            None => Settings::new(MemoryBackend::default()),
+        })
+    })
+}
+
+/// The string-keyed view of the real settings that the launch animation and the intro use.
+/// Values are the JSON the setting stores, with plain strings unquoted.
+struct CoreSink(Arc<Settings>);
+
+impl SettingsSink for CoreSink {
+    fn get(&self, key: &str) -> Option<String> {
+        match self.0.get_raw(key)? {
+            Value::String(s) => Some(s),
+            other => Some(other.to_string()),
+        }
+    }
+
+    fn set(&self, key: &str, value: &str) {
+        let as_text = Value::String(value.to_owned());
+        let stored = self.0.set_raw(key, as_text)
+            || serde_json::from_str(value).is_ok_and(|v| self.0.set_raw(key, v));
+        if !stored {
+            eprintln!("mica: setting {key} rejected the value {value:?}");
+        }
+    }
+}
+
+thread_local! {
+    static READY: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
+}
+
+/// Home's first cards (or its first error) are on screen: let the launch animation end.
+pub fn home_ready() {
+    READY.with(|r| {
+        if let Some(tx) = r.borrow_mut().take() {
+            let _ = tx.send(());
+        }
+    });
+}
+
+/// Called once the window is built: the intro on the first launch, else the launch animation.
+pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
+    let args: Vec<String> = std::env::args().collect();
+    let flags = launch::Flags::parse(&args);
+    let sink: Rc<dyn SettingsSink> = Rc::new(CoreSink(settings().clone()));
+
+    if args.iter().any(|a| a == "--force-first-launch") {
+        if args.iter().any(|a| a.starts_with("--data-dir=")) {
+            sink.set(intro::KEY_INTRO_DONE, "false");
+        } else {
+            eprintln!("mica: --force-first-launch is ignored without --data-dir");
+        }
+    }
+    if intro::is_first_launch(&*sink) {
+        open_intro(
+            mtm,
+            sink,
+            flags.reduce_motion || launch::reduce_motion_enabled(),
+        );
+        return;
+    }
+
+    let mode = launch::resolve_mode(&*sink, flags);
+    let reduce = flags.reduce_motion || launch::reduce_motion_enabled();
+    let Some(content) = window.contentView() else {
+        return;
+    };
+    let (tx, rx) = channel();
+    if launch::show(mtm, &content, mode, reduce, rx) {
+        READY.with(|r| *r.borrow_mut() = Some(tx));
+    }
+}
+
+/// Help → Replay the intro (command `help.intro`).
+#[allow(dead_code)] // the Help screen calls this once it exists
+pub fn replay_intro(mtm: MainThreadMarker) {
+    let sink: Rc<dyn SettingsSink> = Rc::new(CoreSink(settings().clone()));
+    open_intro(mtm, sink, launch::reduce_motion_enabled());
+}
+
+fn open_intro(mtm: MainThreadMarker, sink: Rc<dyn SettingsSink>, reduce_motion: bool) {
+    let pending = sink.clone();
+    // The Takeout importer is not in the store yet: keep the path for it and parse nothing.
+    let on_import = Rc::new(move |path: String| {
+        eprintln!("mica: an import file was chosen in the intro; kept until the importer exists");
+        pending.set(KEY_IMPORT_PENDING, &path);
+    });
+    #[allow(unused_mut)]
+    let mut options = intro::Options {
+        reduce_motion,
+        ..Default::default()
+    };
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    {
+        options.hidden_test_window = std::env::var_os("MICA_TEST_WINDOW").is_some();
+    }
+    if let Err(e) = intro::show(mtm, sink, on_import, options) {
+        eprintln!("mica: could not show the intro: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sink() -> CoreSink {
+        CoreSink(Arc::new(Settings::new(MemoryBackend::default())))
+    }
+
+    #[test]
+    fn reads_defaults_as_plain_strings() {
+        let s = sink();
+        assert_eq!(s.get("launch_animation").as_deref(), Some("quick"));
+        assert_eq!(s.get("intro_done").as_deref(), Some("false"));
+        assert_eq!(s.get("nope"), None);
+    }
+
+    #[test]
+    fn writes_strings_and_booleans_and_refuses_bad_values() {
+        let s = sink();
+        s.set("accent", "teal");
+        s.set("addon_dislikes", "true");
+        s.set("theme", "neon");
+        s.set("import_pending_path", "/tmp/subscriptions.csv");
+        assert_eq!(s.get("accent").as_deref(), Some("teal"));
+        assert_eq!(s.get("addon_dislikes").as_deref(), Some("true"));
+        assert_eq!(s.get("theme").as_deref(), Some("cinema"));
+        assert_eq!(
+            s.get("import_pending_path").as_deref(),
+            Some("/tmp/subscriptions.csv")
+        );
+    }
+
+    #[test]
+    fn every_intro_setting_is_accepted_by_the_real_settings() {
+        let json = r#"{"type":"finish","preset":"lean","theme":"classic","mode":"auto","accent":"highlighter","icon":"reel-less","shorts":"fewer","dislikes":true,"dearrow":true,"memory_meter":false}"#;
+        let Ok(intro::Message::Finish(pairs)) = intro::parse_message(json) else {
+            panic!("not a finish message");
+        };
+        let s = sink();
+        for (k, v) in &pairs {
+            s.set(k, v);
+            assert_eq!(s.get(k).as_deref(), Some(v.as_str()), "{k}");
+        }
+        assert!(!intro::is_first_launch(&s));
+    }
+
+    #[test]
+    fn data_dir_flag_wins() {
+        let args = vec!["--data-dir=/x/y".to_owned()];
+        assert_eq!(data_dir(&args), Some(PathBuf::from("/x/y")));
+    }
+}

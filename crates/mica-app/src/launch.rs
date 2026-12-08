@@ -70,7 +70,7 @@ pub fn resolve_mode(settings: &dyn SettingsSink, flags: Flags) -> Mode {
     if let Some(m) = flags.mode {
         return m;
     }
-    if settings.get(KEY_INTRO_DONE).as_deref() != Some("1") {
+    if settings.get(KEY_INTRO_DONE).as_deref() != Some("true") {
         return Mode::Off;
     }
     settings
@@ -589,7 +589,7 @@ mod tests {
     fn first_launch_never_plays() {
         let s = MemorySettings::default();
         assert_eq!(resolve_mode(&s, Flags::default()), Mode::Off);
-        s.set(KEY_INTRO_DONE, "1");
+        s.set(KEY_INTRO_DONE, "true");
         assert_eq!(resolve_mode(&s, Flags::default()), Mode::Quick);
         s.set(KEY_MODE, "cinematic");
         assert_eq!(resolve_mode(&s, Flags::default()), Mode::Cinematic);
