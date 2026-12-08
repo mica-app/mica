@@ -50,6 +50,10 @@ Measured in a 73-minute window: 53% waiting on events, 26% the orchestrator writ
 - **At most 3 builders at once** (reviewers are short and do not count). More than that overloads the Mac and slows everyone.
 - **Orchestrator:** no approval questions on matters the owner already delegated; decide, act and report. Helper briefs point to AGENTS.md and the docs instead of repeating them. Bookkeeping (Linear, plan) is batched per milestone.
 
+## Shared board (owner suggestion, 2026-12-08)
+
+`~/Personal/lowram-video/.shared/board.md` is a live shared memory for every agent on this Mac (local, gitignored, so it works across all worktrees at once). Read all of it when you start and the tail before every READY commit. Append one or two lines with `echo "$(date +%H:%M) [name] message" >> ~/Personal/lowram-video/.shared/board.md` for: API or behaviour changes others depend on, gotchas you hit, files you are about to change that others might too, and decisions. The orchestrator curates its "Standing facts" and promotes lasting facts to `docs/` and the Linear repo doc. It never holds secrets, tokens or personal data.
+
 ## Commands
 - Build: `cargo build` · Test: `cargo test` · Lint: `cargo clippy --all-targets -- -D warnings` · Format: `cargo fmt --all`
 - Release gates (as they land): `cargo xtask gate ram|size|start|contrast`
