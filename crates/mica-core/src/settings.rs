@@ -307,6 +307,13 @@ choice!(CardSize {
     Large
 });
 choice!(FollowSystem { System, Reduced });
+choice!(CursorStyle {
+    System,
+    Mica,
+    MicaLarge,
+    Outline
+});
+choice!(CursorSize { Normal, Large });
 choice!(WindowBackground { Solid, Soft });
 choice!(ClickAction { Page, Play, Queue });
 choice!(LinkOpen { Mica, Browser });
@@ -423,6 +430,8 @@ settings! {
     // Look.
     ContrastBoost: bool = "contrast_boost", false;
     Motion: FollowSystem = "motion", FollowSystem::System;
+    Cursor: CursorStyle = "cursor", CursorStyle::System;
+    CursorScale: CursorSize = "cursor_size", CursorSize::Normal;
     Transparency: FollowSystem = "transparency", FollowSystem::System;
     Backdrop: WindowBackground = "window_background", WindowBackground::Solid;
     ToolbarDownloads: bool = "toolbar_downloads", true;
