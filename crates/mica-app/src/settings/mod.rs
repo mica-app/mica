@@ -944,6 +944,23 @@ impl Controller {
         match id {
             "replay_intro" => crate::startup::replay_intro(mtm),
             "export_everything" => export(mtm),
+            "export_look" => export_look(mtm),
+            "import_look" => {
+                import_look(mtm);
+                crate::menus::refresh(mtm);
+                self.render();
+            }
+            "reset_look" => {
+                if confirm(
+                    mtm,
+                    "Reset your look?",
+                    "Theme, layout, sidebar and shortcuts go back to their defaults. Your history and downloads stay.",
+                ) {
+                    mica_core::look::reset(crate::state::settings());
+                    crate::menus::refresh(mtm);
+                    self.render();
+                }
+            }
             "clear_history" => {
                 if confirm(
                     mtm,
@@ -979,6 +996,55 @@ impl Controller {
             _ => {}
         }
     }
+}
+
+/// Save the look to a file the user picks.
+fn export_look(mtm: MainThreadMarker) {
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setNameFieldStringValue(ns_string!("My Mica look.json"));
+    if panel.runModal() != NSModalResponseOK {
+        return;
+    }
+    let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
+        return;
+    };
+    let file = mica_core::look::export(crate::state::settings());
+    let saved = serde_json::to_vec_pretty(&file)
+        .ok()
+        .is_some_and(|b| std::fs::write(&path, b).is_ok());
+    if !saved {
+        eprintln!("mica: the look could not be saved");
+    }
+}
+
+/// Load a look file the user picks; says so if it is not one.
+fn import_look(mtm: MainThreadMarker) {
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(false);
+    if panel.runModal() != NSModalResponseOK {
+        return;
+    }
+    let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
+        return;
+    };
+    // A look file is small; refuse anything large before reading it.
+    let text = std::fs::metadata(&path)
+        .ok()
+        .filter(|m| m.len() <= 1_000_000)
+        .and_then(|_| std::fs::read_to_string(&path).ok());
+    let result = text
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .map(|v| mica_core::look::import(crate::state::settings(), &v));
+    let (title, detail) = match result {
+        Some(Ok(n)) => ("Look imported", format!("{n} settings were applied.")),
+        Some(Err(e)) => ("Could not import", e.to_string()),
+        None => ("Could not import", "The file could not be read.".to_owned()),
+    };
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(&detail));
+    alert.runModal();
 }
 
 /// Ask before deleting data, unless "Ask before clearing data" is off.
