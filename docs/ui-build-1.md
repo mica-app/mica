@@ -39,6 +39,14 @@ Interim, to get it in front of the owner early: host the bundled `design/welcome
 - The web view and its processes are destroyed when the intro closes; measure and record the transient peak and the idle footprint afterwards (≤ 40 MB).
 - The 60 MB intro gate is waived for this interim. A native rebuild stays on the 1.0 list (`docs/review-followups.md`). Plan §21 limits the intro to teaching at most 6 things; reconcile the scenes when porting.
 
+## Controls for features that arrive later (no dead buttons)
+
+Anything that needs video or a later feature must be honest, never silent:
+- The control is shown dimmed with one plain line saying when it arrives ("Arrives with playback", "Arrives with downloads"). It never looks clickable and does nothing.
+- Settings rows for those features exist and save their values (so the owner can judge the Settings layout and search), each marked the same way. They are found by Settings search and ⌘K like any other.
+- Buttons on cards and the Watch page for playback, Download, picture in picture, AirPlay, quality, speed and captions follow the same rule. The Continue watching row appears only once there is progress, so it stays hidden in this build.
+- Display-only add-on data (dislike counts, DeArrow titles and thumbnails) may show if the foundation lands in time; SponsorBlock and anything that acts on playback stays inactive.
+
 ## Accessibility as built (not saved for the end)
 
 Every control has a label and role; arrow keys move in grids; Tab order per screen; visible focus ring; announcements for toasts and errors; Reduce Motion and Reduce Transparency honoured. Plan §4 describes each pattern.
