@@ -23,6 +23,15 @@ pub fn settings() -> &'static Settings {
     crate::startup::settings()
 }
 
+/// The registry's keys with the user's changes on top.
+pub fn keymap() -> mica_core::commands::Keymap {
+    mica_core::commands::Keymap::from_json(&get::<mica_core::settings::ShortcutOverrides>())
+}
+
+pub fn save_keymap(m: &mica_core::commands::Keymap) {
+    settings().set::<mica_core::settings::ShortcutOverrides>(m.to_json());
+}
+
 pub fn get<S: Setting>() -> S::Value {
     settings().get::<S>()
 }

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use mica_core::commands::{COMMANDS, MENUS, UiState, find};
+use mica_core::commands::{COMMANDS, Keymap, MENUS, UiState, find};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -127,12 +127,18 @@ pub struct Entry {
     pub title: &'static str,
     /// Submenu titles between the top menu and the item.
     pub groups: &'static [&'static str],
-    pub keys: Option<&'static str>,
+    pub keys: Option<String>,
 }
 
 /// Entries of one top menu, in registry order. Titles come from the command's last menu
 /// path part, which is how the menu words them (`Settings…`).
+#[cfg(test)]
 pub fn entries(top: &str) -> Vec<Entry> {
+    entries_with(top, &Keymap::default())
+}
+
+/// [`entries`] with the user's key changes.
+pub fn entries_with(top: &str, keymap: &Keymap) -> Vec<Entry> {
     COMMANDS
         .iter()
         .filter(|c| c.menu[0] == top)
@@ -140,7 +146,10 @@ pub fn entries(top: &str) -> Vec<Entry> {
             id: c.id,
             title: c.menu[c.menu.len() - 1],
             groups: &c.menu[1..c.menu.len() - 1],
-            keys: c.keys.iter().copied().find(|k| key_equivalent(k).is_some()),
+            keys: keymap
+                .keys(c)
+                .into_iter()
+                .find(|k| key_equivalent(k).is_some()),
         })
         .collect()
 }
@@ -188,6 +197,11 @@ thread_local! {
     static TARGET: std::cell::OnceCell<Retained<MenuTarget>> = const { std::cell::OnceCell::new() };
 }
 
+/// Rebuild the menu bar after a shortcut changed.
+pub fn refresh(mtm: MainThreadMarker) {
+    NSApplication::sharedApplication(mtm).setMainMenu(Some(&main_menu(mtm)));
+}
+
 pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let target = TARGET.with(|t| {
         t.get_or_init(|| unsafe { msg_send![MenuTarget::alloc(mtm), init] })
@@ -202,11 +216,12 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         )
     };
     let bar = NSMenu::new(mtm);
+    let keymap = crate::state::keymap();
     for top in MENUS {
         let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(top));
         menu.setAutoenablesItems(true);
         let mut groups: HashMap<&[&str], Retained<NSMenu>> = HashMap::new();
-        let entries = entries(top);
+        let entries = entries_with(top, &keymap);
         if entries.is_empty() {
             continue;
         }
@@ -231,6 +246,7 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
             };
             let (key, mask) = e
                 .keys
+                .as_deref()
                 .and_then(key_equivalent)
                 .unwrap_or((String::new(), NSEventModifierFlags::empty()));
             let mi = item(e.title, Some(sel!(runCommand:)), &key);
@@ -307,8 +323,23 @@ mod tests {
     fn settings_and_intro_are_where_the_owner_expects() {
         let mica = entries("Mica");
         assert_eq!(mica[0].title, "Settings…");
-        assert_eq!(mica[0].keys, Some("cmd+,"));
+        assert_eq!(mica[0].keys.as_deref(), Some("cmd+,"));
         assert!(entries("Help").iter().any(|e| e.id == "help.intro"));
+    }
+
+    #[test]
+    fn a_rebound_key_reaches_the_menu() {
+        let mut m = Keymap::default();
+        m.rebind("go.home", "cmd+8").expect("free");
+        let home = entries_with("Go", &m)
+            .into_iter()
+            .find(|e| e.id == "go.home");
+        assert_eq!(home.and_then(|e| e.keys).as_deref(), Some("cmd+8"));
+        m.clear("go.home");
+        let home = entries_with("Go", &m)
+            .into_iter()
+            .find(|e| e.id == "go.home");
+        assert_eq!(home.map(|e| e.keys), Some(None));
     }
 
     #[test]

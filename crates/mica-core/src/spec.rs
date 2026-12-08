@@ -1344,6 +1344,7 @@ mod tests {
         "focus_mode",
         "intro_done",
         "import_pending_path",
+        "shortcut_overrides",
     ];
 
     #[test]

@@ -393,6 +393,8 @@ settings! {
     DownloadAudioOnly: bool = "download_audio_only", false;
     /// YouTube content region: "system" or a two-letter code.
     Region: String = "region", "system".to_owned();
+    /// Changed shortcuts as JSON (see `commands::Keymap`).
+    ShortcutOverrides: String = "shortcut_overrides", "{}".to_owned();
     // Layout (docs/customization-catalogue.md).
     Card: CardSize = "card_size", CardSize::Medium;
     TitleLines: u8 = "title_lines", 2, 1..=3;

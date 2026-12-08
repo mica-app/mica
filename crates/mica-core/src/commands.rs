@@ -399,6 +399,123 @@ pub fn for_keys(keys: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.keys.contains(&keys))
 }
 
+/// Keys the system owns; rebinding to these would fight macOS.
+const RESERVED: &[&str] = &["cmd+q", "cmd+h", "cmd+w", "cmd+alt+h"];
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RebindError {
+    #[error("no such command")]
+    UnknownCommand,
+    #[error("that is not a key combination")]
+    BadKeys,
+    #[error("macOS uses that combination")]
+    Reserved,
+    #[error("already used by {0}")]
+    Conflict(&'static str),
+}
+
+/// A key combination as `"cmd+shift+k"`: modifiers in the order cmd, shift, alt, ctrl, then
+/// the key. `None` if it is empty or has an unknown modifier.
+pub fn normalize_keys(keys: &str) -> Option<String> {
+    let parts: Vec<String> = keys.split('+').map(|p| p.trim().to_lowercase()).collect();
+    let (key, mods) = parts.split_last()?;
+    if key.is_empty()
+        || mods
+            .iter()
+            .any(|m| !["cmd", "shift", "alt", "ctrl"].contains(&m.as_str()))
+    {
+        return None;
+    }
+    let mut out: Vec<&str> = ["cmd", "shift", "alt", "ctrl"]
+        .into_iter()
+        .filter(|m| mods.iter().any(|x| x == m))
+        .collect();
+    out.push(key);
+    Some(out.join("+"))
+}
+
+/// The user's key changes laid over the registry's defaults (stored as one JSON object,
+/// command id to keys, in the `shortcut_overrides` setting).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Keymap {
+    overrides: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Keymap {
+    /// Unreadable JSON, unknown commands and malformed keys are dropped, so a damaged
+    /// setting never blocks a launch.
+    pub fn from_json(json: &str) -> Keymap {
+        let raw: std::collections::BTreeMap<String, Vec<String>> =
+            serde_json::from_str(json).unwrap_or_default();
+        let overrides = raw
+            .into_iter()
+            .filter(|(id, _)| find(id).is_some())
+            .filter_map(|(id, keys)| {
+                let keys: Option<Vec<String>> = keys.iter().map(|k| normalize_keys(k)).collect();
+                Some((id, keys?))
+            })
+            .collect();
+        Keymap { overrides }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(&self.overrides).unwrap_or_else(|_| "{}".into())
+    }
+
+    /// The keys a command answers to now.
+    pub fn keys(&self, c: &Command) -> Vec<String> {
+        self.overrides
+            .get(c.id)
+            .cloned()
+            .unwrap_or_else(|| c.keys.iter().map(|k| (*k).to_owned()).collect())
+    }
+
+    pub fn is_changed(&self, id: &str) -> bool {
+        self.overrides.contains_key(id)
+    }
+
+    /// The command that already uses `keys`, other than `except`.
+    pub fn owner(&self, keys: &str, except: &str) -> Option<&'static Command> {
+        COMMANDS
+            .iter()
+            .find(|c| c.id != except && self.keys(c).iter().any(|k| k == keys))
+    }
+
+    /// Give `id` the single key combination `keys`. Refused for a combination another command
+    /// uses, a reserved one, or one that is not a key combination.
+    pub fn rebind(&mut self, id: &str, keys: &str) -> Result<(), RebindError> {
+        let cmd = find(id).ok_or(RebindError::UnknownCommand)?;
+        let keys = normalize_keys(keys).ok_or(RebindError::BadKeys)?;
+        if RESERVED.contains(&keys.as_str()) {
+            return Err(RebindError::Reserved);
+        }
+        if let Some(other) = self.owner(&keys, id) {
+            return Err(RebindError::Conflict(other.title));
+        }
+        if cmd.keys.len() == 1 && cmd.keys[0] == keys {
+            self.overrides.remove(id);
+        } else {
+            self.overrides.insert(id.to_owned(), vec![keys]);
+        }
+        Ok(())
+    }
+
+    /// Remove the key from a command (it stays in the menu and in ⌘K).
+    pub fn clear(&mut self, id: &str) {
+        if find(id).is_some() {
+            self.overrides.insert(id.to_owned(), Vec::new());
+        }
+    }
+
+    pub fn reset(&mut self, id: &str) {
+        self.overrides.remove(id);
+    }
+
+    pub fn reset_all(&mut self) {
+        self.overrides.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +568,59 @@ mod tests {
                 assert!(mods.iter().all(|m| MODS.contains(m)), "{k}");
             }
         }
+    }
+
+    #[test]
+    fn rebinding_changes_keys_and_refuses_conflicts() {
+        let mut m = Keymap::default();
+        let home = find("go.home").expect("go.home");
+        assert_eq!(m.keys(home), vec!["cmd+1"]);
+        m.rebind("go.home", "Shift+Cmd+H")
+            .expect("free combination");
+        assert_eq!(m.keys(home), vec!["cmd+shift+h"]);
+        assert!(m.is_changed("go.home"));
+        // Another command's keys are refused, in either spelling.
+        assert_eq!(
+            m.rebind("go.shorts", "cmd+shift+h"),
+            Err(RebindError::Conflict("Home"))
+        );
+        assert_eq!(
+            m.rebind("go.shorts", "cmd+3"),
+            Err(RebindError::Conflict("Subscriptions"))
+        );
+        // The freed default can be taken.
+        assert!(m.rebind("go.shorts", "cmd+1").is_ok());
+        assert_eq!(m.rebind("go.shorts", "cmd+q"), Err(RebindError::Reserved));
+        assert_eq!(m.rebind("go.shorts", "bogus+x"), Err(RebindError::BadKeys));
+        assert_eq!(m.rebind("nope", "cmd+9"), Err(RebindError::UnknownCommand));
+        m.reset("go.home");
+        assert_eq!(
+            m.keys(home),
+            vec!["cmd+1"]
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn rebinding_to_the_default_removes_the_override_and_json_round_trips() {
+        let mut m = Keymap::default();
+        m.rebind("go.home", "cmd+8").expect("free");
+        m.rebind("go.home", "cmd+1").expect("own default");
+        assert!(!m.is_changed("go.home"));
+        m.rebind("go.shorts", "cmd+9").expect("free");
+        m.clear("go.history");
+        let back = Keymap::from_json(&m.to_json());
+        assert_eq!(back, m);
+        let find_cmd = |id| find(id).expect("command");
+        assert!(back.keys(find_cmd("go.history")).is_empty());
+        // Damaged settings are ignored.
+        assert_eq!(Keymap::from_json("not json"), Keymap::default());
+        assert_eq!(
+            Keymap::from_json(r#"{"nope":["cmd+9"],"go.home":["bad+"]}"#),
+            Keymap::default()
+        );
     }
 
     #[test]

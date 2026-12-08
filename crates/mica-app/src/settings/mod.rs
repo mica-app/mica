@@ -52,6 +52,10 @@ pub(crate) fn write_setting(key: &str, value: &Value) -> bool {
 }
 
 pub struct Ivars {
+    /// Index into `COMMANDS` of the shortcut waiting for its new keys.
+    capturing: Cell<Option<usize>>,
+    key_monitor: RefCell<Option<Retained<AnyObject>>>,
+    key_message: RefCell<String>,
     expanded: Cell<bool>,
     window: OnceCell<Retained<NSWindow>>,
     view: RefCell<View>,
@@ -79,6 +83,7 @@ define_class!(
         fn will_close(&self, _n: &NSNotification) {
             guard(|| {
                 self.ivars().closing.set(true);
+                self.stop_capture();
                 if let Some(w) = self.ivars().window.get() {
                     w.setDelegate(None);
                 }
@@ -185,6 +190,35 @@ define_class!(
             guard(|| self.refresh_colours())
         }
 
+        #[unsafe(method(rebindClicked:))]
+        fn rebind_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(i) = sender.map(|b| b.tag() as usize) {
+                    self.start_capture(i);
+                }
+            })
+        }
+
+        #[unsafe(method(resetKey:))]
+        fn reset_key(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(c) = sender.and_then(|b| COMMANDS.get(b.tag() as usize)) {
+                    let mut m = crate::state::keymap();
+                    m.reset(c.id);
+                    self.save_keys(&m, String::new());
+                }
+            })
+        }
+
+        #[unsafe(method(resetAllKeys:))]
+        fn reset_all_keys(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let mut m = crate::state::keymap();
+                m.reset_all();
+                self.save_keys(&m, "All shortcuts are back to their defaults.".into());
+            })
+        }
+
         #[unsafe(method(showMore:))]
         fn show_more(&self, _s: Option<&AnyObject>) {
             guard(|| {
@@ -278,6 +312,35 @@ fn pane_icon(p: Pane) -> &'static str {
     }
 }
 
+/// The key combination of a key press as `cmd+shift+k`; `None` for a bare modifier.
+fn keys_of(ev: &NSEvent) -> Option<String> {
+    let f = ev.modifierFlags();
+    let mut parts: Vec<String> = Vec::new();
+    for (flag, name) in [
+        (NSEventModifierFlags::Command, "cmd"),
+        (NSEventModifierFlags::Shift, "shift"),
+        (NSEventModifierFlags::Option, "alt"),
+        (NSEventModifierFlags::Control, "ctrl"),
+    ] {
+        if f.contains(flag) {
+            parts.push(name.to_owned());
+        }
+    }
+    let key = match ev.keyCode() {
+        49 => "space".to_owned(),
+        123 => "left".to_owned(),
+        124 => "right".to_owned(),
+        125 => "down".to_owned(),
+        126 => "up".to_owned(),
+        _ => ev.charactersIgnoringModifiers()?.to_string().to_lowercase(),
+    };
+    if key.is_empty() || key.chars().any(char::is_control) {
+        return None;
+    }
+    parts.push(key);
+    Some(parts.join("+"))
+}
+
 /// `key+key` as the Mac shows it: ⌘⇧K.
 pub(crate) fn pretty_keys(k: &str) -> String {
     k.split('+')
@@ -308,6 +371,9 @@ impl Controller {
             matches: RefCell::new(Vec::new()),
             closing: Cell::new(false),
             expanded: Cell::new(false),
+            capturing: Cell::new(None),
+            key_monitor: RefCell::new(None),
+            key_message: RefCell::new(String::new()),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.build(mtm);
@@ -692,28 +758,133 @@ impl Controller {
         r.addSubview(&ctl);
     }
 
-    /// The command list with its keys. Read-only: the registry has no override layer yet.
+    /// Every command with its keys, a Change button and, when changed, Reset.
     fn shortcuts(&self, mtm: MainThreadMarker, doc: &FlipView, x: f64, y: f64, w: f64) -> f64 {
+        const ROW: f64 = 44.0;
         let p = pal();
-        let cmds: Vec<_> = COMMANDS.iter().filter(|c| !c.keys.is_empty()).collect();
-        let note = label(mtm, "Rebinding arrives soon.", 12.0, false, p.mute);
-        note.setFrame(rect(x, y - 8.0, w, 22.0));
+        let keymap = crate::state::keymap();
+        let me: Option<&AnyObject> = Some(self.as_ref());
+        let msg = self.ivars().key_message.borrow().clone();
+        let msg = if msg.is_empty() {
+            "Click Change, then press the new keys. A combination another command uses is refused."
+                .to_owned()
+        } else {
+            msg
+        };
+        let note = wrapping(mtm, &msg, 12.0, false, p.mute, 2);
+        note.setFrame(rect(x, y - 8.0, w - 130.0, 34.0));
         doc.addSubview(&note);
-        let y = y + 26.0;
+        let all = pill_button(mtm, "Reset all", me, sel!(resetAllKeys:), false);
+        all.setFrame(rect(x + w - 110.0, y - 8.0, 110.0, 32.0));
+        doc.addSubview(&all);
+        let y = y + 36.0;
         let card = flip(mtm, Some(p.soft), 12.0);
-        card.setFrame(rect(x, y, w, cmds.len() as f64 * 40.0));
-        for (i, c) in cmds.iter().enumerate() {
+        card.setFrame(rect(x, y, w, COMMANDS.len() as f64 * ROW));
+        for (i, c) in COMMANDS.iter().enumerate() {
+            let top = i as f64 * ROW;
             let t = label(mtm, c.title, 14.0, false, p.ink);
-            t.setFrame(rect(16.0, i as f64 * 40.0 + 7.0, w * 0.5, 26.0));
-            let keys: Vec<_> = c.keys.iter().map(|k| pretty_keys(k)).collect();
-            let k = label(mtm, &keys.join("   "), 14.0, true, p.mute);
+            t.setFrame(rect(16.0, top + 9.0, w * 0.34, 26.0));
+            let waiting = self.ivars().capturing.get() == Some(i);
+            let keys = if waiting {
+                "Press keys…".to_owned()
+            } else {
+                let k: Vec<_> = keymap.keys(c).iter().map(|k| pretty_keys(k)).collect();
+                if k.is_empty() {
+                    "None".to_owned()
+                } else {
+                    k.join("   ")
+                }
+            };
+            let k = label(mtm, &keys, 14.0, true, if waiting { p.acc } else { p.mute });
             k.setAlignment(NSTextAlignment::Right);
-            k.setFrame(rect(w * 0.5, i as f64 * 40.0 + 7.0, w * 0.5 - 16.0, 26.0));
+            k.setFrame(rect(w * 0.36, top + 9.0, w * 0.22, 26.0));
             card.addSubview(&t);
             card.addSubview(&k);
+            let change = pill_button(mtm, "Change", me, sel!(rebindClicked:), false);
+            change.setFrame(rect(w - 16.0 - 76.0, top + 6.0, 76.0, 32.0));
+            change.setTag(i as isize);
+            change.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                "Change the shortcut for {}",
+                c.title
+            ))));
+            card.addSubview(&change);
+            if keymap.is_changed(c.id) {
+                let reset = pill_button(mtm, "Reset", me, sel!(resetKey:), false);
+                reset.setFrame(rect(w - 16.0 - 76.0 - 8.0 - 64.0, top + 6.0, 64.0, 32.0));
+                reset.setTag(i as isize);
+                reset.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                    "Reset the shortcut for {}",
+                    c.title
+                ))));
+                card.addSubview(&reset);
+            }
         }
         doc.addSubview(&card);
-        y + cmds.len() as f64 * 40.0 + 24.0
+        y + COMMANDS.len() as f64 * ROW + 24.0
+    }
+
+    fn save_keys(&self, m: &mica_core::commands::Keymap, message: String) {
+        crate::state::save_keymap(m);
+        crate::menus::refresh(self.mtm());
+        *self.ivars().key_message.borrow_mut() = message;
+        self.render();
+    }
+
+    /// Wait for the next key press and bind it to command `i`.
+    fn start_capture(&self, i: usize) {
+        self.stop_capture();
+        self.ivars().capturing.set(Some(i));
+        *self.ivars().key_message.borrow_mut() =
+            "Press the new keys, or Escape to cancel.".to_owned();
+        let block = block2::RcBlock::new(|e: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit passes a valid event for the monitor's duration.
+            let ev = unsafe { e.as_ref() };
+            let taken =
+                guard(|| CURRENT.with(|c| c.borrow().as_ref().is_some_and(|ctl| ctl.captured(ev))));
+            if taken {
+                std::ptr::null_mut()
+            } else {
+                e.as_ptr()
+            }
+        });
+        // SAFETY: the handler returns the event or null, both allowed.
+        let m = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
+        };
+        *self.ivars().key_monitor.borrow_mut() = m;
+        self.render();
+    }
+
+    fn stop_capture(&self) {
+        self.ivars().capturing.set(None);
+        if let Some(m) = self.ivars().key_monitor.borrow_mut().take() {
+            // SAFETY: `m` came from addLocalMonitor and is removed once.
+            unsafe { NSEvent::removeMonitor(&m) };
+        }
+    }
+
+    /// A key went down while a shortcut waits for keys; true if it was used.
+    fn captured(&self, ev: &NSEvent) -> bool {
+        let Some(i) = self.ivars().capturing.get() else {
+            return false;
+        };
+        if ev.keyCode() == 53 {
+            self.stop_capture();
+            *self.ivars().key_message.borrow_mut() = String::new();
+            self.render();
+            return true;
+        }
+        let Some(keys) = keys_of(ev) else {
+            return true;
+        };
+        let mut m = crate::state::keymap();
+        let message = match m.rebind(COMMANDS[i].id, &keys) {
+            Ok(()) => format!("{} is now {}.", COMMANDS[i].title, pretty_keys(&keys)),
+            Err(e) => format!("{}: {e}. Pick another.", pretty_keys(&keys)),
+        };
+        self.stop_capture();
+        self.save_keys(&m, message);
+        true
     }
 
     /// A control changed: write it, apply what has to be applied by hand.

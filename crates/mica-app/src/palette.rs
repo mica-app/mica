@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 
-use mica_core::commands::{COMMANDS, UiState};
+use mica_core::commands::{COMMANDS, Keymap, UiState};
 use mica_core::spec::{SPECS, SettingSpec};
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
@@ -40,7 +40,7 @@ struct Item {
 }
 
 /// Everything the bar can run in this state.
-fn items(state: &UiState) -> Vec<Item> {
+fn items(state: &UiState, keymap: &Keymap) -> Vec<Item> {
     let mut v = Vec::new();
     for c in COMMANDS {
         if c.id == "view.command_bar"
@@ -52,8 +52,8 @@ fn items(state: &UiState) -> Vec<Item> {
         v.push(Item {
             kind: Kind::Command(c.id),
             title: c.title.to_owned(),
-            hint: c
-                .keys
+            hint: keymap
+                .keys(c)
                 .first()
                 .map(|k| crate::settings::pretty_keys(k))
                 .unwrap_or_default(),
@@ -260,7 +260,7 @@ impl Palette {
         *self.ivars().previous.borrow_mut() = owner.as_ref().and_then(|w| w.firstResponder());
         let mut state = UiState::default();
         crate::with_app(|d| state = d.ui_state());
-        *self.ivars().all.borrow_mut() = items(&state);
+        *self.ivars().all.borrow_mut() = items(&state, &crate::state::keymap());
 
         let p = pal();
         let panel: Retained<PalettePanel> = unsafe {
@@ -447,7 +447,7 @@ mod tests {
     use super::*;
 
     fn all() -> Vec<Item> {
-        items(&UiState::default())
+        items(&UiState::default(), &Keymap::default())
     }
 
     #[test]
