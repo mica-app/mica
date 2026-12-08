@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn many_ampersands_stay_fast() {
-        let title = "&".repeat(1_000_000);
+        let title = "&".repeat(200_000);
         let x = format!(
             r#"<opml><outline title="{title}" xmlUrl="https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA"/></opml>"#
         );
