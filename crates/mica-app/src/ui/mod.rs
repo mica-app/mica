@@ -130,7 +130,8 @@ impl Route {
 
 pub struct Ivars {
     pub(crate) window: OnceCell<Retained<NSWindow>>,
-    v: OnceCell<Views>,
+    /// Rebuilt whole when the theme changes (every view takes its colours at build time).
+    v: RefCell<Option<Rc<Views>>>,
     pub(crate) route: RefCell<Route>,
     back: RefCell<Vec<Visit>>,
     fwd: RefCell<Vec<Visit>>,
@@ -205,6 +206,10 @@ define_class!(
         fn did_finish_launching(&self, _n: &NSNotification) {
             guard(|| {
                 self.build();
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
+                if let Ok(spec) = std::env::var("MICA_TEST_SET") {
+                    test_settings_later(spec);
+                }
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 let start = std::env::var("MICA_TEST_ROUTE").ok().and_then(|r| test_route(&r));
                 #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
@@ -511,6 +516,40 @@ define_class!(
     }
 );
 
+/// `MICA_TEST_SET=theme=paper,appearance=light,...` changes settings 5 s after launch,
+/// to check they apply live.
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_settings_later(spec: String) {
+    use mica_core::settings::*;
+    crate::runtime().spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        crate::on_main(move |_| {
+            let s = state::settings();
+            for kv in spec.split(',') {
+                let Some((k, v)) = kv.split_once('=') else {
+                    continue;
+                };
+                let j = serde_json::Value::String(v.into());
+                let n = v.parse::<u8>().ok();
+                match k {
+                    "theme" => serde_json::from_value(j).map(|x| s.set::<Theme>(x)).is_ok(),
+                    "appearance" => serde_json::from_value(j)
+                        .map(|x| s.set::<Appearance>(x))
+                        .is_ok(),
+                    "accent" => serde_json::from_value(j)
+                        .map(|x| s.set::<Accent>(x))
+                        .is_ok(),
+                    "density" => serde_json::from_value(j)
+                        .map(|x| s.set::<Density>(x))
+                        .is_ok(),
+                    "videos_per_row" => n.map(|x| s.set::<VideosPerRow>(x)).is_some(),
+                    _ => false,
+                };
+            }
+        });
+    });
+}
+
 /// `MICA_TEST_ROUTE=watch:<id>|channel:<id>|search:<q>` opens a screen in a test window.
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 fn test_route(s: &str) -> Option<Route> {
@@ -527,7 +566,7 @@ impl Delegate {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             window: OnceCell::new(),
-            v: OnceCell::new(),
+            v: RefCell::new(None),
             route: RefCell::new(Route::Home),
             back: RefCell::new(Vec::new()),
             fwd: RefCell::new(Vec::new()),
@@ -554,11 +593,94 @@ impl Delegate {
         unsafe { msg_send![super(this), init] }
     }
 
-    pub(crate) fn views(&self) -> &Views {
+    pub(crate) fn views(&self) -> Rc<Views> {
         self.ivars()
             .v
-            .get()
+            .borrow()
+            .clone()
             .unwrap_or_else(|| crate::fatal("views used before the window was built"))
+    }
+
+    fn built(&self) -> bool {
+        self.ivars().v.borrow().is_some()
+    }
+
+    /// Theme, appearance and accent from settings into the palette and AppKit's
+    /// appearance (so text fields, scrollers and menus match).
+    fn apply_theme(&self) {
+        use mica_core::settings::{Accent, Appearance, AppearanceMode, Theme};
+        let app = NSApplication::sharedApplication(self.mtm());
+        let mode = state::get::<Appearance>();
+        let name = match mode {
+            AppearanceMode::Dark => Some(unsafe { NSAppearanceNameDarkAqua }),
+            AppearanceMode::Light => Some(unsafe { NSAppearanceNameAqua }),
+            AppearanceMode::System => None,
+        };
+        app.setAppearance(name.and_then(NSAppearance::appearanceNamed).as_deref());
+        let dark = match mode {
+            AppearanceMode::Dark => true,
+            AppearanceMode::Light => false,
+            AppearanceMode::System => app
+                .effectiveAppearance()
+                .name()
+                .to_string()
+                .contains("Dark"),
+        };
+        crate::theme::set_palette(crate::theme::palette(
+            state::get::<Theme>(),
+            dark,
+            state::get::<Accent>(),
+        ));
+        crate::theme::set_density(state::get::<mica_core::settings::Density>());
+    }
+
+    /// Follow settings live: re-read them whenever one changes.
+    fn watch_settings(&self) {
+        let mut rx = state::settings().subscribe();
+        crate::runtime().spawn(async move {
+            while rx.changed().await.is_ok() {
+                let key = rx.borrow_and_update().key;
+                crate::on_main(move |d| d.on_setting(key));
+            }
+        });
+    }
+
+    fn on_setting(&self, key: &str) {
+        if let Some(h) = state::http() {
+            h.policy().follow(state::settings());
+        }
+        match key {
+            "theme" | "appearance" | "accent" | "*" => self.rebuild(),
+            "density" | "videos_per_row" => {
+                self.apply_theme();
+                self.views().layout.setMinimumLineSpacing(gap_y());
+                self.relayout();
+            }
+            "sidebar_collapsed" => {
+                self.ivars()
+                    .collapsed
+                    .set(state::get::<mica_core::settings::SidebarCollapsed>());
+                self.relayout();
+            }
+            _ => {}
+        }
+    }
+
+    /// Build every view again in the current palette and show the same screen.
+    fn rebuild(&self) {
+        self.apply_theme();
+        let Some(window) = self.ivars().window.get() else {
+            return;
+        };
+        let v = Rc::new(self.build_views(self.mtm()));
+        window.setBackgroundColor(Some(&color(pal().bg)));
+        window.setContentView(Some(&v.root));
+        *self.ivars().v.borrow_mut() = Some(v);
+        self.ivars().rail_shown.set(!self.ivars().rail_shown.get());
+        self.style_chips();
+        self.style_filters();
+        let r = self.ivars().route.borrow().clone();
+        self.show(r);
     }
 
     pub(crate) fn target(&self) -> Option<&AnyObject> {
@@ -577,9 +699,10 @@ impl Delegate {
         } else {
             NSApplicationActivationPolicy::Regular
         });
-        app.setAppearance(
-            NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
-        );
+        self.apply_theme();
+        self.ivars()
+            .collapsed
+            .set(state::get::<mica_core::settings::SidebarCollapsed>());
         app.setMainMenu(Some(&main_menu(mtm)));
 
         let style = NSWindowStyleMask::Titled
@@ -607,7 +730,7 @@ impl Delegate {
         window.setToolbarStyle(NSWindowToolbarStyle::Unified);
         // Plan §4 / review E-4: small enough for split view on a 13-inch MacBook.
         window.setContentMinSize(NSSize::new(720.0, 480.0));
-        window.setBackgroundColor(Some(&color(BG)));
+        window.setBackgroundColor(Some(&color(pal().bg)));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
 
         let v = self.build_views(mtm);
@@ -617,11 +740,12 @@ impl Delegate {
             v.field.setNextKeyView(Some(&v.grid));
             v.grid.setNextKeyView(Some(&v.field));
         }
-        let _ = self.ivars().v.set(v);
+        *self.ivars().v.borrow_mut() = Some(Rc::new(v));
         let _ = self.ivars().window.set(window.clone());
         self.style_chips();
         self.style_filters();
         self.watch_swipes();
+        self.watch_settings();
 
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
@@ -653,7 +777,7 @@ impl Delegate {
         let root: Retained<RootView> = unsafe { msg_send![RootView::alloc(mtm), init] };
         root.setWantsLayer(true);
         if let Some(l) = root.layer() {
-            l.setBackgroundColor(Some(&color(BG).CGColor()));
+            l.setBackgroundColor(Some(&color(pal().bg).CGColor()));
         }
 
         // Top bar.
@@ -669,19 +793,19 @@ impl Delegate {
         logo.setImage(logo_image().as_deref());
         logo.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
         logo.setAccessibilityLabel(Some(ns_string!("Mica")));
-        let name = label(mtm, "Mica", 18.0, true, INK);
-        let pill = flip(mtm, Some(BG), 20.0);
+        let name = label(mtm, "Mica", 18.0, true, pal().ink);
+        let pill = flip(mtm, Some(pal().bg), 20.0);
         if let Some(l) = pill.layer() {
             l.setBorderWidth(1.0);
-            l.setBorderColor(Some(&color(LINE).CGColor()));
+            l.setBorderColor(Some(&color(pal().line).CGColor()));
         }
         let field = NSTextField::new(mtm);
         field.setBordered(false);
         field.setDrawsBackground(false);
         field.setFocusRingType(NSFocusRingType::None);
         field.setFont(Some(&font(14.0, false)));
-        field.setTextColor(Some(&color(INK)));
-        field.setPlaceholderAttributedString(Some(&attributed("Search", 14.0, false, MUTE)));
+        field.setTextColor(Some(&color(pal().ink)));
+        field.setPlaceholderAttributedString(Some(&attributed("Search", 14.0, false, pal().mute)));
         field.setAccessibilityLabel(Some(ns_string!("Search YouTube")));
         unsafe {
             field.setTarget(t);
@@ -691,13 +815,13 @@ impl Delegate {
         let go = icon_button(mtm, icons::SEARCH, "Search", t, sel!(runSearch:));
         go.setWantsLayer(true);
         if let Some(l) = go.layer() {
-            l.setBackgroundColor(Some(&color(SOFT).CGColor()));
+            l.setBackgroundColor(Some(&color(pal().soft).CGColor()));
         }
-        let divider = flip(mtm, Some(LINE), 0.0);
+        let divider = flip(mtm, Some(pal().line), 0.0);
         pill.addSubview(&field);
         pill.addSubview(&go);
         pill.addSubview(&divider);
-        let suggest = flip(mtm, Some(SOFT), 12.0);
+        let suggest = flip(mtm, Some(pal().soft), 12.0);
         suggest.setHidden(true);
         suggest.setAccessibilityRole(Some(unsafe { NSAccessibilityListRole }));
         suggest.setAccessibilityLabel(Some(ns_string!("Search suggestions")));
@@ -717,7 +841,7 @@ impl Delegate {
         }
 
         // Sidebar.
-        let side_doc = flip(mtm, Some(BG), 0.0);
+        let side_doc = flip(mtm, Some(pal().bg), 0.0);
         let mut side = Vec::new();
         for (i, entry) in SIDE.iter().enumerate() {
             let row = flip(mtm, None, 10.0);
@@ -727,19 +851,19 @@ impl Delegate {
                     if let Some(l) = row.layer() {
                         l.setMasksToBounds(false);
                     }
-                    row.addSubview(&icons::view(mtm, svg, 20.0, &color(INK).CGColor()));
-                    row.addSubview(&label(mtm, text, 14.0, false, INK));
+                    row.addSubview(&icons::view(mtm, svg, 20.0, &color(pal().ink).CGColor()));
+                    row.addSubview(&label(mtm, text, 14.0, false, pal().ink));
                     let hit = text_button(mtm, "", t, sel!(navClicked:));
                     hit.setTransparent(true);
                     hit.setTag(i as NSInteger);
                     hit.setAccessibilityLabel(Some(&NSString::from_str(text)));
                     row.addSubview(&hit);
                 }
-                Side::Header(text) => row.addSubview(&label(mtm, text, 15.0, true, INK)),
+                Side::Header(text) => row.addSubview(&label(mtm, text, 15.0, true, pal().ink)),
                 Side::Rule => {
                     row.setWantsLayer(true);
                     if let Some(l) = row.layer() {
-                        l.setBackgroundColor(Some(&color(LINE).CGColor()));
+                        l.setBackgroundColor(Some(&color(pal().line).CGColor()));
                     }
                 }
             }
@@ -753,7 +877,7 @@ impl Delegate {
         side_scroll.setHasVerticalScroller(false);
 
         // Chip bar (Home only).
-        let chip_bar = flip(mtm, Some(BG), 0.0);
+        let chip_bar = flip(mtm, Some(pal().bg), 0.0);
         let chips: Vec<_> = CHIPS
             .iter()
             .enumerate()
@@ -770,7 +894,7 @@ impl Delegate {
             .collect();
 
         // Search filters (Search only).
-        let filters = flip(mtm, Some(BG), 0.0);
+        let filters = flip(mtm, Some(pal().bg), 0.0);
         filters.setHidden(true);
         filters.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
         filters.setAccessibilityLabel(Some(ns_string!("Search filters")));
@@ -795,12 +919,12 @@ impl Delegate {
             .collect();
 
         // Channel header (Channel only), filled in `fill_head`.
-        let head = flip(mtm, Some(BG), 0.0);
+        let head = flip(mtm, Some(pal().bg), 0.0);
 
         // Grid.
         let layout = NSCollectionViewFlowLayout::new(mtm);
         layout.setMinimumInteritemSpacing(GAP_X);
-        layout.setMinimumLineSpacing(GAP_Y);
+        layout.setMinimumLineSpacing(gap_y());
         layout.setSectionInset(NSEdgeInsets {
             top: 12.0,
             left: PAD,
@@ -818,26 +942,26 @@ impl Delegate {
             grid.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
         grid.setSelectable(true);
-        grid.setBackgroundColors(Some(&NSArray::from_retained_slice(&[color(BG)])));
+        grid.setBackgroundColors(Some(&NSArray::from_retained_slice(&[color(pal().bg)])));
         grid.setAccessibilityLabel(Some(ns_string!("Videos")));
         let scroll = NSScrollView::new(mtm);
         scroll.setDocumentView(Some(&grid));
         scroll.setHasVerticalScroller(true);
-        scroll.setBackgroundColor(&color(BG));
+        scroll.setBackgroundColor(&color(pal().bg));
 
         let watch_scroll = NSScrollView::new(mtm);
         watch_scroll.setHasVerticalScroller(true);
-        watch_scroll.setBackgroundColor(&color(BG));
+        watch_scroll.setBackgroundColor(&color(pal().bg));
         watch_scroll.setHidden(true);
 
-        let status = label(mtm, "", 14.0, false, MUTE);
+        let status = label(mtm, "", 14.0, false, pal().mute);
         status.setAlignment(NSTextAlignment::Center);
         let retry = pill_button(mtm, "Try again", t, sel!(retry:), false);
         retry.setHidden(true);
-        let toast = label(mtm, "", 14.0, true, BG);
+        let toast = label(mtm, "", 14.0, true, pal().bg);
         toast.setAlignment(NSTextAlignment::Center);
         toast.setDrawsBackground(true);
-        toast.setBackgroundColor(Some(&color(INK)));
+        toast.setBackgroundColor(Some(&color(pal().ink)));
         toast.setWantsLayer(true);
         if let Some(l) = toast.layer() {
             l.setCornerRadius(18.0);
@@ -891,7 +1015,7 @@ impl Delegate {
     }
 
     pub(crate) fn relayout(&self) {
-        let Some(v) = self.ivars().v.get() else {
+        let Some(v) = self.ivars().v.borrow().clone() else {
             return;
         };
         let NSSize {
@@ -1048,7 +1172,7 @@ impl Delegate {
             let on = nav == Some(k);
             row.setWantsLayer(true);
             if let Some(l) = row.layer() {
-                let fill = on.then(|| color(SOFT).CGColor());
+                let fill = on.then(|| color(pal().soft).CGColor());
                 l.setBackgroundColor(fill.as_deref());
             }
             if let Some(t) = row
@@ -1076,7 +1200,7 @@ impl Delegate {
     pub(crate) fn navigate(&self, route: Route) {
         let y = self.scroll_y();
         let prev = self.ivars().route.replace(route.clone());
-        if self.ivars().v.get().is_some() && prev != route {
+        if self.built() && prev != route {
             push_capped(
                 &mut self.ivars().back.borrow_mut(),
                 Visit { route: prev, y },
@@ -1104,19 +1228,20 @@ impl Delegate {
         self.show(visit.route);
     }
 
-    fn active_scroll(&self) -> &NSScrollView {
+    fn active_scroll(&self) -> Retained<NSScrollView> {
         let v = self.views();
         if v.watch_scroll.isHidden() {
-            &v.scroll
+            v.scroll.clone()
         } else {
-            &v.watch_scroll
+            v.watch_scroll.clone()
         }
     }
 
     fn scroll_y(&self) -> f64 {
-        match self.ivars().v.get() {
-            Some(_) => self.active_scroll().contentView().bounds().origin.y,
-            None => 0.0,
+        if self.built() {
+            self.active_scroll().contentView().bounds().origin.y
+        } else {
+            0.0
         }
     }
 
@@ -1464,7 +1589,7 @@ impl Delegate {
         }
         for (i, q) in matches.iter().enumerate() {
             let b = text_button(self.mtm(), q, self.target(), sel!(pickSuggestion:));
-            b.setAttributedTitle(&attributed(q, 14.0, false, INK));
+            b.setAttributedTitle(&attributed(q, 14.0, false, pal().ink));
             b.setAlignment(NSTextAlignment::Left);
             b.setFrame(rect(16.0, 6.0 + i as f64 * 36.0, 400.0, 36.0));
             v.suggest.addSubview(&b);
@@ -1500,7 +1625,11 @@ impl Delegate {
     fn style_filters(&self) {
         let on = self.ivars().filter.get();
         for (i, c) in self.views().filter_chips.iter().enumerate() {
-            let (fg, bg) = if i == on { (BG, INK) } else { (INK, SOFT) };
+            let (fg, bg) = if i == on {
+                (pal().bg, pal().ink)
+            } else {
+                (pal().ink, pal().soft)
+            };
             c.setAttributedTitle(&attributed(SEARCH_FILTERS[i].0, 14.0, true, fg));
             c.setAccessibilitySelected(i == on);
             if let Some(l) = c.layer() {
@@ -1512,7 +1641,11 @@ impl Delegate {
     fn style_chips(&self) {
         let on = self.ivars().chip.get();
         for (i, c) in self.views().chips.iter().enumerate() {
-            let (fg, bg) = if i == on { (BG, INK) } else { (INK, SOFT) };
+            let (fg, bg) = if i == on {
+                (pal().bg, pal().ink)
+            } else {
+                (pal().ink, pal().soft)
+            };
             c.setAttributedTitle(&attributed(CHIPS[i], 14.0, true, fg));
             c.setAccessibilitySelected(i == on);
             if let Some(l) = c.layer() {
@@ -1523,7 +1656,9 @@ impl Delegate {
 
     fn pill_focus(&self, on: bool) {
         if let Some(l) = self.views().pill.layer() {
-            l.setBorderColor(Some(&color(if on { ACC } else { LINE }).CGColor()));
+            l.setBorderColor(Some(
+                &color(if on { pal().acc } else { pal().line }).CGColor(),
+            ));
         }
     }
 
@@ -1605,9 +1740,9 @@ pub(crate) fn video_row(p: &WatchPage) -> mica_store::VideoRow {
 /// `soft` once subscribed (DESIGN.md "Buttons").
 pub(crate) fn style_subscribe(b: &NSButton, on: bool) {
     let (title, fg, bg) = if on {
-        ("Subscribed", INK, SOFT)
+        ("Subscribed", pal().ink, pal().soft)
     } else {
-        ("Subscribe", BG, INK)
+        ("Subscribe", pal().bg, pal().ink)
     };
     b.setTag(on as NSInteger);
     b.setAttributedTitle(&attributed(title, 14.0, true, fg));

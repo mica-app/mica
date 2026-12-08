@@ -211,11 +211,11 @@ pub(crate) fn is_hero(key: &str) -> bool {
     key.starts_with("hq720/") || key.starts_with("banner/")
 }
 
-/// Columns for a grid `grid_w` points wide: 3 from 860, 2 from 520, else 1 (plan §4,
-/// the prototype's rule).
+/// Columns for a grid `grid_w` points wide: the "videos per row" setting from 860, 2
+/// from 520, else 1 (plan §4, the prototype's rule).
 pub(crate) fn cols_for(grid_w: f64) -> usize {
     if grid_w >= 860.0 {
-        3
+        usize::from(crate::state::get::<mica_core::settings::VideosPerRow>())
     } else if grid_w >= 520.0 {
         2
     } else {
@@ -292,16 +292,16 @@ pub(crate) fn build_card(mtm: MainThreadMarker) -> Retained<NSView> {
     let card: Retained<CardView> = unsafe { msg_send![CardView::alloc(mtm), init] };
     card.setAccessibilityElement(true);
     card.setAccessibilityRole(Some(unsafe { NSAccessibilityCellRole }));
-    let th = flip(mtm, Some(SOFT), CARD_RADIUS);
+    let th = flip(mtm, Some(pal().soft), CARD_RADIUS);
     if let Some(l) = th.layer() {
         l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
-        l.setBorderColor(Some(&color(ACC).CGColor()));
+        l.setBorderColor(Some(&color(pal().acc).CGColor()));
     }
     th.addSubview(&badge(mtm));
-    let avatar = flip(mtm, Some(SOFT), 18.0);
-    let title = wrapping(mtm, "", 14.0, true, INK, 2);
-    let channel = label(mtm, "", 13.0, false, MUTE);
-    let meta = label(mtm, "", 13.0, false, MUTE);
+    let avatar = flip(mtm, Some(pal().soft), 18.0);
+    let title = wrapping(mtm, "", 14.0, true, pal().ink, 2);
+    let channel = label(mtm, "", 13.0, false, pal().mute);
+    let meta = label(mtm, "", 13.0, false, pal().mute);
     let link = text_button(mtm, "", None, sel!(openChannelOfCard:));
     link.setTransparent(true);
     for v in [&*th as &NSView, &avatar, &title, &channel, &meta, &link] {
