@@ -1,16 +1,21 @@
 //! Mica — the AppKit binary. See docs/technical-plan.md §3–4.
 
+mod fonts;
+mod icons;
 mod images;
 mod theme;
 mod ui;
 
 use std::cell::OnceCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use mica_yt::Extractor;
 use objc2::MainThreadMarker;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::NSApplication;
 
@@ -25,7 +30,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
             .thread_name("mica-rt")
             .enable_all()
             .build()
-            .expect("tokio runtime")
+            .unwrap_or_else(|e| fatal(&format!("tokio runtime: {e}")))
     })
 }
 
@@ -40,6 +45,30 @@ fn yt() -> Option<&'static Extractor> {
     .as_ref()
 }
 
+/// Plan §6: at most 6 image requests in flight.
+fn thumb_permits() -> &'static tokio::sync::Semaphore {
+    static SEM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(images::MAX_CONCURRENT))
+}
+
+fn fatal(msg: &str) -> ! {
+    eprintln!("mica: fatal: {msg}");
+    std::process::abort()
+}
+
+/// Run an Objective-C callback body. A panic must not unwind into AppKit frames (review
+/// E-7), so it is logged and the process aborts.
+pub fn guard<R>(f: impl FnOnce() -> R) -> R {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|e| {
+        let msg = e
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| e.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        fatal(&format!("panic in a callback: {msg}"))
+    })
+}
+
 thread_local! {
     static APP: OnceCell<Retained<ui::Delegate>> = const { OnceCell::new() };
 }
@@ -48,21 +77,85 @@ thread_local! {
 /// AppKit run loop; no polling).
 fn on_main(f: impl FnOnce(&ui::Delegate) + Send + 'static) {
     DispatchQueue::main().exec_async(move || {
-        APP.with(|a| {
-            if let Some(d) = a.get() {
-                f(d)
-            }
+        guard(|| {
+            autoreleasepool(|_| {
+                APP.with(|a| {
+                    if let Some(d) = a.get() {
+                        f(d)
+                    }
+                })
+            })
         })
     });
 }
 
+/// Hand freed malloc pages back to the system after a burst of work, at most once per
+/// 2 s and off the main thread (plan §9 (d), review G-3).
+fn release_free_memory_soon() {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    runtime().spawn(async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        PENDING.store(false, Ordering::Release);
+        let _ = tokio::task::spawn_blocking(|| {
+            unsafe extern "C" {
+                fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+            }
+            // SAFETY: a null zone means every zone; goal 0 means as much as possible.
+            unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
+        })
+        .await;
+    });
+}
+
 fn main() {
-    let mtm = MainThreadMarker::new().expect("main thread");
-    let app = NSApplication::sharedApplication(mtm);
-    let delegate = ui::Delegate::new(mtm);
-    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-    APP.with(|a| {
-        let _ = a.set(delegate);
+    let Some(mtm) = MainThreadMarker::new() else {
+        fatal("not started on the main thread")
+    };
+    let app = autoreleasepool(|_| {
+        fonts::register();
+        let app = NSApplication::sharedApplication(mtm);
+        let delegate = ui::Delegate::new(mtm);
+        app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        APP.with(|a| {
+            let _ = a.set(delegate);
+        });
+        app
     });
     app.run();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn runtime_shape_matches_plan() {
+        let rt = super::runtime();
+        assert_eq!(rt.metrics().num_workers(), 2);
+    }
+
+    /// E-7: a panic inside a callback aborts the process instead of unwinding into
+    /// AppKit. Runs itself in a child process, which must die with SIGABRT.
+    #[test]
+    fn panic_in_callback_aborts() {
+        if std::env::var_os("MICA_GUARD_CHILD").is_some() {
+            super::guard(|| panic!("test panic"));
+            return;
+        }
+        let exe = std::env::current_exe().expect("test binary path");
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "tests::panic_in_callback_aborts", "--nocapture"])
+            .env("MICA_GUARD_CHILD", "1")
+            .output()
+            .expect("child runs");
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(out.status.signal(), Some(6), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("panic in a callback: test panic"));
+    }
+
+    #[test]
+    fn thumbnail_cap_is_six() {
+        assert_eq!(super::thumb_permits().available_permits(), 6);
+    }
 }

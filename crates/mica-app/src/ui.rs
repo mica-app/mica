@@ -3,17 +3,25 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use mica_yt::SearchItem;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_core_foundation::CFRetained;
-use objc2_core_graphics::CGImage;
 use objc2_foundation::*;
 
-use crate::images::{self, CACHE_BYTES, Lru};
+use crate::fonts::font;
+use crate::guard;
+use crate::icons;
+use crate::images::{self, CACHE_BYTES, Lru, Surface};
 use crate::theme::*;
+
+/// The grid's current generation, readable from background tasks so a thumbnail for a
+/// page the user has left is dropped before it is decoded (review G-3).
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 const DEFAULT_QUERY: &str = "music";
 const CARD_ID: &str = "card";
@@ -32,31 +40,31 @@ const CHIPS: [&str; 10] = [
 
 #[derive(Clone, Copy)]
 enum Side {
-    /// Name, SF Symbol, kept in the collapsed rail, search query (Explore items).
+    /// Name, icon, kept in the collapsed rail, search query (Explore items).
     Item(&'static str, &'static str, bool, Option<&'static str>),
     Header(&'static str),
     Rule,
 }
 
 const SIDE: [Side; 19] = [
-    Side::Item("Home", "house", true, None),
-    Side::Item("Shorts", "play.square.stack", true, None),
-    Side::Item("Subscriptions", "rectangle.stack", true, None),
+    Side::Item("Home", icons::HOME, true, None),
+    Side::Item("Shorts", icons::SHORTS, true, None),
+    Side::Item("Subscriptions", icons::SUBS, true, None),
     Side::Rule,
     Side::Header("You"),
-    Side::Item("History", "clock.arrow.circlepath", true, None),
-    Side::Item("Playlists", "list.bullet", true, None),
-    Side::Item("Watch later", "clock", true, None),
-    Side::Item("Downloads", "arrow.down.to.line", true, None),
+    Side::Item("History", icons::HISTORY, true, None),
+    Side::Item("Playlists", icons::PLAYLISTS, true, None),
+    Side::Item("Watch later", icons::WATCH_LATER, true, None),
+    Side::Item("Downloads", icons::DOWNLOADS, true, None),
     Side::Rule,
     Side::Header("Explore"),
-    Side::Item("Trending", "flame", false, Some("trending")),
-    Side::Item("Music", "music.note", false, Some("music")),
-    Side::Item("Gaming", "gamecontroller", false, Some("gaming")),
-    Side::Item("News", "newspaper", false, Some("news")),
+    Side::Item("Trending", icons::TRENDING, false, Some("trending")),
+    Side::Item("Music", icons::MUSIC, false, Some("music")),
+    Side::Item("Gaming", icons::GAMING, false, Some("gaming")),
+    Side::Item("News", icons::NEWS, false, Some("news")),
     Side::Rule,
-    Side::Item("Settings", "gearshape", false, None),
-    Side::Item("Help", "questionmark.circle", false, None),
+    Side::Item("Settings", icons::SETTINGS, false, None),
+    Side::Item("Help", icons::HELP, false, None),
     Side::Rule,
 ];
 
@@ -76,6 +84,27 @@ define_class!(
 );
 
 define_class!(
+    /// Flipped view that never takes mouse events, so an icon inside a button or row
+    /// lets the click through.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MicaIconView"]
+    pub struct IconView;
+
+    impl IconView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, _point: NSPoint) -> *mut NSView {
+            std::ptr::null_mut()
+        }
+    }
+);
+
+define_class!(
     /// A card's root view: re-lays out its subviews whenever the grid resizes it.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -90,7 +119,7 @@ define_class!(
 
         #[unsafe(method(resizeSubviewsWithOldSize:))]
         fn resize_subviews(&self, _old: NSSize) {
-            layout_card(self);
+            guard(|| layout_card(self))
         }
     }
 );
@@ -106,15 +135,28 @@ define_class!(
     impl CardItem {
         #[unsafe(method(loadView))]
         fn load_view(&self) {
-            self.setView(&build_card(self.mtm()));
+            guard(|| self.setView(&build_card(self.mtm())))
         }
 
         #[unsafe(method(setSelected:))]
         fn set_selected(&self, selected: bool) {
-            let _: () = unsafe { msg_send![super(self), setSelected: selected] };
-            if let Some(l) = thumb(&self.view()).and_then(|t| t.layer()) {
-                l.setBorderWidth(if selected { 2.0 } else { 0.0 });
-            }
+            guard(|| {
+                let _: () = unsafe { msg_send![super(self), setSelected: selected] };
+                if let Some(l) = thumb(&self.view()).and_then(|t| t.layer()) {
+                    l.setBorderWidth(if selected { 2.0 } else { 0.0 });
+                }
+            })
+        }
+
+        /// Images belong to the LRU, not the cells (plan §9 "Reuse").
+        #[unsafe(method(prepareForReuse))]
+        fn prepare_for_reuse(&self) {
+            guard(|| {
+                let _: () = unsafe { msg_send![super(self), prepareForReuse] };
+                if let Some(t) = thumb(&self.view()) {
+                    set_image(&t, None);
+                }
+            })
         }
     }
 );
@@ -125,9 +167,11 @@ pub struct Ivars {
     items: RefCell<Vec<SearchItem>>,
     generation: Cell<u64>,
     query: RefCell<String>,
-    cache: RefCell<Lru<CFRetained<CGImage>>>,
+    cache: RefCell<Lru<Rc<Surface>>>,
     inflight: RefCell<HashSet<String>>,
     collapsed: Cell<bool>,
+    /// Whether the rail was showing at the last layout.
+    rail_shown: Cell<bool>,
     nav: Cell<usize>,
     chip: Cell<usize>,
 }
@@ -166,8 +210,10 @@ define_class!(
     unsafe impl NSApplicationDelegate for Delegate {
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _n: &NSNotification) {
-            self.build();
-            if std::env::var_os("MICA_NO_SEARCH").is_none() { self.search(DEFAULT_QUERY.into()); }
+            guard(|| {
+                self.build();
+                self.search(DEFAULT_QUERY.into());
+            })
         }
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
@@ -179,19 +225,19 @@ define_class!(
     unsafe impl NSWindowDelegate for Delegate {
         #[unsafe(method(windowDidResize:))]
         fn did_resize(&self, _n: &NSNotification) {
-            self.relayout();
+            guard(|| self.relayout())
         }
     }
 
     unsafe impl NSControlTextEditingDelegate for Delegate {
         #[unsafe(method(controlTextDidBeginEditing:))]
         fn begin_editing(&self, _n: &NSNotification) {
-            self.pill_focus(true);
+            guard(|| self.pill_focus(true))
         }
 
         #[unsafe(method(controlTextDidEndEditing:))]
         fn end_editing(&self, _n: &NSNotification) {
-            self.pill_focus(false);
+            guard(|| self.pill_focus(false))
         }
     }
 
@@ -200,7 +246,7 @@ define_class!(
     unsafe impl NSCollectionViewDataSource for Delegate {
         #[unsafe(method(collectionView:numberOfItemsInSection:))]
         fn number_of_items(&self, _cv: &NSCollectionView, _section: NSInteger) -> NSInteger {
-            self.ivars().items.borrow().len() as NSInteger
+            guard(|| self.ivars().items.borrow().len() as NSInteger)
         }
 
         #[unsafe(method_id(collectionView:itemForRepresentedObjectAtIndexPath:))]
@@ -209,79 +255,100 @@ define_class!(
             cv: &NSCollectionView,
             path: &NSIndexPath,
         ) -> Retained<NSCollectionViewItem> {
-            let item = cv.makeItemWithIdentifier_forIndexPath(&NSString::from_str(CARD_ID), path);
-            let i = path.item() as usize;
-            let video = self.ivars().items.borrow().get(i).cloned();
-            if let Some(video) = video {
-                self.configure(&item.view(), &video);
-            }
-            item
+            guard(|| {
+                let item = cv.makeItemWithIdentifier_forIndexPath(&NSString::from_str(CARD_ID), path);
+                let i = path.item() as usize;
+                let video = self.ivars().items.borrow().get(i).cloned();
+                if let Some(video) = video {
+                    self.configure(&item.view(), &video, i);
+                }
+                item
+            })
         }
     }
 
     unsafe impl NSCollectionViewDelegateFlowLayout for Delegate {
         #[unsafe(method(collectionView:layout:sizeForItemAtIndexPath:))]
         fn size_for(&self, cv: &NSCollectionView, _l: &NSCollectionViewLayout, _p: &NSIndexPath) -> NSSize {
-            let col = col_width(cv.frame().size.width);
-            NSSize::new(col, card_height(col))
+            guard(|| {
+                let col = col_width(cv.frame().size.width);
+                NSSize::new(col, card_height(col))
+            })
         }
     }
 
     unsafe impl NSCollectionViewDelegate for Delegate {
         #[unsafe(method(collectionView:didSelectItemsAtIndexPaths:))]
         fn did_select(&self, _cv: &NSCollectionView, paths: &NSSet<NSIndexPath>) {
-            for p in paths.iter() {
-                let i = p.item() as usize;
-                if let Some(v) = self.ivars().items.borrow().get(i) {
-                    // shortcut: the watch page is the next milestone; until then a click logs.
-                    println!("mica: open video {}", v.video_id);
+            guard(|| {
+                for p in paths.iter() {
+                    let i = p.item() as usize;
+                    if let Some(v) = self.ivars().items.borrow().get(i) {
+                        // shortcut: the watch page is milestone A; until then a click logs.
+                        println!("mica: open video {}", v.video_id);
+                    }
                 }
-            }
+            })
         }
     }
 
     impl Delegate {
         #[unsafe(method(toggleSidebar:))]
         fn toggle_sidebar(&self, _s: Option<&AnyObject>) {
-            let c = &self.ivars().collapsed;
-            c.set(!c.get());
-            self.relayout();
+            guard(|| {
+                let c = &self.ivars().collapsed;
+                c.set(!c.get());
+                self.style_nav();
+                self.relayout();
+            })
         }
 
         #[unsafe(method(runSearch:))]
         fn run_search(&self, _s: Option<&AnyObject>) {
-            let v = self.views();
-            let q = v.field.stringValue().to_string().trim().to_owned();
-            if !q.is_empty() {
-                self.select_nav(0);
-                self.search(q);
-            }
+            guard(|| {
+                let v = self.views();
+                let q = v.field.stringValue().to_string().trim().to_owned();
+                if !q.is_empty() {
+                    self.select_nav(0);
+                    self.search(q);
+                }
+            })
         }
 
         #[unsafe(method(navClicked:))]
         fn nav_clicked(&self, sender: Option<&NSButton>) {
-            if let Some(b) = sender {
-                self.select_nav(b.tag() as usize);
-            }
+            guard(|| {
+                if let Some(b) = sender {
+                    self.select_nav(b.tag() as usize);
+                }
+            })
         }
 
         #[unsafe(method(chipClicked:))]
         fn chip_clicked(&self, sender: Option<&NSButton>) {
-            let Some(i) = sender.map(|b| b.tag() as usize) else { return };
-            self.ivars().chip.set(i);
-            self.style_chips();
-            self.search(if i == 0 { DEFAULT_QUERY.into() } else { CHIPS[i].to_lowercase() });
+            guard(|| {
+                let Some(i) = sender.map(|b| b.tag() as usize) else { return };
+                self.ivars().chip.set(i);
+                self.style_chips();
+                self.search(if i == 0 { DEFAULT_QUERY.into() } else { CHIPS[i].to_lowercase() });
+            })
         }
 
         #[unsafe(method(retry:))]
         fn retry(&self, _s: Option<&AnyObject>) {
-            let q = self.ivars().query.borrow().clone();
-            self.search(q);
+            guard(|| {
+                let q = self.ivars().query.borrow().clone();
+                self.search(q);
+            })
         }
 
-        #[unsafe(method(notYet:))]
-        fn not_yet(&self, _s: Option<&AnyObject>) {
-            println!("mica: not built yet");
+        #[unsafe(method(showDownloads:))]
+        fn show_downloads(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                if let Some(i) = SIDE.iter().position(|e| matches!(e, Side::Item("Downloads", ..))) {
+                    self.select_nav(i);
+                }
+            })
         }
     }
 );
@@ -297,6 +364,7 @@ impl Delegate {
             cache: RefCell::new(Lru::new(CACHE_BYTES)),
             inflight: RefCell::new(HashSet::new()),
             collapsed: Cell::new(false),
+            rail_shown: Cell::new(false),
             nav: Cell::new(0),
             chip: Cell::new(0),
         });
@@ -346,11 +414,10 @@ impl Delegate {
         // An empty unified toolbar makes the title bar 52 pt tall, which centres the
         // traffic lights on the 56 pt top bar.
         let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), ns_string!("main"));
-        if std::env::var_os("MICA_NO_TOOLBAR").is_none() {
-            window.setToolbar(Some(&toolbar));
-            window.setToolbarStyle(NSWindowToolbarStyle::Unified);
-        }
-        window.setContentMinSize(NSSize::new(1000.0, 640.0));
+        window.setToolbar(Some(&toolbar));
+        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        // Plan §4 / review E-4: small enough for split view on a 13-inch MacBook.
+        window.setContentMinSize(NSSize::new(720.0, 480.0));
         window.setBackgroundColor(Some(&color(BG)));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
 
@@ -367,12 +434,22 @@ impl Delegate {
         let _ = self.ivars().window.set(window.clone());
         self.select_nav(0);
         self.style_chips();
-        self.relayout();
 
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
             // desktop, never activate, and print the id for `screencapture -l`.
             window.setLevel(-2147483623 - 1); // kCGDesktopWindowLevel - 1
+            // `MICA_TEST_SIZE=720x480` checks layouts at other sizes without a resize drag.
+            if let Some((w, h)) = std::env::var("MICA_TEST_SIZE")
+                .ok()
+                .and_then(|s| {
+                    s.split_once('x')
+                        .map(|(w, h)| (w.parse().ok(), h.parse().ok()))
+                })
+                .and_then(|(w, h)| w.zip(h))
+            {
+                window.setContentSize(NSSize::new(w, h));
+            }
             window.orderBack(None);
             println!("MICA_WINDOW_ID={}", window.windowNumber());
         } else {
@@ -390,7 +467,7 @@ impl Delegate {
         let top = flip(mtm, None, 0.0);
         let menu = icon_button(
             mtm,
-            "line.3.horizontal",
+            icons::MENU,
             "Show or hide sidebar",
             t,
             sel!(toggleSidebar:),
@@ -418,7 +495,7 @@ impl Delegate {
             field.setAction(Some(sel!(runSearch:)));
         }
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(self))) };
-        let go = icon_button(mtm, "magnifyingglass", "Search", t, sel!(runSearch:));
+        let go = icon_button(mtm, icons::SEARCH, "Search", t, sel!(runSearch:));
         go.setWantsLayer(true);
         if let Some(l) = go.layer() {
             l.setBackgroundColor(Some(&color(SOFT).CGColor()));
@@ -427,8 +504,12 @@ impl Delegate {
         pill.addSubview(&field);
         pill.addSubview(&go);
         pill.addSubview(&divider);
-        let downloads = icon_button(mtm, "arrow.down.to.line", "Downloads", t, sel!(notYet:));
-        let customize = icon_button(mtm, "slider.horizontal.3", "Customize", t, sel!(notYet:));
+        let downloads = icon_button(mtm, icons::DOWNLOADS, "Downloads", t, sel!(showDownloads:));
+        // The Customize drawer is milestone B; until then the button says so (no dead buttons).
+        let customize = icon_button(mtm, icons::CUSTOMIZE, "Customize", t, sel!(retry:));
+        customize.setEnabled(false);
+        customize.setAlphaValue(0.4);
+        customize.setToolTip(Some(ns_string!("Customize arrives later in this build")));
         for v in [
             &*menu as &NSView,
             &logo,
@@ -446,11 +527,8 @@ impl Delegate {
         for (i, entry) in SIDE.iter().enumerate() {
             let row = flip(mtm, None, 10.0);
             match *entry {
-                Side::Item(text, symbol, _, _) => {
-                    let icon = NSImageView::new(mtm);
-                    icon.setImage(symbol_image(symbol, 15.0).as_deref());
-                    icon.setContentTintColor(Some(&color(INK)));
-                    row.addSubview(&icon);
+                Side::Item(text, svg, _, _) => {
+                    row.addSubview(&icons::view(mtm, svg, 20.0, &color(INK).CGColor()));
                     row.addSubview(&label(mtm, text, 14.0, false, INK));
                     let hit = unsafe {
                         NSButton::buttonWithTitle_target_action(
@@ -480,8 +558,8 @@ impl Delegate {
         let side_scroll = NSScrollView::new(mtm);
         side_scroll.setDocumentView(Some(&side_doc));
         side_scroll.setDrawsBackground(false);
-        side_scroll.setHasVerticalScroller(true);
-        side_scroll.setAutohidesScrollers(true);
+        // No scroller: it would take 15 pt of the 72 pt rail; wheel and trackpad still scroll.
+        side_scroll.setHasVerticalScroller(false);
 
         // Chip bar.
         let chip_bar = flip(mtm, Some(BG), 0.0);
@@ -602,7 +680,7 @@ impl Delegate {
             width: w,
             height: h,
         } = root.bounds().size;
-        let collapsed = self.ivars().collapsed.get();
+        let collapsed = self.rail(w);
         let sw = if collapsed { RAIL } else { SIDEBAR };
 
         // Top bar: controls start after the traffic lights.
@@ -616,7 +694,7 @@ impl Delegate {
             .setFrame(rect(lx + 90.0, (TOP_BAR - nh) / 2.0, 60.0, nh));
         v.customize.setFrame(rect(w - 16.0 - 40.0, 8.0, 40.0, 40.0));
         v.downloads.setFrame(rect(w - 16.0 - 84.0, 8.0, 40.0, 40.0));
-        let pw = (w - 2.0 * (lx + 170.0)).min(620.0);
+        let pw = (w - 2.0 * (lx + 170.0)).clamp(200.0, 620.0);
         v.pill.setFrame(rect((w - pw) / 2.0, 8.0, pw, 40.0));
         v.field.setFrame(rect(16.0, 11.0, pw - 64.0 - 24.0, 18.0));
         v.go.setFrame(rect(pw - 64.0, 0.0, 64.0, 40.0));
@@ -626,8 +704,7 @@ impl Delegate {
 
         // Sidebar.
         let mut y = 4.0;
-        let nav = self.ivars().nav.get();
-        for (i, (row, entry)) in v.side.iter().zip(SIDE).enumerate() {
+        for (row, entry) in v.side.iter().zip(SIDE) {
             let subs = row.subviews();
             let sub = |k: usize| subs.iter().nth(k);
             match entry {
@@ -637,21 +714,19 @@ impl Delegate {
                     if !visible {
                         continue;
                     }
-                    let (icon, text, hit) = (sub(0).unwrap(), sub(1).unwrap(), sub(2).unwrap());
+                    let (Some(icon), Some(text), Some(hit)) = (sub(0), sub(1), sub(2)) else {
+                        continue;
+                    };
                     let text = text.downcast::<NSTextField>().ok();
-                    if let Some(t) = &text {
-                        t.setFont(Some(&font(if collapsed { 10.0 } else { 14.0 }, i == nav)));
-                        t.sizeToFit();
-                    }
                     let th = text.as_ref().map_or(18.0, |t| t.frame().size.height);
                     if collapsed {
-                        row.setFrame(rect(4.0, y, RAIL - 8.0, 68.0));
-                        icon.setFrame(rect((RAIL - 8.0 - 22.0) / 2.0, 14.0, 22.0, 22.0));
+                        row.setFrame(rect(2.0, y, RAIL - 4.0, 68.0));
+                        icon.setFrame(rect((RAIL - 4.0 - 20.0) / 2.0, 14.0, 20.0, 20.0));
                         if let Some(t) = &text {
                             t.setAlignment(NSTextAlignment::Center);
-                            t.setFrame(rect(0.0, 42.0, RAIL - 8.0, th));
+                            t.setFrame(rect(0.0, 42.0, RAIL - 4.0, th));
                         }
-                        hit.setFrame(rect(0.0, 0.0, RAIL - 8.0, 68.0));
+                        hit.setFrame(rect(0.0, 0.0, RAIL - 4.0, 68.0));
                         y += 68.0;
                     } else {
                         row.setFrame(rect(12.0, y, SIDEBAR - 24.0, 40.0));
@@ -716,25 +791,48 @@ impl Delegate {
             120.0,
             36.0,
         ));
-        v.grid.reloadData();
+        if collapsed != self.ivars().rail_shown.replace(collapsed) {
+            self.style_nav();
+        }
+    }
+
+    /// The rail shows when the user collapsed the sidebar or the window is 760 pt or
+    /// narrower (the prototype's breakpoint).
+    fn rail(&self, window_w: f64) -> bool {
+        self.ivars().collapsed.get() || window_w <= 760.0
+    }
+
+    /// Fonts and fills for the nav rows; only on selection or rail changes, never per
+    /// resize step (review G-9).
+    fn style_nav(&self) {
+        let nav = self.ivars().nav.get();
+        let rail = self.ivars().rail_shown.get();
+        for (k, row) in self.views().side.iter().enumerate() {
+            if !matches!(SIDE[k], Side::Item(..)) {
+                continue;
+            }
+            row.setWantsLayer(true);
+            if let Some(l) = row.layer() {
+                let fill = (k == nav).then(|| color(SOFT).CGColor());
+                l.setBackgroundColor(fill.as_deref());
+            }
+            if let Some(t) = row
+                .subviews()
+                .iter()
+                .nth(1)
+                .and_then(|t| t.downcast::<NSTextField>().ok())
+            {
+                t.setFont(Some(&font(if rail { 10.0 } else { 14.0 }, k == nav)));
+                t.sizeToFit();
+            }
+        }
+        self.relayout();
     }
 
     fn select_nav(&self, i: usize) {
         self.ivars().nav.set(i);
         let v = self.views();
-        for (k, row) in v.side.iter().enumerate() {
-            if let Side::Item(..) = SIDE[k] {
-                row.setWantsLayer(true);
-                if let Some(l) = row.layer() {
-                    let fill = if k == i {
-                        Some(color(SOFT).CGColor())
-                    } else {
-                        None
-                    };
-                    l.setBackgroundColor(fill.as_deref());
-                }
-            }
-        }
+        self.style_nav();
         match SIDE[i] {
             Side::Item("Home", ..) => {
                 v.chip_bar.setHidden(false);
@@ -746,14 +844,14 @@ impl Delegate {
                 self.search(q.into());
             }
             Side::Item(name, ..) => {
-                // shortcut: only Home and Explore have screens yet; the rest say so.
-                self.ivars()
-                    .generation
-                    .set(self.ivars().generation.get() + 1);
+                // shortcut: only Home and Explore have screens yet; milestones A and B
+                // add the rest.
+                self.next_generation();
                 self.ivars().items.borrow_mut().clear();
+                v.grid.reloadData();
                 v.chip_bar.setHidden(true);
                 self.relayout();
-                self.show_status(&format!("{name} is not built yet."), false);
+                self.show_status(&format!("{name} arrives later in this build."), false);
             }
             _ => {}
         }
@@ -785,9 +883,17 @@ impl Delegate {
 
     /// Run a search on the tokio runtime; the result comes back on the main queue and is
     /// dropped if a newer request was made meanwhile.
+    /// Start a new page of results: thumbnails still loading for the old one are dropped.
+    fn next_generation(&self) -> u64 {
+        let g = self.ivars().generation.get() + 1;
+        self.ivars().generation.set(g);
+        GENERATION.store(g, Ordering::Release);
+        self.ivars().inflight.borrow_mut().clear();
+        g
+    }
+
     fn search(&self, q: String) {
-        let generation = self.ivars().generation.get() + 1;
-        self.ivars().generation.set(generation);
+        let generation = self.next_generation();
         *self.ivars().query.borrow_mut() = q.clone();
         self.ivars().items.borrow_mut().clear();
         self.views().grid.reloadData();
@@ -812,6 +918,7 @@ impl Delegate {
                 *self.ivars().items.borrow_mut() = items;
                 self.views().grid.reloadData();
                 self.show_status(if empty { "No videos found." } else { "" }, empty);
+                crate::release_free_memory_soon();
             }
             Err(e) => {
                 eprintln!("mica: search failed: {e}");
@@ -820,7 +927,7 @@ impl Delegate {
         }
     }
 
-    fn configure(&self, view: &NSView, v: &SearchItem) {
+    fn configure(&self, view: &NSView, v: &SearchItem, index: usize) {
         let subs = view.subviews();
         let sub = |k: usize| subs.iter().nth(k);
         let (Some(thumb), Some(avatar), Some(title), Some(channel), Some(meta)) =
@@ -834,6 +941,10 @@ impl Delegate {
             let w = view.frame().size.width.max(320.0);
             self.load_thumb(&v.video_id, (w * 1.5) as i32);
         }
+        // VoiceOver reads "row 2, column 3" (plan §4 Accessibility).
+        let cols = cols_for(self.views().grid.frame().size.width);
+        view.setAccessibilityRowIndexRange(NSRange::new(index / cols, 1));
+        view.setAccessibilityColumnIndexRange(NSRange::new(index % cols, 1));
         if let Some(badge) = thumb
             .subviews()
             .iter()
@@ -887,6 +998,8 @@ impl Delegate {
         layout_card(view);
     }
 
+    /// Fetch and decode one thumbnail with at most 6 in flight; a page the user has left
+    /// is dropped before its bytes are decoded (review G-3).
     fn load_thumb(&self, id: &str, max_px: i32) {
         let Some(url) = images::thumb_url(id) else {
             return;
@@ -895,37 +1008,58 @@ impl Delegate {
             return;
         }
         let Some(yt) = crate::yt() else { return };
-        let id = id.to_owned();
+        let (id, generation) = (id.to_owned(), self.ivars().generation.get());
+        let current = move || GENERATION.load(Ordering::Acquire) == generation;
         crate::runtime().spawn(async move {
-            let img = match yt.yt.get_image(&url).await {
-                Ok(bytes) => tokio::task::spawn_blocking(move || images::decode(&bytes, max_px))
-                    .await
-                    .ok()
-                    .flatten(),
-                Err(e) => {
-                    eprintln!("mica: thumbnail {id}: {e}");
-                    None
+            let img = async {
+                let _permit = crate::thumb_permits().acquire().await.ok()?;
+                if !current() {
+                    return None;
                 }
-            };
-            crate::on_main(move |d| d.on_thumb(id, img));
+                let bytes = yt
+                    .yt
+                    .get_image(&url)
+                    .await
+                    .inspect_err(|e| eprintln!("mica: thumbnail {id}: {e}"))
+                    .ok()?;
+                if !current() {
+                    return None;
+                }
+                tokio::task::spawn_blocking(move || images::decode(&bytes, max_px))
+                    .await
+                    .ok()?
+            }
+            .await;
+            crate::on_main(move |d| d.on_thumb(generation, id, img));
         });
     }
 
-    fn on_thumb(&self, id: String, img: Option<CFRetained<CGImage>>) {
+    fn on_thumb(&self, generation: u64, id: String, img: Option<Surface>) {
+        if generation != self.ivars().generation.get() {
+            if let Some(img) = img {
+                img.purge();
+            }
+            return;
+        }
         let settled = {
             let mut f = self.ivars().inflight.borrow_mut();
             f.remove(&id);
             f.is_empty()
         };
         if settled {
-            release_free_memory();
+            crate::release_free_memory_soon();
         }
         let Some(img) = img else { return };
-        let cost = images::cost(&img);
-        self.ivars()
+        let img = Rc::new(img);
+        let cost = img.bytes();
+        let evicted = self
+            .ivars()
             .cache
             .borrow_mut()
             .put(id.clone(), img.clone(), cost);
+        for old in evicted {
+            old.purge();
+        }
         let grid = &self.views().grid;
         let items = self.ivars().items.borrow();
         for (i, v) in items.iter().enumerate() {
@@ -933,10 +1067,11 @@ impl Delegate {
                 continue;
             }
             let path = NSIndexPath::indexPathForItem_inSection(i as NSInteger, 0);
-            if let Some(item) = grid.itemAtIndexPath(&path) {
-                if let Some(t) = thumb(&item.view()) {
-                    set_image(&t, Some(&img));
-                }
+            if let Some(t) = grid
+                .itemAtIndexPath(&path)
+                .and_then(|item| thumb(&item.view()))
+            {
+                set_image(&t, Some(&img));
             }
         }
     }
@@ -944,23 +1079,21 @@ impl Delegate {
 
 const TITLE_2_LINES: f64 = 38.0;
 
-/// Hand freed malloc pages back to the system once a burst of work (search JSON,
-/// thumbnail bodies) is done; without this they stay dirty and count against the
-/// idle RAM gate.
-fn release_free_memory() {
-    unsafe extern "C" {
-        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-    }
-    // SAFETY: a null zone means "all zones"; goal 0 means "as much as possible".
-    let freed = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
-    if std::env::var_os("MICA_TEST_WINDOW").is_some() {
-        println!("mica: released {} KB", freed / 1024);
+/// Columns for a grid `grid_w` points wide: 3 from 860, 2 from 520, else 1 (plan §4,
+/// the prototype's rule).
+fn cols_for(grid_w: f64) -> usize {
+    if grid_w >= 860.0 {
+        3
+    } else if grid_w >= 520.0 {
+        2
+    } else {
+        1
     }
 }
 
-/// Card column width for a grid of `grid_w` points: 3 across (DESIGN.md §4).
 fn col_width(grid_w: f64) -> f64 {
-    ((grid_w - 2.0 * PAD - 2.0 * GAP_X) / 3.0)
+    let n = cols_for(grid_w) as f64;
+    ((grid_w - 2.0 * PAD - (n - 1.0) * GAP_X) / n)
         .floor()
         .max(160.0)
 }
@@ -1017,12 +1150,16 @@ fn thumb(card: &NSView) -> Option<Retained<NSView>> {
     card.subviews().iter().next()
 }
 
-fn set_image(view: &NSView, img: Option<&CGImage>) {
+fn set_image(view: &NSView, img: Option<&Surface>) {
     if let Some(l) = view.layer() {
-        // SAFETY: a CGImage is a valid `contents` object for CALayer (toll-free CF object).
-        let obj = img.map(|i| unsafe { &*(i as *const CGImage as *const AnyObject) });
-        unsafe { l.setContents(obj) };
+        // SAFETY: an IOSurface is a valid `contents` object for CALayer.
+        unsafe { l.setContents(img.map(Surface::as_contents)) };
     }
+}
+
+pub fn icon_host(mtm: MainThreadMarker) -> Retained<NSView> {
+    let v: Retained<IconView> = unsafe { msg_send![IconView::alloc(mtm), init] };
+    Retained::into_super(v)
 }
 
 fn flip(mtm: MainThreadMarker, bg: Option<u32>, radius: f64) -> Retained<FlipView> {
@@ -1038,17 +1175,6 @@ fn flip(mtm: MainThreadMarker, bg: Option<u32>, radius: f64) -> Retained<FlipVie
         }
     }
     v
-}
-
-fn font(size: f64, strong: bool) -> Retained<NSFont> {
-    let weight = unsafe {
-        if strong {
-            NSFontWeightSemibold
-        } else {
-            NSFontWeightRegular
-        }
-    };
-    NSFont::systemFontOfSize_weight(size, weight)
 }
 
 fn label(
@@ -1090,39 +1216,22 @@ fn logo_image() -> Option<Retained<NSImage>> {
     Some(img)
 }
 
-fn symbol_image(name: &str, size: f64) -> Option<Retained<NSImage>> {
-    let img = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str(name),
-        None,
-    )?;
-    let cfg = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe {
-        NSFontWeightRegular
-    });
-    img.imageWithSymbolConfiguration(&cfg)
-}
-
+/// A 40 × 40 borderless button showing one of Mica's icons (DESIGN.md §4: icon buttons
+/// in the top bar are at least 40 pt).
 fn icon_button(
     mtm: MainThreadMarker,
-    symbol: &str,
+    svg: &str,
     a11y: &str,
     target: Option<&AnyObject>,
     action: Sel,
 ) -> Retained<NSButton> {
-    let b = match symbol_image(symbol, 16.0) {
-        Some(img) => unsafe {
-            NSButton::buttonWithImage_target_action(&img, target, Some(action), mtm)
-        },
-        None => unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(a11y),
-                target,
-                Some(action),
-                mtm,
-            )
-        },
+    let b = unsafe {
+        NSButton::buttonWithTitle_target_action(ns_string!(""), target, Some(action), mtm)
     };
     b.setBordered(false);
-    b.setContentTintColor(Some(&color(INK)));
+    let icon = icons::view(mtm, svg, 20.0, &color(INK).CGColor());
+    icon.setFrameOrigin(NSPoint::new(10.0, 10.0));
+    b.addSubview(&icon);
     b.setAccessibilityLabel(Some(&NSString::from_str(a11y)));
     b.setToolTip(Some(&NSString::from_str(a11y)));
     b
