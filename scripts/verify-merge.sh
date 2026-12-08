@@ -24,7 +24,7 @@ git merge --no-edit "$B" >/dev/null 2>&1 || fail "merge conflict: $(git diff --n
 
 echo "== cargo clippy (also compiles the whole workspace)"
 CL=$(cargo clippy --workspace --all-targets -- -D warnings 2>&1)
-echo "$CL" | grep -E '^error' | head -5 && fail "does not compile or clippy findings"
+if echo "$CL" | grep -qE '^error'; then echo "$CL" | grep -E '^error' | head -5; fail "does not compile or clippy findings"; fi
 echo "== cargo test --workspace"
 cargo test --workspace --no-fail-fast 2>&1 | tee /tmp/verify-merge-test.log | grep -E '^test result|FAILED|panicked' | head -20
 grep -qE 'FAILED|panicked' /tmp/verify-merge-test.log && fail "tests failed"
