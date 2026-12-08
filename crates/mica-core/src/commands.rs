@@ -136,6 +136,7 @@ pub const COMMANDS: &[Command] = &[
         ["cmd+shift+,"],
         always
     ),
+    c!("view.theme", "Theme", ["View", "Theme…"], [], always),
     c!(
         "view.focus_mode",
         "Focus mode",

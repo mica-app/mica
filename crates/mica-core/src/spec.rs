@@ -452,6 +452,67 @@ pub const SPECS: &[SettingSpec] = &[
         Now,
         key
     ),
+    // Background block: custom backgrounds behind the content (kept together for merges).
+    row!(
+        "background",
+        Appearance,
+        "Background",
+        "None, your own picture or a built-in one. A picture or built-in uses about 10 to 20 MB more memory.",
+        &["wallpaper", "picture", "image", "backdrop", "aesthetic"],
+        Choice(&[
+            ("off", "None"),
+            ("picture", "Your picture"),
+            ("builtin", "Built-in")
+        ]),
+        Some("background"),
+        Now
+    ),
+    row!(
+        "background_builtin",
+        Appearance,
+        "Built-in background",
+        "Quiet backgrounds drawn in the theme colours.",
+        &["wallpaper", "grain", "dots", "slate", "blend"],
+        Choice(&[
+            ("grain", "Soft grain"),
+            ("blend", "Two-tone blend"),
+            ("dots", "Fine dots"),
+            ("slate", "Deep slate")
+        ]),
+        Some("background_builtin"),
+        Now
+    ),
+    row!(
+        "background_choose",
+        Appearance,
+        "Choose picture",
+        "Pick an image from your Mac. Mica keeps only a screen-sized copy.",
+        &["wallpaper", "picture", "image", "photo", "background"],
+        Button("Choose picture…"),
+        None,
+        Now
+    ),
+    row!(
+        "background_dim",
+        Appearance,
+        "Background dim",
+        "Darken the background so text stays readable, 0 to 80 percent.",
+        &["darken", "brightness", "background", "wallpaper"],
+        Stepper { min: 0, max: 80 },
+        Some("background_dim"),
+        Now
+    ),
+    row!(
+        "background_blur",
+        Appearance,
+        "Background blur",
+        "Soften your picture. Applied once, not while you scroll.",
+        &["soften", "background", "wallpaper"],
+        Choice(&[("off", "Off"), ("light", "Light"), ("strong", "Strong")]),
+        Some("background_blur"),
+        Now
+    ),
+    // End of background block.
     row!(
         "shortcuts",
         Shortcuts,
@@ -1395,6 +1456,7 @@ mod tests {
         "focus_mode",
         "intro_done",
         "import_pending_path",
+        "background_picture",
         "shortcut_overrides",
     ];
 
