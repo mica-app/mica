@@ -134,7 +134,7 @@ pub struct ImportCounts {
     pub rejected_shortcuts: Vec<String>,
 }
 
-/// Largest export file accepted. Years of heavy use come to a few MB.
+/// Largest export file accepted.
 pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Parse an export, refusing other formats, newer versions and oversized files with a
@@ -206,8 +206,7 @@ fn rows<T>(
     c.prepare(sql)?.query_map([], f)?.collect()
 }
 
-/// A stored value that is not valid JSON is carried as a JSON string, so the export
-/// never silently loses a row (import then rejects it as an invalid value and says so).
+/// Unparseable stored text is exported as a JSON string, so no row is silently lost.
 fn json_map(c: &Connection, sql: &str) -> rusqlite::Result<BTreeMap<String, Value>> {
     let pairs: Vec<(String, String)> = rows(c, sql, |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(pairs
@@ -334,7 +333,8 @@ impl Store {
     }
 
     /// Merge an export into this database in one transaction. The file is untrusted:
-    /// records with invalid ids are skipped, times are clamped to at most 5 minutes ahead,
+    /// records with invalid ids or numbers are skipped, times are clamped to at most
+    /// `MAX_CLOCK_SKEW_MS` ahead,
     /// and a record replaces the local one only if it is strictly newer (a tie keeps the
     /// local one). Settings are written only for known keys with valid values. Afterwards
     /// call `Settings::reload` so the UI sees imported settings.
@@ -364,36 +364,36 @@ const MAX_TEXT_CHARS: usize = 500;
 const MAX_CLOCK_SKEW_MS: i64 = 5 * 60 * 1000;
 
 fn check_counts(e: &ExportV1) -> Result<()> {
-    let over = |what: &str, n: usize, max: usize| {
-        (n > max).then(|| {
-            StoreError::Import(format!("the file has too many {what} ({n}, at most {max})"))
-        })
-    };
-    let err = over("subscriptions", e.subscriptions.len(), MAX_SUBSCRIPTIONS)
-        .or_else(|| over("playlists", e.playlists.len(), MAX_PLAYLISTS))
-        .or_else(|| {
-            over(
-                "Watch later videos",
-                e.watch_later.len(),
-                MAX_PLAYLIST_ITEMS,
-            )
-        })
-        .or_else(|| {
-            e.playlists
-                .iter()
-                .find_map(|p| over("videos in one playlist", p.items.len(), MAX_PLAYLIST_ITEMS))
-        })
-        .or_else(|| over("history entries", e.history.len(), MAX_HISTORY))
-        .or_else(|| over("progress entries", e.progress.len(), MAX_HISTORY))
-        .or_else(|| {
-            over(
-                "blocked channels",
-                e.blocked_channels.len(),
-                MAX_SUBSCRIPTIONS,
-            )
-        })
-        .or_else(|| over("hidden videos", e.hidden_videos.len(), MAX_HISTORY));
-    err.map_or(Ok(()), Err)
+    let biggest_playlist = e.playlists.iter().map(|p| p.items.len()).max().unwrap_or(0);
+    for (what, n, max) in [
+        ("subscriptions", e.subscriptions.len(), MAX_SUBSCRIPTIONS),
+        ("playlists", e.playlists.len(), MAX_PLAYLISTS),
+        (
+            "videos in one playlist",
+            biggest_playlist,
+            MAX_PLAYLIST_ITEMS,
+        ),
+        (
+            "Watch later videos",
+            e.watch_later.len(),
+            MAX_PLAYLIST_ITEMS,
+        ),
+        ("history entries", e.history.len(), MAX_HISTORY),
+        ("progress entries", e.progress.len(), MAX_HISTORY),
+        (
+            "blocked channels",
+            e.blocked_channels.len(),
+            MAX_SUBSCRIPTIONS,
+        ),
+        ("hidden videos", e.hidden_videos.len(), MAX_HISTORY),
+    ] {
+        if n > max {
+            return Err(StoreError::Import(format!(
+                "the file has too many {what} ({n}, at most {max})"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn id_ok(s: &str) -> bool {
@@ -416,13 +416,7 @@ fn cap_text(s: &mut String) {
 fn sanitize(e: &mut ExportV1, now: i64) -> usize {
     let latest = now + MAX_CLOCK_SKEW_MS;
     let clamp = |t: &mut i64| *t = (*t).clamp(0, latest);
-    let before = e.subscriptions.len()
-        + e.playlists.iter().map(|p| p.items.len() + 1).sum::<usize>()
-        + e.watch_later.len()
-        + e.history.len()
-        + e.progress.len()
-        + e.blocked_channels.len()
-        + e.hidden_videos.len();
+    let before = records(e);
     clamp(&mut e.exported_at);
 
     e.subscriptions.retain_mut(|s| {
@@ -485,14 +479,18 @@ fn sanitize(e: &mut ExportV1, now: i64) -> usize {
         h.reason = "not_interested".into();
         video_id_ok(&h.video_id)
     });
-    let after = e.subscriptions.len()
-        + e.playlists.iter().map(|p| p.items.len() + 1).sum::<usize>()
+    before - records(e)
+}
+
+/// Records that can be skipped (a playlist counts as one, plus its items).
+fn records(e: &ExportV1) -> usize {
+    e.subscriptions.len()
+        + e.playlists.iter().map(|p| 1 + p.items.len()).sum::<usize>()
         + e.watch_later.len()
         + e.history.len()
         + e.progress.len()
         + e.blocked_channels.len()
-        + e.hidden_videos.len();
-    before - after
+        + e.hidden_videos.len()
 }
 
 fn merge(t: &Connection, e: &ExportV1) -> rusqlite::Result<ImportCounts> {

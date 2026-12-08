@@ -180,8 +180,8 @@ impl Http {
         Ok(Http { client, policy })
     }
 
-    /// Also allow plain http to 127.0.0.1 on these ports; compiled into tests only, so
-    /// release builds cannot reach plain http at all.
+    /// Also allow plain http to 127.0.0.1 on these ports. Test builds only, so release
+    /// builds cannot reach plain http at all.
     #[cfg(test)]
     fn for_loopback_tests(ports: &[u16]) -> Http {
         Self::with_policy(Policy {

@@ -71,7 +71,7 @@ pub struct ErrorEntry {
     pub detail: Option<String>,
 }
 
-/// `visitorData` as YouTube's header accepts it (§6): visible ASCII only.
+/// `visitorData` as YouTube's header accepts it (§6): 1..=`VISITOR_MAX` visible ASCII bytes.
 pub fn valid_visitor(v: &str) -> bool {
     !v.is_empty() && v.len() <= VISITOR_MAX && v.bytes().all(|b| b.is_ascii_graphic())
 }
@@ -694,16 +694,25 @@ impl Store {
 }
 
 /// Settings persistence over the `setting` table. Saves are queued without waiting, so
-/// `Settings::set` never blocks the main thread; a failed save is logged to `error_log`
-/// and the setting reverts on the next launch.
+/// `Settings::set` never blocks the main thread. A failed or dropped save is recorded in
+/// `error_log`, and that setting reverts on the next launch.
 pub struct StoreSettings(pub std::sync::Arc<Store>);
 
 impl mica_core::SettingsBackend for StoreSettings {
-    fn load(&self) -> Vec<(String, String)> {
-        self.0.setting_rows().unwrap_or_else(|e| {
-            eprintln!("mica-store: settings could not be read, using defaults: {e}");
-            vec![]
-        })
+    /// Waits for queued saves first, so a reload never reads an older snapshot than the
+    /// cache it replaces. A read failure is logged and keeps the current settings.
+    fn load(&self) -> Option<Vec<(String, String)>> {
+        let r = self
+            .0
+            .write(|_| Ok(()))
+            .and_then(|()| self.0.setting_rows());
+        match r {
+            Ok(rows) => Some(rows),
+            Err(e) => {
+                self.0.write_detached("settings_load", move |_| Err(e));
+                None
+            }
+        }
     }
 
     fn save(&self, key: &str, json: &str) {

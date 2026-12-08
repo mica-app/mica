@@ -20,7 +20,8 @@ use tokio::sync::watch;
 /// Where settings persist. `mica-store` implements it over the `setting` table; the UI
 /// can use [`MemoryBackend`] until the store is wired in.
 pub trait SettingsBackend: Send + Sync {
-    fn load(&self) -> Vec<(String, String)>;
+    /// `None` when storage could not be read (settings then keep what they have).
+    fn load(&self) -> Option<Vec<(String, String)>>;
     /// Persist one key. Errors are the backend's to log; the cache keeps the new value.
     fn save(&self, key: &str, json: &str);
 }
@@ -29,9 +30,9 @@ pub trait SettingsBackend: Send + Sync {
 pub struct MemoryBackend(Mutex<HashMap<String, String>>);
 
 impl SettingsBackend for MemoryBackend {
-    fn load(&self) -> Vec<(String, String)> {
+    fn load(&self) -> Option<Vec<(String, String)>> {
         let m = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        Some(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
     }
     fn save(&self, key: &str, json: &str) {
         let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -73,7 +74,7 @@ impl Settings {
     /// Unparseable stored JSON reads as the default; the stored row is left as it is until
     /// that setting is changed.
     pub fn new(backend: impl SettingsBackend + 'static) -> Settings {
-        let cache = parse_rows(backend.load());
+        let cache = parse_rows(backend.load().unwrap_or_default());
         Settings {
             cache: RwLock::new(cache),
             backend: Box::new(backend),
@@ -111,7 +112,10 @@ impl Settings {
     /// Re-read the backend after something else wrote it (an import) and send one change:
     /// the key if only one changed, else [`RELOADED`].
     pub fn reload(&self) {
-        let fresh = parse_rows(self.backend.load());
+        let Some(rows) = self.backend.load() else {
+            return;
+        };
+        let fresh = parse_rows(rows);
         let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
         let changed: Vec<&'static str> = ALL_KEYS
             .iter()
@@ -148,7 +152,7 @@ macro_rules! settings {
                 fn default() -> $ty { $default }
             }
         )*
-        /// The import allowlist and the reload diff.
+        /// Every setting key (reload compares these).
         pub const ALL_KEYS: &[&str] = &[$($key),*];
 
         /// Whether `v` is a valid value for the setting stored under `key`; unknown keys
@@ -244,7 +248,7 @@ mod tests {
     #[derive(Default, Clone)]
     struct Shared(Arc<MemoryBackend>);
     impl SettingsBackend for Shared {
-        fn load(&self) -> Vec<(String, String)> {
+        fn load(&self) -> Option<Vec<(String, String)>> {
             self.0.load()
         }
         fn save(&self, k: &str, v: &str) {
@@ -271,7 +275,7 @@ mod tests {
         // Same value: no write, no event.
         s.set::<Accent>(AccentName::Teal);
         assert!(!rx.has_changed().unwrap());
-        assert_eq!(b.load(), vec![("accent".into(), "\"teal\"".into())]);
+        assert_eq!(b.load(), Some(vec![("accent".into(), "\"teal\"".into())]));
         // A new Settings over the same storage reads it back.
         assert_eq!(Settings::new(b).get::<Accent>(), AccentName::Teal);
     }
@@ -328,5 +332,22 @@ mod tests {
             }
         );
         assert_eq!(s.get::<Theme>(), ThemeName::Paper);
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_current_settings() {
+        struct Flaky(Mutex<bool>);
+        impl SettingsBackend for Flaky {
+            fn load(&self) -> Option<Vec<(String, String)>> {
+                let first = std::mem::replace(&mut *self.0.lock().unwrap(), false);
+                first.then(|| vec![("theme".into(), "\"paper\"".into())])
+            }
+            fn save(&self, _: &str, _: &str) {}
+        }
+        let s = Settings::new(Flaky(Mutex::new(true)));
+        let rx = s.subscribe();
+        s.reload();
+        assert_eq!(s.get::<Theme>(), ThemeName::Paper);
+        assert!(!rx.has_changed().unwrap());
     }
 }

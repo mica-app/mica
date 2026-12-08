@@ -1,9 +1,8 @@
 //! mica-store (technical plan §5): one SQLite file in WAL mode with foreign keys on,
 //! schema versioned by `user_version`, migrations embedded from `migrations/*.sql`.
 //! Writes go through one writer thread fed by a bounded channel; reads use their own
-//! read-only connection. Blocking `Store` methods run on the runtime's blocking pool (2
-//! threads, shared with image decoding), never on the main thread; the main thread uses
-//! [`Store::write_detached`] only.
+//! read-only connection. Blocking `Store` methods belong on the runtime's blocking pool,
+//! never the main thread; `StoreSettings` queues its saves without waiting.
 
 mod data;
 pub mod export;
@@ -18,9 +17,9 @@ use rusqlite::Connection;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -70,7 +69,7 @@ pub struct Store {
     tx: Option<mpsc::SyncSender<Job>>,
     writer: Option<JoinHandle<()>>,
     read: Mutex<Connection>,
-    dropped: AtomicU64,
+    dropped: Arc<AtomicU64>,
 }
 
 /// The data directory is 0700 and the database files 0600: history and subscriptions are
@@ -142,17 +141,23 @@ fn backup(c: &Connection, db: &Path, version: u32) -> Result<PathBuf> {
     let tmp_str = tmp
         .to_str()
         .ok_or(StoreError::InvalidInput("database path (not UTF-8)"))?;
-    c.execute("VACUUM INTO ?1", [tmp_str])?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| io("backup permissions", e))?;
-    let check = Connection::open(&tmp)?;
-    let ok: String = check.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
-    if ok != "ok" || user_version(&check)? != version {
-        return Err(StoreError::Io("the backup did not verify".into()));
+    let r = (|| {
+        c.execute("VACUUM INTO ?1", [tmp_str])?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| io("backup permissions", e))?;
+        let check = Connection::open(&tmp)?;
+        let ok: String = check.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        if ok != "ok" || user_version(&check)? != version {
+            return Err(StoreError::Io("the backup did not verify".into()));
+        }
+        drop(check);
+        std::fs::rename(&tmp, &bak).map_err(|e| io("store backup", e))
+    })();
+    if r.is_err() {
+        // Never leave a stray copy of the user's data behind.
+        let _ = std::fs::remove_file(&tmp);
     }
-    drop(check);
-    std::fs::rename(&tmp, &bak).map_err(|e| io("store backup", e))?;
-    Ok(bak)
+    r.map(|()| bak)
 }
 
 /// Bring `c` up to `migrations.len()`. A non-empty database is first backed up to
@@ -178,7 +183,11 @@ fn migrate(c: &mut Connection, db: Option<&Path>, migrations: &[(&str, &str)]) -
     }
     if let Some(db) = db {
         for old in 1..v {
-            remove_if_present(&backup_path(db, old))?;
+            // The migration already succeeded; a leftover old backup is not worth failing
+            // the launch over.
+            if let Err(e) = remove_if_present(&backup_path(db, old)) {
+                eprintln!("mica-store: {e}");
+            }
         }
     }
     Ok(())
@@ -227,9 +236,11 @@ impl Store {
             .stack_size(256 * 1024)
             .spawn(move || {
                 for job in rx {
-                    // Jobs catch their own panics (see `run_job`); this keeps the thread
-                    // alive even if one slips through.
-                    let _ = catch_unwind(AssertUnwindSafe(|| job(&mut w)));
+                    // Jobs catch their own panics (`run_job`); this catches one from the
+                    // failure logging itself.
+                    if catch_unwind(AssertUnwindSafe(|| job(&mut w))).is_err() {
+                        eprintln!("mica-store: a database job panicked while logging a failure");
+                    }
                 }
             })
             .map_err(|e| io("start database writer", e))?;
@@ -237,7 +248,7 @@ impl Store {
             tx: Some(tx),
             writer: Some(writer),
             read: Mutex::new(read),
-            dropped: AtomicU64::new(0),
+            dropped: Arc::default(),
         })
     }
 
@@ -266,7 +277,17 @@ impl Store {
         what: &'static str,
         f: impl FnOnce(&mut Connection) -> Result<()> + Send + 'static,
     ) {
+        let dropped = self.dropped.clone();
         let job: Job = Box::new(move |c| {
+            // Writes dropped while the queue was full are recorded once it drains.
+            let n = dropped.swap(0, Ordering::Relaxed);
+            if n > 0 {
+                log_job_failure(
+                    c,
+                    "writes_dropped",
+                    &format!("{n} queued writes were dropped"),
+                );
+            }
             if let Err(e) = run_job(c, f) {
                 log_job_failure(c, what, &e.to_string());
             }
@@ -307,7 +328,6 @@ impl Drop for Store {
     fn drop(&mut self) {
         self.tx.take();
         if let Some(w) = self.writer.take() {
-            // Job panics are caught inside the thread, so join only fails on abort.
             let _ = w.join();
         }
     }
@@ -592,5 +612,26 @@ mod tests {
             "the new backup was written first"
         );
         assert_eq!(mode(&backup_path(&p, 2)), 0o600);
+    }
+
+    #[test]
+    fn writes_dropped_on_a_full_queue_are_recorded_once_it_drains() {
+        let t = TempDb::new("full");
+        let s = Store::open(&t.path()).unwrap();
+        let (hold_tx, hold_rx) = mpsc::channel::<()>();
+        // Park the writer so detached writes pile up.
+        s.write_detached("park", move |_| {
+            let _ = hold_rx.recv();
+            Ok(())
+        });
+        for _ in 0..(WRITE_QUEUE + 10) {
+            s.write_detached("filler", |_| Ok(()));
+        }
+        assert!(s.dropped_writes() > 0);
+        hold_tx.send(()).unwrap();
+        s.write(|_| Ok(())).unwrap();
+        let e = s.errors().unwrap();
+        assert!(e.iter().any(|e| e.kind == "writes_dropped"), "{e:?}");
+        assert_eq!(s.dropped_writes(), 0);
     }
 }

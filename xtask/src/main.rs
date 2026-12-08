@@ -64,7 +64,7 @@ fn io<T>(what: &str, r: std::io::Result<T>) -> Result<T> {
 
 fn bundle() -> Result<PathBuf> {
     let root = root();
-    // Light builds by default: the owner works on this Mac while helpers build.
+    // Two jobs by default keep the machine responsive during a build.
     let jobs = std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "2".into());
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     run(
