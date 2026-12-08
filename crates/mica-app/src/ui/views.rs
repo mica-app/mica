@@ -94,6 +94,7 @@ define_class!(
                         return;
                     }
                 }
+                // SAFETY: the superclass implements this method with this signature.
                 let _: () = unsafe { msg_send![super(self), keyDown: event] };
             })
         }
@@ -137,6 +138,7 @@ define_class!(
         #[unsafe(method(setSelected:))]
         fn set_selected(&self, selected: bool) {
             guard(|| {
+                // SAFETY: the superclass implements this method with this signature.
                 let _: () = unsafe { msg_send![super(self), setSelected: selected] };
                 if let Some(l) = thumb(&self.view()).and_then(|t| t.layer()) {
                     l.setBorderWidth(if selected { 2.0 } else { 0.0 });
@@ -148,6 +150,7 @@ define_class!(
         #[unsafe(method(prepareForReuse))]
         fn prepare_for_reuse(&self) {
             guard(|| {
+                // SAFETY: the superclass implements this method with this signature.
                 let _: () = unsafe { msg_send![super(self), prepareForReuse] };
                 if let Some(t) = thumb(&self.view()) {
                     set_image(&t, None);

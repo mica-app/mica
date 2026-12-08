@@ -22,9 +22,11 @@ pub(crate) fn avatar_hue(channel: &str) -> u32 {
 /// Post a VoiceOver announcement (plan §4 "Announcements").
 pub(crate) fn announce(view: &NSView, text: &str) {
     let info = NSDictionary::<NSString, AnyObject>::from_slices(
+        // SAFETY: framework constants, only read.
         &[unsafe { NSAccessibilityAnnouncementKey }],
         &[NSString::from_str(text).as_ref()],
     );
+    // SAFETY: a live view, the documented notification and a userInfo with NSString keys.
     unsafe {
         NSAccessibilityPostNotificationWithUserInfo(
             view,
@@ -49,11 +51,13 @@ pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
 }
 
 pub(crate) fn icon_host(mtm: MainThreadMarker) -> Retained<NSView> {
+    // SAFETY: `init` on a freshly allocated object of this class.
     let v: Retained<IconView> = unsafe { msg_send![IconView::alloc(mtm), init] };
     Retained::into_super(v)
 }
 
 pub(crate) fn flip(mtm: MainThreadMarker, bg: Option<u32>, radius: f64) -> Retained<FlipView> {
+    // SAFETY: `init` on a freshly allocated object of this class.
     let v: Retained<FlipView> = unsafe { msg_send![FlipView::alloc(mtm), init] };
     if bg.is_some() || radius > 0.0 {
         v.setWantsLayer(true);
@@ -110,9 +114,11 @@ pub(crate) fn attributed(
 ) -> Retained<NSAttributedString> {
     let f = font(size, strong);
     let c = color(ink);
+    // SAFETY: framework constants, only read.
     let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
     let vals: [&AnyObject; 2] = [f.as_ref(), c.as_ref()];
     let attrs = NSDictionary::from_slices(&keys, &vals);
+    // SAFETY: framework constants, only read.
     unsafe {
         NSAttributedString::initWithString_attributes(
             NSAttributedString::alloc(),
@@ -138,6 +144,7 @@ pub(crate) fn text_button(
     target: Option<&AnyObject>,
     action: Sel,
 ) -> Retained<NSButton> {
+    // SAFETY: target is the app delegate, which outlives every button.
     let b = unsafe {
         NSButton::buttonWithTitle_target_action(
             &NSString::from_str(title),
@@ -184,6 +191,7 @@ pub(crate) fn dim(b: &NSButton, when: &str) {
     b.setAlphaValue(DIM_ALPHA);
     b.setToolTip(Some(&NSString::from_str(when)));
     b.setAccessibilityHelp(Some(&NSString::from_str(when)));
+    // SAFETY: the selector exists on the delegate (`laterNote:`).
     unsafe { b.setAction(Some(sel!(laterNote:))) };
 }
 
