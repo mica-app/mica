@@ -913,7 +913,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["title", "wrap", "cards"],
         Stepper { min: 1, max: 3 },
         Some("title_lines"),
-        Soon
+        Now
     ),
     row!(
         "show_avatar",
@@ -923,7 +923,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["avatar", "cards"],
         Toggle,
         Some("show_avatar"),
-        Soon
+        Now
     ),
     row!(
         "show_views",
@@ -933,7 +933,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["views", "cards", "numbers"],
         Toggle,
         Some("show_views"),
-        Soon
+        Now
     ),
     row!(
         "show_age",
@@ -943,7 +943,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["date", "age", "cards"],
         Toggle,
         Some("show_age"),
-        Soon
+        Now
     ),
     row!(
         "show_duration",
@@ -953,7 +953,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["length", "badge", "time"],
         Toggle,
         Some("show_duration"),
-        Soon
+        Now
     ),
     row!(
         "show_progress",
@@ -973,7 +973,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["corners", "rounded"],
         Stepper { min: 0, max: 20 },
         Some("thumb_radius"),
-        Soon
+        Now
     ),
     row!(
         "list_view",

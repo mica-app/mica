@@ -26,6 +26,11 @@ thread_local! {
     static SYSTEM: Cell<bool> = const { Cell::new(false) };
 }
 
+/// The text size over its 14 pt default: card rows grow with it.
+pub fn scale() -> CGFloat {
+    SCALE.get()
+}
+
 /// Apply the text size and font settings to every font made from now on.
 pub fn set_prefs(text_size: u8, font: mica_core::settings::FontName) {
     SCALE.set(CGFloat::from(text_size) / 14.0);

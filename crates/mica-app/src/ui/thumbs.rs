@@ -27,6 +27,11 @@ impl Delegate {
         };
         let img = self.ivars().cache.borrow_mut().get(&v.id);
         set_image(&thumb, img.as_deref());
+        if let Some(l) = thumb.layer() {
+            l.setCornerRadius(f64::from(crate::state::get::<
+                mica_core::settings::ThumbRadius,
+            >()));
+        }
         if img.is_none() {
             // Decode at the display's real pixel size (2× on Retina): softness showed at
             // 1.5× (owner, 2026-12-08).
@@ -61,19 +66,34 @@ impl Delegate {
             } else {
                 v.length.as_deref()
             };
-            badge.setHidden(text.is_none());
+            badge.setHidden(
+                text.is_none() || !crate::state::get::<mica_core::settings::ShowDuration>(),
+            );
             badge.setStringValue(&NSString::from_str(text.unwrap_or("")));
         }
         if let Some(l) = avatar.layer() {
             l.setBackgroundColor(Some(&color(avatar_hue(&v.channel)).CGColor()));
         }
-        avatar.setHidden(self.ivars().grid_kind.get() == crate::pages::GridKind::Playlists);
+        avatar.setHidden(
+            self.ivars().grid_kind.get() == crate::pages::GridKind::Playlists
+                || !crate::state::get::<mica_core::settings::ShowAvatar>(),
+        );
         avatar.setIdentifier(None);
         set_image(&avatar, None);
         if let Some(url) = &v.avatar {
             self.image_into(&avatar, url, url, 108);
         }
-        let meta_text = join([v.views.as_deref(), v.published.as_deref()], " · ");
+        let meta_text = join(
+            [
+                v.views
+                    .as_deref()
+                    .filter(|_| crate::state::get::<mica_core::settings::ShowViews>()),
+                v.published
+                    .as_deref()
+                    .filter(|_| crate::state::get::<mica_core::settings::ShowAge>()),
+            ],
+            " · ",
+        );
         for (field, text) in [
             (title, v.title.as_str()),
             (channel, v.channel.as_str()),
@@ -81,6 +101,11 @@ impl Delegate {
         ] {
             if let Ok(f) = field.downcast::<NSTextField>() {
                 f.setStringValue(&NSString::from_str(text));
+                if f.maximumNumberOfLines() > 1 {
+                    f.setMaximumNumberOfLines(isize::from(crate::state::get::<
+                        mica_core::settings::TitleLines,
+                    >()));
+                }
             }
         }
         if let Ok(b) = link.downcast::<NSButton>() {
@@ -256,6 +281,13 @@ impl Delegate {
 
 pub(crate) const TITLE_2_LINES: f64 = 38.0;
 
+/// Height of the title block: the "Title lines" setting times a line at the current text size.
+fn title_cap() -> f64 {
+    f64::from(crate::state::get::<mica_core::settings::TitleLines>())
+        * (TITLE_2_LINES / 2.0)
+        * crate::fonts::scale()
+}
+
 /// The watch page's large image and channel banners: one per page, kept out of the LRU.
 pub(crate) fn is_hero(key: &str) -> bool {
     key.starts_with("hq720/") || key.starts_with("banner/")
@@ -289,7 +321,7 @@ pub(crate) fn short_width(grid_w: f64) -> f64 {
 
 /// A 9:16 thumbnail, two lines of title and the views line.
 pub(crate) fn short_height(w: f64) -> f64 {
-    (w * 16.0 / 9.0).round() + 10.0 + TITLE_2_LINES + 22.0
+    (w * 16.0 / 9.0).round() + 10.0 + title_cap() + 22.0 * crate::fonts::scale()
 }
 
 pub(crate) fn col_width(grid_w: f64) -> f64 {
@@ -333,26 +365,28 @@ pub(crate) fn layout_card(view: &NSView) {
         avatar.setHidden(true);
         channel.setHidden(true);
         link.setFrame(rect(0.0, 0.0, 0.0, 0.0));
-        let h = text_height(&title, w).min(TITLE_2_LINES);
+        let h = text_height(&title, w).min(title_cap());
         title.setFrame(rect(0.0, th + 10.0, w, h));
         meta.setFrame(rect(0.0, th + 14.0 + h, w, 18.0));
         return;
     }
     channel.setHidden(false);
-    let tw = w - 48.0 - 8.0;
+    // Without the channel picture the text starts at the card's edge.
+    let x = if avatar.isHidden() { 0.0 } else { 48.0 };
+    let tw = w - x - 8.0;
     let mut y = th + 12.0;
-    let h = text_height(&title, tw).min(TITLE_2_LINES);
-    title.setFrame(rect(48.0, y, tw, h));
+    let h = text_height(&title, tw).min(title_cap());
+    title.setFrame(rect(x, y, tw, h));
     y += h + 4.0;
     // On a channel's own page the cards carry no channel name: the meta line moves up.
     let named = channel
         .downcast_ref::<NSTextField>()
         .map(|c| c.attributedStringValue().size().width.ceil().min(tw))
         .filter(|w| *w > 0.0);
-    channel.setFrame(rect(48.0, y, tw, 18.0));
-    link.setFrame(rect(48.0, y, named.unwrap_or(0.0), 18.0));
+    channel.setFrame(rect(x, y, tw, 18.0));
+    link.setFrame(rect(x, y, named.unwrap_or(0.0), 18.0));
     meta.setFrame(rect(
-        48.0,
+        x,
         if named.is_some() { y + 18.0 } else { y },
         tw,
         18.0,
@@ -360,7 +394,7 @@ pub(crate) fn layout_card(view: &NSView) {
 }
 
 pub(crate) fn card_height(w: f64) -> f64 {
-    (w * 9.0 / 16.0).round() + 12.0 + TITLE_2_LINES + 4.0 + 36.0
+    (w * 9.0 / 16.0).round() + 12.0 + title_cap() + 4.0 + 36.0 * crate::fonts::scale()
 }
 
 pub(crate) fn thumb(card: &NSView) -> Option<Retained<NSView>> {

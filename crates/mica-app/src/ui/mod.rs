@@ -869,6 +869,11 @@ impl Delegate {
             "theme" | "appearance" | "accent" | "text_size" | "font" | "*" => self.rebuild(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
+            "show_avatar" | "show_views" | "show_age" | "show_duration" | "thumb_radius"
+            | "title_lines" => {
+                self.views().grid.reloadData();
+                self.views().layout.invalidateLayout();
+            }
             "density" | "videos_per_row" => {
                 self.apply_theme();
                 self.views().layout.setMinimumLineSpacing(gap_y());
