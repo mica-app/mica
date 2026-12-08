@@ -23,12 +23,39 @@ use crate::images::{self, CACHE_BYTES, Lru, Surface};
 use crate::theme::*;
 use crate::{data, guard};
 
-/// The current page's generation, readable from background tasks so a thumbnail for a
-/// page the user has left is dropped before it is decoded (review G-3).
-static GENERATION: AtomicU64 = AtomicU64::new(0);
+mod thumbs;
+mod views;
+mod widgets;
+
+use thumbs::*;
+pub(crate) use views::*;
+pub(crate) use widgets::*;
 
 const CARD_ID: &str = "card";
 const CHIP_BAR_H: f64 = 56.0;
+
+/// Search filters (plan §4 `SearchVC`): name, YouTube's filter code, or the line saying
+/// when it arrives.
+pub(crate) const SEARCH_FILTERS: [(&str, Result<Option<&str>, &str>); 9] = [
+    ("All", Ok(None)),
+    ("Videos", Ok(Some("EgIQAQ=="))),
+    (
+        "Channels",
+        Err("Channel results arrive later in this build"),
+    ),
+    (
+        "Playlists",
+        Err("Playlist results arrive later in this build"),
+    ),
+    (
+        "Unwatched",
+        Err("Unwatched needs History, which arrives later in this build"),
+    ),
+    ("Under 4 minutes", Ok(Some("EgIYAQ=="))),
+    ("4–20 minutes", Ok(Some("EgIYAw=="))),
+    ("Over 20 minutes", Ok(Some("EgIYAg=="))),
+    ("This week", Ok(Some("EgIIAw=="))),
+];
 const CHIPS: [&str; 10] = [
     "All",
     "Music",
@@ -100,167 +127,17 @@ impl Route {
     }
 }
 
-define_class!(
-    /// Flipped (top-left origin) plain view; layer-backed when it needs a fill.
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "MicaFlipView"]
-    pub struct FlipView;
-
-    impl FlipView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-    }
-);
-
-define_class!(
-    /// The window's content view: mouse buttons 4 and 5 and swipes go back and forward.
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "MicaRootView"]
-    pub struct RootView;
-
-    impl RootView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-
-        #[unsafe(method(otherMouseUp:))]
-        fn other_mouse_up(&self, event: &NSEvent) {
-            guard(|| match event.buttonNumber() {
-                3 => crate::with_app(|d| d.go(-1)),
-                4 => crate::with_app(|d| d.go(1)),
-                _ => {}
-            })
-        }
-
-        #[unsafe(method(swipeWithEvent:))]
-        fn swipe(&self, event: &NSEvent) {
-            guard(|| {
-                let dx = event.deltaX();
-                if dx > 0.0 {
-                    crate::with_app(|d| d.go(-1));
-                } else if dx < 0.0 {
-                    crate::with_app(|d| d.go(1));
-                }
-            })
-        }
-    }
-);
-
-define_class!(
-    /// Flipped view that never takes mouse events, so an icon inside a button or row
-    /// lets the click through.
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "MicaIconView"]
-    pub struct IconView;
-
-    impl IconView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-
-        #[unsafe(method(hitTest:))]
-        fn hit_test(&self, _point: NSPoint) -> *mut NSView {
-            std::ptr::null_mut()
-        }
-    }
-);
-
-define_class!(
-    /// The video grid: Return opens the selected card (arrow keys only move).
-    #[unsafe(super(NSCollectionView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "MicaGridView"]
-    pub struct GridView;
-
-    impl GridView {
-        #[unsafe(method(keyDown:))]
-        fn key_down(&self, event: &NSEvent) {
-            guard(|| {
-                // 36 Return, 76 Enter.
-                if matches!(event.keyCode(), 36 | 76) {
-                    let sel = self.selectionIndexPaths();
-                    if let Some(p) = sel.anyObject() {
-                        let i = p.item() as usize;
-                        crate::with_app(|d| d.open_card(i));
-                        return;
-                    }
-                }
-                let _: () = unsafe { msg_send![super(self), keyDown: event] };
-            })
-        }
-    }
-);
-
-define_class!(
-    /// A card's root view: re-lays out its subviews whenever the grid resizes it.
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "MicaCardView"]
-    pub struct CardView;
-
-    impl CardView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-
-        #[unsafe(method(resizeSubviewsWithOldSize:))]
-        fn resize_subviews(&self, _old: NSSize) {
-            guard(|| layout_card(self))
-        }
-    }
-);
-
-define_class!(
-    /// One video card. Subviews by index: 0 thumbnail (badge inside), 1 avatar, 2 title,
-    /// 3 channel, 4 meta, 5 channel link (transparent button over the channel name).
-    #[unsafe(super(NSCollectionViewItem))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "MicaCardItem"]
-    pub struct CardItem;
-
-    impl CardItem {
-        #[unsafe(method(loadView))]
-        fn load_view(&self) {
-            guard(|| self.setView(&build_card(self.mtm())))
-        }
-
-        #[unsafe(method(setSelected:))]
-        fn set_selected(&self, selected: bool) {
-            guard(|| {
-                let _: () = unsafe { msg_send![super(self), setSelected: selected] };
-                if let Some(l) = thumb(&self.view()).and_then(|t| t.layer()) {
-                    l.setBorderWidth(if selected { 2.0 } else { 0.0 });
-                }
-            })
-        }
-
-        /// Images belong to the LRU, not the cells (plan §9 "Reuse").
-        #[unsafe(method(prepareForReuse))]
-        fn prepare_for_reuse(&self) {
-            guard(|| {
-                let _: () = unsafe { msg_send![super(self), prepareForReuse] };
-                if let Some(t) = thumb(&self.view()) {
-                    set_image(&t, None);
-                }
-            })
-        }
-    }
-);
-
 pub struct Ivars {
     pub(crate) window: OnceCell<Retained<NSWindow>>,
     v: OnceCell<Views>,
     pub(crate) route: RefCell<Route>,
-    back: RefCell<Vec<Route>>,
-    fwd: RefCell<Vec<Route>>,
+    back: RefCell<Vec<Visit>>,
+    fwd: RefCell<Vec<Visit>>,
+    /// Scroll offset to restore once the screen reached by Back or Forward has loaded.
+    pending_y: Cell<Option<f64>>,
+    filter: Cell<usize>,
+    swipe_x: Cell<f64>,
+    swipe_monitor: OnceCell<Retained<AnyObject>>,
     items: RefCell<Vec<VideoItem>>,
     pub(crate) generation: Cell<u64>,
     cache: RefCell<Lru<Rc<Surface>>>,
@@ -274,7 +151,12 @@ pub struct Ivars {
     /// shortcut: in memory until mica-store's `search_history` lands; feeds suggestions.
     searches: RefCell<Vec<String>>,
     pub(crate) watch: RefCell<Option<crate::watch::WatchViews>>,
+    /// The watch page's large image, outside the LRU.
+    pinned: RefCell<Vec<Rc<Surface>>>,
     toast_seq: Cell<u64>,
+    /// Home's topic channels not loaded yet.
+    more_topics: RefCell<Vec<&'static str>>,
+    fetching_more: Cell<bool>,
 }
 
 pub(crate) struct Views {
@@ -294,6 +176,8 @@ pub(crate) struct Views {
     side: Vec<Retained<FlipView>>,
     chip_bar: Retained<FlipView>,
     chips: Vec<Retained<NSButton>>,
+    filters: Retained<FlipView>,
+    filter_chips: Vec<Retained<NSButton>>,
     pub(crate) head: Retained<FlipView>,
     scroll: Retained<NSScrollView>,
     grid: Retained<GridView>,
@@ -401,6 +285,7 @@ define_class!(
                 if let Some(video) = video {
                     self.configure(&item.view(), &video, i);
                 }
+                self.more_home(i);
                 item
             })
         }
@@ -449,6 +334,7 @@ define_class!(
                 let q = v.field.stringValue().to_string().trim().to_owned();
                 if !q.is_empty() {
                     v.suggest.setHidden(true);
+                    self.ivars().filter.set(0);
                     self.navigate(Route::Search(q));
                 }
             })
@@ -479,7 +365,23 @@ define_class!(
                 let Some(i) = sender.map(|b| b.tag() as usize) else { return };
                 self.ivars().chip.set(i);
                 self.style_chips();
+                self.next_generation();
+                self.ivars().items.borrow_mut().clear();
+                self.views().grid.reloadData();
                 self.load_home();
+            })
+        }
+
+        #[unsafe(method(filterClicked:))]
+        fn filter_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                let Some(i) = sender.map(|b| b.tag() as usize) else { return };
+                if SEARCH_FILTERS.get(i).is_none_or(|f| f.1.is_err()) {
+                    return;
+                }
+                self.ivars().filter.set(i);
+                let r = self.ivars().route.borrow().clone();
+                self.show(r);
             })
         }
 
@@ -584,6 +486,10 @@ impl Delegate {
             route: RefCell::new(Route::Home),
             back: RefCell::new(Vec::new()),
             fwd: RefCell::new(Vec::new()),
+            pending_y: Cell::new(None),
+            filter: Cell::new(0),
+            swipe_x: Cell::new(0.0),
+            swipe_monitor: OnceCell::new(),
             items: RefCell::new(Vec::new()),
             generation: Cell::new(0),
             cache: RefCell::new(Lru::new(CACHE_BYTES)),
@@ -594,7 +500,10 @@ impl Delegate {
             chip: Cell::new(0),
             searches: RefCell::new(Vec::new()),
             watch: RefCell::new(None),
+            pinned: RefCell::new(Vec::new()),
             toast_seq: Cell::new(0),
+            more_topics: RefCell::new(Vec::new()),
+            fetching_more: Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -662,6 +571,8 @@ impl Delegate {
         let _ = self.ivars().v.set(v);
         let _ = self.ivars().window.set(window.clone());
         self.style_chips();
+        self.style_filters();
+        self.watch_swipes();
 
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
@@ -763,6 +674,10 @@ impl Delegate {
             let row = flip(mtm, None, 10.0);
             match *entry {
                 Side::Item(text, svg, _) => {
+                    // The fill is still rounded; labels in the rail may overhang it.
+                    if let Some(l) = row.layer() {
+                        l.setMasksToBounds(false);
+                    }
                     row.addSubview(&icons::view(mtm, svg, 20.0, &color(INK).CGColor()));
                     row.addSubview(&label(mtm, text, 14.0, false, INK));
                     let hit = text_button(mtm, "", t, sel!(navClicked:));
@@ -805,7 +720,32 @@ impl Delegate {
             })
             .collect();
 
-        // Channel header (Channel only), filled in `show_channel`.
+        // Search filters (Search only).
+        let filters = flip(mtm, Some(BG), 0.0);
+        filters.setHidden(true);
+        filters.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
+        filters.setAccessibilityLabel(Some(ns_string!("Search filters")));
+        let filter_chips: Vec<_> = SEARCH_FILTERS
+            .iter()
+            .enumerate()
+            .map(|(i, (name, kind))| {
+                let b = text_button(mtm, name, t, sel!(filterClicked:));
+                b.setWantsLayer(true);
+                if let Some(l) = b.layer() {
+                    l.setCornerRadius(8.0);
+                }
+                b.setTag(i as NSInteger);
+                b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
+                b.setAccessibilityLabel(Some(&NSString::from_str(name)));
+                if let Err(when) = kind {
+                    dim(&b, when);
+                }
+                filters.addSubview(&b);
+                b
+            })
+            .collect();
+
+        // Channel header (Channel only), filled in `fill_head`.
         let head = flip(mtm, Some(BG), 0.0);
 
         // Grid.
@@ -860,6 +800,7 @@ impl Delegate {
             &*top as &NSView,
             &side_scroll,
             &chip_bar,
+            &filters,
             &head,
             &scroll,
             &watch_scroll,
@@ -887,6 +828,8 @@ impl Delegate {
             side,
             chip_bar,
             chips,
+            filters,
+            filter_chips,
             head,
             scroll,
             grid,
@@ -953,11 +896,13 @@ impl Delegate {
                     let text = text.downcast::<NSTextField>().ok();
                     let th = text.as_ref().map_or(18.0, |t| t.frame().size.height);
                     if collapsed {
+                        // The label may be wider than the row (it is not clipped, see
+                        // `build_views`): centre it on the whole rail.
                         row.setFrame(rect(2.0, y, RAIL - 4.0, 68.0));
                         icon.setFrame(rect((RAIL - 4.0 - 20.0) / 2.0, 14.0, 20.0, 20.0));
                         if let Some(t) = &text {
                             t.setAlignment(NSTextAlignment::Center);
-                            t.setFrame(rect(0.0, 42.0, RAIL - 4.0, th));
+                            t.setFrame(rect(-2.0, 42.0, RAIL, th));
                         }
                         hit.setFrame(rect(0.0, 0.0, RAIL - 4.0, 68.0));
                         y += 68.0;
@@ -1000,16 +945,18 @@ impl Delegate {
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();
         let above = match route {
-            Route::Home => CHIP_BAR_H,
-            Route::Channel(_) => 148.0,
+            Route::Home | Route::Search(_) => CHIP_BAR_H,
+            Route::Channel(_) => crate::channel::head_height(&v.head, cw),
             _ => 0.0,
         };
-        v.chip_bar.setFrame(rect(sw, TOP_BAR, cw, CHIP_BAR_H));
-        let mut x = PAD;
-        for c in &v.chips {
-            let tw = c.attributedTitle().size().width.ceil();
-            c.setFrame(rect(x, 12.0, tw + 24.0, CHIP_H));
-            x += tw + 24.0 + 12.0;
+        for (bar, chips) in [(&v.chip_bar, &v.chips), (&v.filters, &v.filter_chips)] {
+            bar.setFrame(rect(sw, TOP_BAR, cw, CHIP_BAR_H));
+            let mut x = PAD;
+            for c in chips {
+                let tw = c.attributedTitle().size().width.ceil();
+                c.setFrame(rect(x, 12.0, tw + 24.0, CHIP_H));
+                x += tw + 24.0 + 12.0;
+            }
         }
         v.head.setFrame(rect(sw, TOP_BAR, cw, above));
         crate::channel::layout_head(&v.head, cw);
@@ -1063,6 +1010,10 @@ impl Delegate {
             {
                 t.setFont(Some(&font(if rail { 10.0 } else { 14.0 }, on)));
                 t.sizeToFit();
+                if rail && t.frame().size.width > RAIL - 2.0 {
+                    t.setFont(Some(&font(9.0, on)));
+                    t.sizeToFit();
+                }
             }
             if let Some(hit) = row.subviews().iter().nth(2) {
                 hit.setAccessibilitySelected(on);
@@ -1074,27 +1025,102 @@ impl Delegate {
 
     /// Go to `route`, remembering where we were (back) and clearing forward.
     pub(crate) fn navigate(&self, route: Route) {
+        let y = self.scroll_y();
         let prev = self.ivars().route.replace(route.clone());
         if self.ivars().v.get().is_some() && prev != route {
-            self.ivars().back.borrow_mut().push(prev);
+            push_capped(
+                &mut self.ivars().back.borrow_mut(),
+                Visit { route: prev, y },
+            );
             self.ivars().fwd.borrow_mut().clear();
         }
+        self.ivars().pending_y.set(None);
         self.show(route);
     }
 
-    /// -1 back, +1 forward.
+    /// -1 back, +1 forward; the screen comes back at the scroll offset it was left at.
     pub(crate) fn go(&self, step: i32) {
         let (from, to) = if step < 0 {
             (&self.ivars().back, &self.ivars().fwd)
         } else {
             (&self.ivars().fwd, &self.ivars().back)
         };
-        let Some(r) = from.borrow_mut().pop() else {
+        let Some(visit) = from.borrow_mut().pop() else {
             return;
         };
-        let cur = self.ivars().route.replace(r.clone());
-        to.borrow_mut().push(cur);
-        self.show(r);
+        let y = self.scroll_y();
+        let cur = self.ivars().route.replace(visit.route.clone());
+        push_capped(&mut to.borrow_mut(), Visit { route: cur, y });
+        self.ivars().pending_y.set(Some(visit.y));
+        self.show(visit.route);
+    }
+
+    fn active_scroll(&self) -> &NSScrollView {
+        let v = self.views();
+        if v.watch_scroll.isHidden() {
+            &v.scroll
+        } else {
+            &v.watch_scroll
+        }
+    }
+
+    fn scroll_y(&self) -> f64 {
+        match self.ivars().v.get() {
+            Some(_) => self.active_scroll().contentView().bounds().origin.y,
+            None => 0.0,
+        }
+    }
+
+    /// Apply the offset saved for Back or Forward, once the content is there.
+    pub(crate) fn restore_scroll(&self) {
+        let Some(y) = self.ivars().pending_y.take() else {
+            return;
+        };
+        let s = self.active_scroll();
+        if let Some(doc) = s.documentView() {
+            doc.layoutSubtreeIfNeeded();
+        }
+        let clip = s.contentView();
+        clip.scrollToPoint(NSPoint::new(0.0, y));
+        s.reflectScrolledClipView(&clip);
+    }
+
+    /// Two-finger horizontal swipe goes back or forward when the system setting allows
+    /// it, like Safari (plan §4 "Navigation").
+    fn watch_swipes(&self) {
+        let block = block2::RcBlock::new(|e: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit passes a valid event for the monitor's duration.
+            let ev = unsafe { e.as_ref() };
+            guard(|| crate::with_app(|d| d.on_scroll(ev)));
+            e.as_ptr()
+        });
+        // SAFETY: the handler returns the event it was given (never null), as required.
+        let m = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &block)
+        };
+        if let Some(m) = m {
+            let _ = self.ivars().swipe_monitor.set(m);
+        }
+    }
+
+    fn on_scroll(&self, e: &NSEvent) {
+        if !e.hasPreciseScrollingDeltas() || !NSEvent::isSwipeTrackingFromScrollEventsEnabled() {
+            return;
+        }
+        let x = &self.ivars().swipe_x;
+        let phase = e.phase();
+        if phase.contains(NSEventPhase::Began) {
+            x.set(0.0);
+        } else if phase.contains(NSEventPhase::Changed) {
+            if e.scrollingDeltaY().abs() < e.scrollingDeltaX().abs() {
+                x.set(x.get() + e.scrollingDeltaX());
+            }
+        } else if phase.contains(NSEventPhase::Ended) {
+            match swipe_step(x.replace(0.0)) {
+                0 => {}
+                step => self.go(step),
+            }
+        }
     }
 
     /// Build the screen for `route`. The previous screen's data and images go: only the
@@ -1106,7 +1132,10 @@ impl Delegate {
         self.ivars().items.borrow_mut().clear();
         v.grid.reloadData();
         self.close_watch();
+        crate::channel::clear_head(&v.head);
+        self.purge_images();
         v.chip_bar.setHidden(!matches!(route, Route::Home));
+        v.filters.setHidden(!matches!(route, Route::Search(_)));
         v.head.setHidden(!matches!(route, Route::Channel(_)));
         v.scroll.setHidden(false);
         if !matches!(route, Route::Search(_)) {
@@ -1119,7 +1148,11 @@ impl Delegate {
             Route::Search(q) => {
                 v.field.setStringValue(&NSString::from_str(&q));
                 self.remember_search(&q);
-                self.load_grid(async move { data::search(&q).await.map(|f| f.videos) });
+                self.style_filters();
+                let params = SEARCH_FILTERS[self.ivars().filter.get()].1.ok().flatten();
+                self.load_grid(
+                    async move { data::search_with(&q, params).await.map(|f| f.videos) },
+                );
             }
             Route::Channel(id) => self.load_channel(id),
             Route::Watch(id) => {
@@ -1151,17 +1184,31 @@ impl Delegate {
     /// search for its topic.
     fn load_home(&self) {
         let chip = self.ivars().chip.get();
+        self.ivars().more_topics.borrow_mut().clear();
         if chip > 0 {
-            let q = CHIPS[chip].to_lowercase();
-            self.next_generation();
-            self.load_grid(async move { data::search(&q).await.map(|f| f.videos) });
+            let name = CHIPS[chip];
+            // Chips that are topic channels browse them; the rest search.
+            if let Some((_, id)) = data::TOPICS.iter().find(|(n, _)| *n == name) {
+                self.load_grid(async move { data::topic(id).await.map(|f| f.videos) });
+            } else {
+                let q = name.to_lowercase();
+                self.load_grid(async move { data::search(&q).await.map(|f| f.videos) });
+            }
             return;
         }
-        self.next_generation();
-        self.load_grid(async {
+        // Two topics first; the rest load as the grid nears its end. Each topic page
+        // parse leaves 2–3 MB of malloc residue (open bug), so five at launch broke the
+        // idle gate (50 MB).
+        let (first, rest) = data::TOPICS.split_at(2);
+        self.ivars()
+            .more_topics
+            .borrow_mut()
+            .extend(rest.iter().map(|t| t.1));
+        let first: Vec<&'static str> = first.iter().map(|t| t.1).collect();
+        self.load_grid(async move {
             let mut feeds = Vec::new();
             let mut last_err = None;
-            for (_, id) in data::TOPICS {
+            for id in first {
                 match data::topic(id).await {
                     Ok(f) => feeds.push(f.videos),
                     Err(e) => last_err = Some(e),
@@ -1172,6 +1219,47 @@ impl Delegate {
                 _ => Ok(data::interleave(feeds)),
             }
         });
+    }
+
+    /// Append the next topic channel to Home when the grid nears its end.
+    fn more_home(&self, shown: usize) {
+        let near_end = shown + 6 >= self.ivars().items.borrow().len();
+        if !near_end
+            || self.ivars().fetching_more.get()
+            || *self.ivars().route.borrow() != Route::Home
+        {
+            return;
+        }
+        let next = {
+            let mut m = self.ivars().more_topics.borrow_mut();
+            (!m.is_empty()).then(|| m.remove(0))
+        };
+        let Some(id) = next else { return };
+        self.ivars().fetching_more.set(true);
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            let r = data::topic(id).await;
+            crate::on_main(move |d| d.on_more(generation, r.map(|f| f.videos)));
+        });
+    }
+
+    fn on_more(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
+        self.ivars().fetching_more.set(false);
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        match r {
+            Ok(more) => {
+                {
+                    let mut items = self.ivars().items.borrow_mut();
+                    let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
+                    items.extend(more.into_iter().filter(|v| !seen.contains(&v.id)));
+                }
+                self.views().grid.reloadData();
+                crate::release_free_memory_soon();
+            }
+            Err(e) => eprintln!("mica: more for Home: {}", data::err_kind(&e)),
+        }
     }
 
     /// Run `fetch` on the runtime and show its videos in the grid; dropped if the user
@@ -1198,6 +1286,7 @@ impl Delegate {
                 *self.ivars().items.borrow_mut() = items;
                 self.views().grid.reloadData();
                 self.show_status(if empty { "No videos here." } else { "" }, empty);
+                self.restore_scroll();
                 crate::release_free_memory_soon();
             }
             Err(e) => self.show_error(&e),
@@ -1220,7 +1309,12 @@ impl Delegate {
         }
         match r {
             Ok(mut page) => {
-                let videos = std::mem::take(&mut page.feed.videos);
+                let mut videos = std::mem::take(&mut page.feed.videos);
+                // The channel's own cards carry no channel name or avatar.
+                for v in videos.iter_mut().filter(|v| v.channel.is_empty()) {
+                    v.channel = page.title.clone();
+                    v.avatar = page.avatar.clone();
+                }
                 crate::channel::fill_head(self, &page);
                 self.relayout();
                 self.on_videos(generation, Ok(videos));
@@ -1246,6 +1340,7 @@ impl Delegate {
             Ok(page) => {
                 self.show_status("", false);
                 self.open_watch(page);
+                self.restore_scroll();
             }
             Err(e) => self.show_error(&e),
         }
@@ -1311,6 +1406,18 @@ impl Delegate {
 
     // ---- Chips, status ----
 
+    fn style_filters(&self) {
+        let on = self.ivars().filter.get();
+        for (i, c) in self.views().filter_chips.iter().enumerate() {
+            let (fg, bg) = if i == on { (BG, INK) } else { (INK, SOFT) };
+            c.setAttributedTitle(&attributed(SEARCH_FILTERS[i].0, 14.0, true, fg));
+            c.setAccessibilitySelected(i == on);
+            if let Some(l) = c.layer() {
+                l.setBackgroundColor(Some(&color(bg).CGColor()));
+            }
+        }
+    }
+
     fn style_chips(&self) {
         let on = self.ivars().chip.get();
         for (i, c) in self.views().chips.iter().enumerate() {
@@ -1341,7 +1448,7 @@ impl Delegate {
 
     /// One plain line and a retry button (DESIGN.md "Empty and error states").
     fn show_error(&self, e: &YtError) {
-        eprintln!("mica: {e}");
+        eprintln!("mica: {}", data::err_kind(e));
         let line = match e {
             YtError::RateLimited => "YouTube is asking Mica to slow down. Try again in a minute.",
             YtError::BotCheck(_) => "YouTube wants to check this connection.",
@@ -1359,171 +1466,35 @@ impl Delegate {
         self.ivars().waiting.borrow_mut().clear();
         g
     }
+}
 
-    // ---- Cards and thumbnails ----
+/// A place in back/forward history and how far down it was scrolled.
+#[derive(Debug, PartialEq)]
+struct Visit {
+    route: Route,
+    y: f64,
+}
 
-    fn configure(&self, view: &NSView, v: &VideoItem, index: usize) {
-        let subs = view.subviews();
-        let sub = |k: usize| subs.iter().nth(k);
-        let (Some(thumb), Some(avatar), Some(title), Some(channel), Some(meta), Some(link)) =
-            (sub(0), sub(1), sub(2), sub(3), sub(4), sub(5))
-        else {
-            return;
-        };
-        let img = self.ivars().cache.borrow_mut().get(&v.id);
-        set_image(&thumb, img.as_deref());
-        if img.is_none()
-            && let Some(url) = images::thumb_url(&v.id)
-        {
-            let w = view.frame().size.width.max(320.0);
-            self.load_thumb(&v.id, url, (w * 1.5) as i32);
-        }
-        if let Some(badge) = thumb
-            .subviews()
-            .iter()
-            .next()
-            .and_then(|b| b.downcast::<NSTextField>().ok())
-        {
-            let text = if v.live {
-                Some("Live")
-            } else {
-                v.length.as_deref()
-            };
-            badge.setHidden(text.is_none());
-            badge.setStringValue(&NSString::from_str(text.unwrap_or("")));
-        }
-        if let Some(l) = avatar.layer() {
-            l.setBackgroundColor(Some(&color(avatar_hue(&v.channel)).CGColor()));
-        }
-        let meta_text = join([v.views.as_deref(), v.published.as_deref()], " · ");
-        for (field, text) in [
-            (title, v.title.as_str()),
-            (channel, v.channel.as_str()),
-            (meta, meta_text.as_str()),
-        ] {
-            if let Ok(f) = field.downcast::<NSTextField>() {
-                f.setStringValue(&NSString::from_str(text));
-            }
-        }
-        if let Ok(b) = link.downcast::<NSButton>() {
-            b.setTag(index as NSInteger);
-            b.setHidden(v.channel_id.is_none());
-            b.setAccessibilityLabel(Some(&NSString::from_str(&format!("Open {}", v.channel))));
-        }
-        let length = v.length.as_deref().or(v.live.then_some("live"));
-        let a11y = join(
-            [
-                Some(v.title.as_str()),
-                Some(v.channel.as_str()),
-                length,
-                Some(&meta_text),
-            ],
-            ", ",
-        );
-        view.setAccessibilityLabel(Some(&NSString::from_str(&a11y)));
-        // VoiceOver reads "row 2, column 3" (plan §4 Accessibility).
-        let cols = cols_for(self.views().grid.frame().size.width);
-        view.setAccessibilityRowIndexRange(NSRange::new(index / cols, 1));
-        view.setAccessibilityColumnIndexRange(NSRange::new(index % cols, 1));
-        layout_card(view);
+/// Back and forward keep at most 100 visits each.
+const HISTORY_CAP: usize = 100;
+
+/// A finished two-finger swipe of `dx` points: right goes back (-1), left forward (+1).
+fn swipe_step(dx: f64) -> i32 {
+    const MIN: f64 = 120.0;
+    if dx > MIN {
+        -1
+    } else if dx < -MIN {
+        1
+    } else {
+        0
     }
+}
 
-    /// Show the image at `url` (cached under `key`) in `view`, outside the grid.
-    pub(crate) fn thumb_into(&self, view: &NSView, key: &str, url: &str, max_px: i32) {
-        if let Some(img) = self.ivars().cache.borrow_mut().get(key) {
-            set_image(view, Some(&img));
-            return;
-        }
-        self.ivars()
-            .waiting
-            .borrow_mut()
-            .entry(key.to_owned())
-            .or_default()
-            .push(view.retain());
-        self.load_thumb(key, url.to_owned(), max_px);
+fn push_capped(list: &mut Vec<Visit>, r: Visit) {
+    if list.len() >= HISTORY_CAP {
+        list.remove(0);
     }
-
-    /// Fetch and decode one thumbnail with at most 6 in flight; a page the user has left
-    /// is dropped before its bytes are decoded (review G-3).
-    fn load_thumb(&self, id: &str, url: String, max_px: i32) {
-        if !self.ivars().inflight.borrow_mut().insert(id.to_owned()) {
-            return;
-        }
-        let Some(yt) = crate::yt() else { return };
-        let (id, generation) = (id.to_owned(), self.ivars().generation.get());
-        let current = move || GENERATION.load(Ordering::Acquire) == generation;
-        crate::runtime().spawn(async move {
-            let img = async {
-                let _permit = crate::thumb_permits().acquire().await.ok()?;
-                if !current() {
-                    return None;
-                }
-                let bytes = yt
-                    .yt
-                    .get_image(&url)
-                    .await
-                    .inspect_err(|e| eprintln!("mica: thumbnail {id}: {e}"))
-                    .ok()?;
-                if !current() {
-                    return None;
-                }
-                tokio::task::spawn_blocking(move || images::decode(&bytes, max_px))
-                    .await
-                    .ok()?
-            }
-            .await;
-            crate::on_main(move |d| d.on_thumb(generation, id, img));
-        });
-    }
-
-    fn on_thumb(&self, generation: u64, id: String, img: Option<Surface>) {
-        if generation != self.ivars().generation.get() {
-            if let Some(img) = img {
-                img.purge();
-            }
-            return;
-        }
-        let settled = {
-            let mut f = self.ivars().inflight.borrow_mut();
-            f.remove(&id);
-            f.is_empty()
-        };
-        if settled {
-            crate::release_free_memory_soon();
-        }
-        let Some(img) = img else { return };
-        let img = Rc::new(img);
-        let cost = img.bytes();
-        let evicted = self
-            .ivars()
-            .cache
-            .borrow_mut()
-            .put(id.clone(), img.clone(), cost);
-        for old in evicted {
-            if Rc::strong_count(&old) == 1 {
-                old.purge();
-            }
-        }
-        if let Some(views) = self.ivars().waiting.borrow_mut().remove(&id) {
-            for v in views {
-                set_image(&v, Some(&img));
-            }
-        }
-        let grid = &self.views().grid;
-        let items = self.ivars().items.borrow();
-        for (i, v) in items.iter().enumerate() {
-            if v.id != id {
-                continue;
-            }
-            let path = NSIndexPath::indexPathForItem_inSection(i as NSInteger, 0);
-            if let Some(t) = grid
-                .itemAtIndexPath(&path)
-                .and_then(|item| thumb(&item.view()))
-            {
-                set_image(&t, Some(&img));
-            }
-        }
-    }
+    list.push(r);
 }
 
 /// Up to 8 past searches starting with `typed` (case-insensitive), most recent first.
@@ -1536,316 +1507,6 @@ fn suggestions(past: &[String], typed: &str) -> Vec<String> {
         .take(8)
         .cloned()
         .collect()
-}
-
-pub(crate) fn join<'a>(parts: impl IntoIterator<Item = Option<&'a str>>, sep: &str) -> String {
-    parts
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(sep)
-}
-
-/// A muted placeholder colour per channel until avatars load.
-pub(crate) fn avatar_hue(channel: &str) -> u32 {
-    let h = channel
-        .bytes()
-        .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
-    AVATARS[h % AVATARS.len()]
-}
-
-/// Post a VoiceOver announcement (plan §4 "Announcements").
-pub(crate) fn announce(view: &NSView, text: &str) {
-    let info = NSDictionary::<NSString, AnyObject>::from_slices(
-        &[unsafe { NSAccessibilityAnnouncementKey }],
-        &[NSString::from_str(text).as_ref()],
-    );
-    unsafe {
-        NSAccessibilityPostNotificationWithUserInfo(
-            view,
-            NSAccessibilityAnnouncementRequestedNotification,
-            Some(&info),
-        )
-    };
-}
-
-const TITLE_2_LINES: f64 = 38.0;
-
-/// Columns for a grid `grid_w` points wide: 3 from 860, 2 from 520, else 1 (plan §4,
-/// the prototype's rule).
-fn cols_for(grid_w: f64) -> usize {
-    if grid_w >= 860.0 {
-        3
-    } else if grid_w >= 520.0 {
-        2
-    } else {
-        1
-    }
-}
-
-fn col_width(grid_w: f64) -> f64 {
-    let n = cols_for(grid_w) as f64;
-    ((grid_w - 2.0 * PAD - (n - 1.0) * GAP_X) / n)
-        .floor()
-        .max(160.0)
-}
-
-/// Position a card's subviews for its current width (see `CardItem` for the order).
-fn layout_card(view: &NSView) {
-    let w = view.frame().size.width;
-    let th = (w * 9.0 / 16.0).round();
-    let subs = view.subviews();
-    let sub = |k: usize| subs.iter().nth(k);
-    let (Some(thumb), Some(avatar), Some(title), Some(channel), Some(meta), Some(link)) =
-        (sub(0), sub(1), sub(2), sub(3), sub(4), sub(5))
-    else {
-        return;
-    };
-    thumb.setFrame(rect(0.0, 0.0, w, th));
-    if let Some(badge) = thumb
-        .subviews()
-        .iter()
-        .next()
-        .and_then(|b| b.downcast::<NSTextField>().ok())
-    {
-        badge.sizeToFit();
-        let bw = badge.frame().size.width + 10.0;
-        badge.setFrame(rect(w - 8.0 - bw, th - 8.0 - 20.0, bw, 20.0));
-    }
-    avatar.setFrame(rect(0.0, th + 12.0, 36.0, 36.0));
-    let tw = w - 48.0 - 8.0;
-    let mut y = th + 12.0;
-    let h = text_height(&title, tw).min(TITLE_2_LINES);
-    title.setFrame(rect(48.0, y, tw, h));
-    y += h + 4.0;
-    // On a channel's own page the cards carry no channel name: the meta line moves up.
-    let named = channel
-        .downcast_ref::<NSTextField>()
-        .map(|c| c.attributedStringValue().size().width.ceil().min(tw))
-        .filter(|w| *w > 0.0);
-    channel.setFrame(rect(48.0, y, tw, 18.0));
-    link.setFrame(rect(48.0, y, named.unwrap_or(0.0), 18.0));
-    meta.setFrame(rect(
-        48.0,
-        if named.is_some() { y + 18.0 } else { y },
-        tw,
-        18.0,
-    ));
-}
-
-/// Height a wrapping label needs at width `w`.
-pub(crate) fn text_height(label: &NSView, w: f64) -> f64 {
-    label
-        .downcast_ref::<NSTextField>()
-        .and_then(|t| t.cell())
-        .map_or(19.0, |c| {
-            c.cellSizeForBounds(rect(0.0, 0.0, w, 100_000.0)).height
-        })
-}
-
-fn card_height(w: f64) -> f64 {
-    (w * 9.0 / 16.0).round() + 12.0 + TITLE_2_LINES + 4.0 + 36.0
-}
-
-pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
-
-fn thumb(card: &NSView) -> Option<Retained<NSView>> {
-    card.subviews().iter().next()
-}
-
-pub(crate) fn set_image(view: &NSView, img: Option<&Surface>) {
-    if let Some(l) = view.layer() {
-        // SAFETY: an IOSurface is a valid `contents` object for CALayer.
-        unsafe { l.setContents(img.map(Surface::as_contents)) };
-    }
-}
-
-pub fn icon_host(mtm: MainThreadMarker) -> Retained<NSView> {
-    let v: Retained<IconView> = unsafe { msg_send![IconView::alloc(mtm), init] };
-    Retained::into_super(v)
-}
-
-pub(crate) fn flip(mtm: MainThreadMarker, bg: Option<u32>, radius: f64) -> Retained<FlipView> {
-    let v: Retained<FlipView> = unsafe { msg_send![FlipView::alloc(mtm), init] };
-    if bg.is_some() || radius > 0.0 {
-        v.setWantsLayer(true);
-        if let Some(l) = v.layer() {
-            if let Some(bg) = bg {
-                l.setBackgroundColor(Some(&color(bg).CGColor()));
-            }
-            l.setCornerRadius(radius);
-            l.setMasksToBounds(radius > 0.0);
-        }
-    }
-    v
-}
-
-pub(crate) fn label(
-    mtm: MainThreadMarker,
-    text: &str,
-    size: f64,
-    strong: bool,
-    ink: u32,
-) -> Retained<NSTextField> {
-    let l = NSTextField::labelWithString(&NSString::from_str(text), mtm);
-    l.setFont(Some(&font(size, strong)));
-    l.setTextColor(Some(&color(ink)));
-    l.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    l
-}
-
-/// A label that wraps onto as many lines as it needs (or `max_lines`, 0 = no limit).
-pub(crate) fn wrapping(
-    mtm: MainThreadMarker,
-    text: &str,
-    size: f64,
-    strong: bool,
-    ink: u32,
-    max_lines: isize,
-) -> Retained<NSTextField> {
-    let l = label(mtm, text, size, strong, ink);
-    l.setUsesSingleLineMode(false);
-    l.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-    l.setMaximumNumberOfLines(max_lines);
-    if let Some(c) = l.cell() {
-        c.setTruncatesLastVisibleLine(max_lines > 0);
-        c.setWraps(true);
-    }
-    l
-}
-
-pub(crate) fn attributed(
-    text: &str,
-    size: f64,
-    strong: bool,
-    ink: u32,
-) -> Retained<NSAttributedString> {
-    let f = font(size, strong);
-    let c = color(ink);
-    let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
-    let vals: [&AnyObject; 2] = [f.as_ref(), c.as_ref()];
-    let attrs = NSDictionary::from_slices(&keys, &vals);
-    unsafe {
-        NSAttributedString::initWithString_attributes(
-            NSAttributedString::alloc(),
-            &NSString::from_str(text),
-            Some(&attrs),
-        )
-    }
-}
-
-/// The Reel-less mark at 2x its 30 pt size. A PNG rendered from
-/// design/icons/mica-mark.svg, because drawing that SVG (drop-shadow filters) loads
-/// CoreImage and Metal into the process: +11 MB footprint, measured 2026-12-06.
-fn logo_image() -> Option<Retained<NSImage>> {
-    let png = NSData::with_bytes(include_bytes!("../assets/mica-mark-60.png"));
-    let img = NSImage::initWithData(NSImage::alloc(), &png)?;
-    img.setSize(NSSize::new(30.0, 30.0));
-    Some(img)
-}
-
-pub(crate) fn text_button(
-    mtm: MainThreadMarker,
-    title: &str,
-    target: Option<&AnyObject>,
-    action: Sel,
-) -> Retained<NSButton> {
-    let b = unsafe {
-        NSButton::buttonWithTitle_target_action(
-            &NSString::from_str(title),
-            target,
-            Some(action),
-            mtm,
-        )
-    };
-    b.setBordered(false);
-    b
-}
-
-/// A rounded pill button: `primary` is `ink` on `bg` (Subscribe), else `soft`.
-pub(crate) fn pill_button(
-    mtm: MainThreadMarker,
-    title: &str,
-    target: Option<&AnyObject>,
-    action: Sel,
-    primary: bool,
-) -> Retained<NSButton> {
-    let b = text_button(mtm, title, target, action);
-    let (fg, bg) = if primary { (BG, INK) } else { (INK, SOFT) };
-    b.setAttributedTitle(&attributed(title, 14.0, true, fg));
-    b.setWantsLayer(true);
-    if let Some(l) = b.layer() {
-        l.setCornerRadius(18.0);
-        l.setBackgroundColor(Some(&color(bg).CGColor()));
-    }
-    b
-}
-
-/// A control for a feature that arrives later: dimmed, and its tooltip and VoiceOver
-/// help say when (spec "Controls for features that arrive later").
-/// Pressing it shows that line as a toast, so it never silently does nothing.
-pub(crate) fn dim(b: &NSButton, when: &str) {
-    b.setAlphaValue(0.6);
-    b.setToolTip(Some(&NSString::from_str(when)));
-    b.setAccessibilityHelp(Some(&NSString::from_str(when)));
-    unsafe { b.setAction(Some(sel!(laterNote:))) };
-}
-
-/// A 40 × 40 borderless button showing one of Mica's icons (DESIGN.md §4: icon buttons
-/// in the top bar are at least 40 pt).
-fn icon_button(
-    mtm: MainThreadMarker,
-    svg: &str,
-    a11y: &str,
-    target: Option<&AnyObject>,
-    action: Sel,
-) -> Retained<NSButton> {
-    let b = text_button(mtm, "", target, action);
-    let icon = icons::view(mtm, svg, 20.0, &color(INK).CGColor());
-    icon.setFrameOrigin(NSPoint::new(10.0, 10.0));
-    b.addSubview(&icon);
-    b.setAccessibilityLabel(Some(&NSString::from_str(a11y)));
-    b.setToolTip(Some(&NSString::from_str(a11y)));
-    b
-}
-
-fn build_card(mtm: MainThreadMarker) -> Retained<NSView> {
-    let card: Retained<CardView> = unsafe { msg_send![CardView::alloc(mtm), init] };
-    card.setAccessibilityElement(true);
-    card.setAccessibilityRole(Some(unsafe { NSAccessibilityCellRole }));
-    let th = flip(mtm, Some(SOFT), CARD_RADIUS);
-    if let Some(l) = th.layer() {
-        l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
-        l.setBorderColor(Some(&color(ACC).CGColor()));
-    }
-    th.addSubview(&badge(mtm));
-    let avatar = flip(mtm, Some(SOFT), 18.0);
-    let title = wrapping(mtm, "", 14.0, true, INK, 2);
-    let channel = label(mtm, "", 13.0, false, MUTE);
-    let meta = label(mtm, "", 13.0, false, MUTE);
-    let link = text_button(mtm, "", None, sel!(openChannelOfCard:));
-    link.setTransparent(true);
-    for v in [&*th as &NSView, &avatar, &title, &channel, &meta, &link] {
-        card.addSubview(v);
-    }
-    Retained::into_super(card)
-}
-
-/// Duration badge: fixed colours, it sits on video (DESIGN.md §2).
-pub(crate) fn badge(mtm: MainThreadMarker) -> Retained<NSTextField> {
-    let badge = label(mtm, "", 12.0, true, BADGE_INK);
-    badge.setAlignment(NSTextAlignment::Center);
-    badge.setDrawsBackground(true);
-    badge.setBackgroundColor(Some(&color_a(BADGE_BG.0, BADGE_BG.1)));
-    badge.setWantsLayer(true);
-    if let Some(l) = badge.layer() {
-        l.setCornerRadius(5.0);
-        l.setMasksToBounds(true);
-    }
-    badge
 }
 
 fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
@@ -1905,7 +1566,6 @@ fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     );
     bar
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1929,6 +1589,41 @@ mod tests {
         assert_eq!(suggestions(&past, "ru"), ["rust talks", "Rust tutorial"]);
         assert_eq!(suggestions(&past, "jazz"), Vec::<String>::new());
         assert_eq!(suggestions(&past, "").len(), 3);
+    }
+
+    #[test]
+    fn history_keeps_the_newest_hundred() {
+        let mut l = Vec::new();
+        for i in 0..150 {
+            push_capped(
+                &mut l,
+                Visit {
+                    route: Route::Page(i),
+                    y: 0.0,
+                },
+            );
+        }
+        assert_eq!(l.len(), 100);
+        assert_eq!(l[0].route, Route::Page(50));
+        assert_eq!(l[99].route, Route::Page(149));
+    }
+
+    #[test]
+    fn swipes_need_a_real_distance() {
+        assert_eq!(swipe_step(200.0), -1);
+        assert_eq!(swipe_step(-200.0), 1);
+        assert_eq!(swipe_step(40.0), 0);
+    }
+
+    #[test]
+    fn filters_without_data_say_when_they_arrive() {
+        for (name, kind) in SEARCH_FILTERS {
+            match kind {
+                Ok(Some(p)) => assert!(p.ends_with("=="), "{name}"),
+                Ok(None) => assert_eq!(name, "All"),
+                Err(when) => assert!(when.contains("arrive"), "{name}"),
+            }
+        }
     }
 
     #[test]

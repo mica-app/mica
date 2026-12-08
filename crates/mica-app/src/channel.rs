@@ -1,13 +1,19 @@
 //! The channel header above the channel's Videos grid (plan §4 `ChannelVC`).
-//! Subviews by index: 0 avatar, 1 name, 2 meta line, 3 description, 4 Subscribe.
+//! Subviews by index: 0 banner, 1 avatar, 2 name, 3 meta line, 4 description,
+//! 5 Subscribe.
 
 use mica_yt::feed::ChannelPage;
 use objc2::MainThreadOnly;
 use objc2::sel;
 use objc2_app_kit::*;
+use objc2_foundation::NSString;
 
 use crate::theme::*;
 use crate::ui::{Delegate, avatar_hue, dim, flip, join, label, pill_button, rect};
+
+const BASE_H: f64 = 148.0;
+/// YouTube channel banners are about 6.2 : 1.
+const BANNER_RATIO: f64 = 6.2;
 
 pub fn clear_head(head: &NSView) {
     for v in head.subviews().iter() {
@@ -19,19 +25,27 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
     let mtm = d.mtm();
     let head = &d.views().head;
     clear_head(head);
-    // Channel avatars and banners are served from yt3.ggpht.com, which the host
-    // allowlist does not include yet (open bug): an initial on a muted circle instead.
+    let banner = flip(mtm, Some(SOFT), 16.0);
+    banner.setHidden(page.banner.is_none());
+    if let Some(url) = &page.banner {
+        d.image_into(&banner, &format!("banner/{url}"), url, 2400);
+    }
     let avatar = flip(mtm, Some(avatar_hue(&page.title)), 40.0);
-    let initial = page
-        .title
-        .chars()
-        .next()
-        .map(String::from)
-        .unwrap_or_default();
-    let letter = label(mtm, &initial, 32.0, true, INK);
-    letter.setAlignment(NSTextAlignment::Center);
-    letter.setFrame(rect(0.0, 20.0, 80.0, 40.0));
-    avatar.addSubview(&letter);
+    match &page.avatar {
+        Some(url) => d.image_into(&avatar, url, url, 160),
+        None => {
+            let initial = page
+                .title
+                .chars()
+                .next()
+                .map(String::from)
+                .unwrap_or_default();
+            let letter = label(mtm, &initial, 32.0, true, INK);
+            letter.setAlignment(NSTextAlignment::Center);
+            letter.setFrame(rect(0.0, 20.0, 80.0, 40.0));
+            avatar.addSubview(&letter);
+        }
+    }
     let name = label(mtm, &page.title, 34.0, true, INK);
     let meta = label(
         mtm,
@@ -54,25 +68,48 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
         false,
         MUTE,
     );
-    let subscribe = pill_button(mtm, "Subscribe", d.target(), sel!(retry:), true);
+    let subscribe = pill_button(mtm, "Subscribe", d.target(), sel!(laterNote:), true);
     dim(&subscribe, "Subscriptions arrive later in this build");
-    for v in [&*avatar as &NSView, &name, &meta, &desc, &subscribe] {
+    for v in [
+        &*banner as &NSView,
+        &avatar,
+        &name,
+        &meta,
+        &desc,
+        &subscribe,
+    ] {
         head.addSubview(v);
     }
-    head.setAccessibilityLabel(Some(&objc2_foundation::NSString::from_str(&page.title)));
+    head.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
+}
+
+fn banner_h(head: &NSView, width: f64) -> f64 {
+    let shown = head.subviews().firstObject().is_some_and(|b| !b.isHidden());
+    if shown {
+        ((width - 2.0 * PAD) / BANNER_RATIO).round()
+    } else {
+        0.0
+    }
+}
+
+pub fn head_height(head: &NSView, width: f64) -> f64 {
+    let b = banner_h(head, width);
+    BASE_H + if b > 0.0 { b + 24.0 } else { 0.0 }
 }
 
 pub fn layout_head(head: &NSView, width: f64) {
-    let subs = head.subviews();
+    let b = banner_h(head, width);
+    let top = if b > 0.0 { b + 24.0 } else { 0.0 };
     let x = PAD + 80.0 + 24.0;
     let w = (width - x - PAD).max(100.0);
-    for (i, v) in subs.iter().enumerate() {
+    for (i, v) in head.subviews().iter().enumerate() {
         v.setFrame(match i {
-            0 => rect(PAD, 24.0, 80.0, 80.0),
-            1 => rect(x, 18.0, w, 42.0),
-            2 => rect(x, 64.0, w, 18.0),
-            3 => rect(x, 86.0, w, 18.0),
-            _ => rect(x, 108.0, 112.0, 32.0),
+            0 => rect(PAD, 12.0, width - 2.0 * PAD, b),
+            1 => rect(PAD, top + 24.0, 80.0, 80.0),
+            2 => rect(x, top + 18.0, w, 42.0),
+            3 => rect(x, top + 64.0, w, 18.0),
+            4 => rect(x, top + 86.0, w, 18.0),
+            _ => rect(x, top + 108.0, 112.0, 32.0),
         });
     }
 }

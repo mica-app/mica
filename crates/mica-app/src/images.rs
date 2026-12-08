@@ -13,9 +13,9 @@ use objc2_core_graphics::{
     CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
 use objc2_image_io::{
-    CGImageSource, kCGImageSourceCreateThumbnailFromImageAlways,
-    kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceShouldCache,
-    kCGImageSourceThumbnailMaxPixelSize,
+    CGImageSource, kCGImagePropertyPixelHeight, kCGImagePropertyPixelWidth,
+    kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform,
+    kCGImageSourceShouldCache, kCGImageSourceThumbnailMaxPixelSize,
 };
 use objc2_io_surface::{
     IOSurfaceLockOptions, IOSurfacePurgeabilityState, IOSurfaceRef, kIOSurfaceBytesPerElement,
@@ -24,6 +24,11 @@ use objc2_io_surface::{
 
 /// Plan §9 (a): the decoded-image LRU starts at 8 MB.
 pub const CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// Largest image Mica will decode: a 1 MB file can declare huge dimensions and inflate
+/// to hundreds of MB (security review). YouTube's largest thumbnails are 1280 × 720.
+const MAX_SIDE: i64 = 8192;
+const MAX_PIXELS: i64 = 25_000_000;
+
 /// Plan §6: at most 6 image requests at once.
 pub const MAX_CONCURRENT: usize = 6;
 
@@ -90,6 +95,10 @@ pub fn decode(bytes: &[u8], max_px: i32) -> Option<Surface> {
     // SAFETY: ImageIO's own keys with the documented value types (CFBoolean, CFNumber).
     let img = unsafe {
         let src = CGImageSource::with_data(&data, None)?;
+        if !size_ok(&src) {
+            eprintln!("mica: thumbnail: refused (size)");
+            return None;
+        }
         let opts = CFDictionary::<CFString, CFType>::from_slices(
             &[
                 kCGImageSourceCreateThumbnailFromImageAlways,
@@ -144,6 +153,30 @@ pub fn decode(bytes: &[u8], max_px: i32) -> Option<Surface> {
     }
 }
 
+/// Whether the image's declared size is within [`MAX_SIDE`] and [`MAX_PIXELS`].
+fn size_ok(src: &CGImageSource) -> bool {
+    // SAFETY: index 0 exists for any source ImageIO accepted; no options.
+    let Some(props) = (unsafe { src.properties_at_index(0, None) }) else {
+        return false;
+    };
+    // SAFETY: ImageIO's property dictionary has CFString keys, and the pixel sizes
+    // are CFNumbers.
+    let props =
+        unsafe { &*(&*props as *const CFDictionary as *const CFDictionary<CFString, CFNumber>) };
+    let side = |k: &CFString| props.get(k).and_then(|n| n.as_i64());
+    let (Some(w), Some(h)) = (
+        side(unsafe { kCGImagePropertyPixelWidth }),
+        side(unsafe { kCGImagePropertyPixelHeight }),
+    ) else {
+        return false;
+    };
+    fits(w, h)
+}
+
+fn fits(w: i64, h: i64) -> bool {
+    (1..=MAX_SIDE).contains(&w) && (1..=MAX_SIDE).contains(&h) && w * h <= MAX_PIXELS
+}
+
 /// Least-recently-used map with a byte budget. Small (tens of entries), so a deque
 /// with linear search is enough. Evicted values are handed back so the caller can
 /// free them (purge a surface).
@@ -193,6 +226,12 @@ impl<V: Clone> Lru<V> {
         evicted
     }
 
+    /// Remove everything, handing the values back.
+    pub fn drain(&mut self) -> Vec<V> {
+        self.used = 0;
+        self.entries.drain(..).map(|e| e.1).collect()
+    }
+
     #[cfg(test)]
     pub fn used(&self) -> usize {
         self.used
@@ -218,6 +257,20 @@ mod tests {
         let gone = c.put("big".into(), 0, 11); // bigger than the cap: nothing kept
         assert_eq!(gone.len(), 3);
         assert_eq!(c.used(), 0);
+        let _ = c.put("x".into(), 5, 1);
+        assert_eq!(c.drain(), vec![5]);
+        assert_eq!(c.used(), 0);
+    }
+
+    /// A 4 × 3 grid of 320 × 180 BGRA thumbnails fits the cap with room for a
+    /// prefetched row, so nothing on screen is evicted.
+    #[test]
+    fn twelve_cards_fit_the_cache() {
+        let card = 320 * 180 * 4;
+        let mut c = Lru::new(CACHE_BYTES);
+        for i in 0..16 {
+            assert!(c.put(i.to_string(), i, card).is_empty(), "card {i} evicted");
+        }
     }
 
     #[test]
@@ -244,5 +297,14 @@ mod tests {
         assert!(s.bytes() >= 4);
         s.purge();
         assert!(decode(b"not an image", 480).is_none());
+    }
+
+    #[test]
+    fn huge_declared_images_are_refused() {
+        assert!(fits(1280, 720));
+        assert!(fits(8192, 3000));
+        assert!(!fits(8193, 10));
+        assert!(!fits(8000, 8000)); // each side fits, 64 M pixels does not
+        assert!(!fits(0, 720));
     }
 }

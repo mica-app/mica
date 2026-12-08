@@ -21,6 +21,24 @@ pub const TOPICS: [(&str, &str); 5] = [
 /// The channel page's Videos tab.
 const VIDEOS_TAB: &str = "EgZ2aWRlb3PyBgQKAjoA";
 
+/// The error's kind only: messages can carry response text or URLs (security review).
+pub fn err_kind(e: &YtError) -> &'static str {
+    match e {
+        YtError::Offline => "offline",
+        YtError::Timeout => "timeout",
+        YtError::Network(_) => "network",
+        YtError::RateLimited => "rate limited",
+        YtError::Http(_) => "http status",
+        YtError::BotCheck(_) => "bot check",
+        YtError::StreamForbidden => "stream forbidden",
+        YtError::TooLarge => "response too large",
+        YtError::UntrustedUrl => "untrusted url",
+        YtError::Parse(_) => "parse",
+        YtError::InvalidInput(_) => "invalid input",
+        _ => "unavailable",
+    }
+}
+
 fn client() -> Result<&'static mica_yt::Extractor, YtError> {
     crate::yt().ok_or(YtError::InvalidInput("network client did not start"))
 }
@@ -34,10 +52,16 @@ pub async fn topic(channel_id: &str) -> Result<Feed, YtError> {
 }
 
 pub async fn search(q: &str) -> Result<Feed, YtError> {
-    let v = client()?
-        .yt
-        .web_json(Endpoint::Search, json!({ "query": q }))
-        .await?;
+    search_with(q, None).await
+}
+
+/// `params` is one of YouTube's search filter codes ([`crate::ui::SEARCH_FILTERS`]).
+pub async fn search_with(q: &str, params: Option<&str>) -> Result<Feed, YtError> {
+    let body = match params {
+        Some(p) => json!({ "query": q, "params": p }),
+        None => json!({ "query": q }),
+    };
+    let v = client()?.yt.web_json(Endpoint::Search, body).await?;
     Ok(parse_feed(&v))
 }
 

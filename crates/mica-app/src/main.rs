@@ -42,7 +42,12 @@ fn yt() -> Option<&'static Extractor> {
     static YT: OnceLock<Option<Extractor>> = OnceLock::new();
     YT.get_or_init(|| {
         Extractor::new()
-            .inspect_err(|e| eprintln!("mica: YouTube client failed to start: {e}"))
+            .inspect_err(|e| {
+                eprintln!(
+                    "mica: YouTube client failed to start: {}",
+                    data::err_kind(e)
+                )
+            })
             .ok()
     })
     .as_ref()
@@ -60,16 +65,17 @@ fn fatal(msg: &str) -> ! {
 }
 
 /// Run an Objective-C callback body. A panic must not unwind into AppKit frames (review
-/// E-7), so it is logged and the process aborts.
+/// E-7): it is logged by file and line only, and the process aborts.
 pub fn guard<R>(f: impl FnOnce() -> R) -> R {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|e| {
-        let msg = e
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| e.downcast_ref::<String>().cloned())
-            .unwrap_or_default();
-        fatal(&format!("panic in a callback: {msg}"))
-    })
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| fatal("panic in a callback"))
+}
+
+/// Panic messages can carry response text; log only the file and line.
+fn quiet_panics() {
+    std::panic::set_hook(Box::new(|info| match info.location() {
+        Some(l) => eprintln!("mica: panic at {}:{}", l.file(), l.line()),
+        None => eprintln!("mica: panic"),
+    }));
 }
 
 thread_local! {
@@ -126,6 +132,7 @@ fn main() {
     let Some(mtm) = MainThreadMarker::new() else {
         fatal("not started on the main thread")
     };
+    quiet_panics();
     let app = autoreleasepool(|_| {
         fonts::register();
         let app = NSApplication::sharedApplication(mtm);
@@ -152,7 +159,8 @@ mod tests {
     #[test]
     fn panic_in_callback_aborts() {
         if std::env::var_os("MICA_GUARD_CHILD").is_some() {
-            super::guard(|| panic!("test panic"));
+            super::quiet_panics();
+            super::guard(|| panic!("response text that must not be logged"));
             return;
         }
         let exe = std::env::current_exe().expect("test binary path");
@@ -163,7 +171,10 @@ mod tests {
             .expect("child runs");
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(out.status.signal(), Some(6), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("panic in a callback: test panic"));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("panic in a callback"), "{err}");
+        assert!(err.contains("main.rs:"), "{err}");
+        assert!(!err.contains("must not be logged"), "{err}");
     }
 
     #[test]
