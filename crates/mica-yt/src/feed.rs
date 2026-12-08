@@ -125,17 +125,49 @@ fn text(p: &Value) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// The best image of a `thumbnails` / `sources` list: the smallest at least 640 wide,
-/// else the largest. Thumbnails are shown at most ~400 px wide (2x on Retina).
-fn best_image(list: &Value) -> Option<String> {
-    let a = list.as_array()?;
+// Wanted image widths in device pixels: the display width from DESIGN.md × 2 (Retina).
+/// Home, channel and search grid cell, about 360 px.
+pub const GRID_THUMB_W: u64 = 720;
+/// Up next list on the watch page, 168 px.
+pub const UP_NEXT_THUMB_W: u64 = 336;
+/// Shorts row cell, about 230 px.
+const SHORT_THUMB_W: u64 = 460;
+/// Avatar next to a card title, 36 px.
+const CARD_AVATAR_W: u64 = 72;
+/// Channel row on the watch page and comment authors, 40 px.
+const ROW_AVATAR_W: u64 = 80;
+/// Channel header, 128 px; channel search result, 136 px.
+const BIG_AVATAR_W: u64 = 272;
+/// Channel banner, up to the content width.
+const BANNER_W: u64 = 2048;
+
+/// Pick from a `thumbnails` / `sources` list: the smallest image at least `want` px wide,
+/// else the largest. With `wide`, only 16:9 images count (4:3 `hqdefault`/`sddefault`
+/// carry letterbox bars).
+fn pick_image(list: &Value, want: u64, wide: bool) -> Option<String> {
     let w = |t: &Value| t["width"].as_u64().unwrap_or(0);
+    let h = |t: &Value| t["height"].as_u64().unwrap_or(0);
+    let ok = |t: &&Value| {
+        t["url"].is_string() && (!wide || (w(t) > 0 && (w(t) * 9).abs_diff(h(t) * 16) <= w(t) / 2))
+    };
+    let a: Vec<&Value> = list.as_array()?.iter().filter(ok).collect();
     a.iter()
-        .filter(|t| w(t) >= 640)
+        .filter(|t| w(t) >= want)
         .min_by_key(|t| w(t))
         .or_else(|| a.iter().max_by_key(|t| w(t)))
         .and_then(|t| t["url"].as_str())
         .map(absolute)
+}
+
+/// A 16:9 card thumbnail for a cell `want` px wide. Cells up to 320 px get `mqdefault`
+/// (320×180, always present); larger cells the smallest 16:9 source that covers them,
+/// falling back to `mqdefault` when the list only has 4:3 images.
+fn card_thumb(list: &Value, id: &str, want: u64) -> Option<String> {
+    let mq = || Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"));
+    if want <= 320 {
+        return mq();
+    }
+    pick_image(list, want, true).or_else(mq)
 }
 
 /// Avatars come as `//yt3.ggpht.com/...` in some renderers.
@@ -144,16 +176,6 @@ fn absolute(u: &str) -> String {
         Some(r) => format!("https://{r}"),
         None => u.into(),
     }
-}
-
-fn smallest_image(list: &Value) -> Option<String> {
-    list.as_array()?
-        .iter()
-        .filter(|t| t["url"].is_string())
-        .find(|t| t["width"].as_u64().unwrap_or(88) >= 68)
-        .or_else(|| list.as_array()?.first())
-        .and_then(|t| t["url"].as_str())
-        .map(absolute)
 }
 
 /// First value of `key` anywhere under `v` (depth-first, document order).
@@ -187,7 +209,7 @@ fn is_age(s: &str) -> bool {
     s.contains(" ago") || s.starts_with("Streamed") || s.starts_with("Premiere")
 }
 
-fn video_renderer(r: &Value, id: &str) -> VideoItem {
+fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
     let live = r["badges"].as_array().is_some_and(|a| {
         a.iter()
             .any(|b| b["metadataBadgeRenderer"]["style"] == "BADGE_STYLE_TYPE_LIVE_NOW")
@@ -218,21 +240,27 @@ fn video_renderer(r: &Value, id: &str) -> VideoItem {
         title: text(&r["title"]).unwrap_or_default(),
         channel: text(byline).unwrap_or_default(),
         channel_id: channel_id_in(byline),
-        avatar: smallest_image(
+        avatar: pick_image(
             &r["channelThumbnailSupportedRenderers"]["channelThumbnailWithLinkRenderer"]
                 ["thumbnail"]["thumbnails"],
+            CARD_AVATAR_W,
+            false,
         )
-        .or_else(|| smallest_image(&r["channelThumbnail"]["thumbnails"])),
+        .or_else(|| pick_image(&r["channelThumbnail"]["thumbnails"], CARD_AVATAR_W, false)),
         length: if live || short { None } else { length },
         views: text(&r["shortViewCountText"]).or_else(|| text(&r["viewCountText"])),
         published: text(&r["publishedTimeText"]),
-        thumbnail: best_image(&r["thumbnail"]["thumbnails"]),
+        thumbnail: if short {
+            pick_image(&r["thumbnail"]["thumbnails"], SHORT_THUMB_W, false)
+        } else {
+            card_thumb(&r["thumbnail"]["thumbnails"], id, want)
+        },
         live,
         short,
     }
 }
 
-fn lockup(l: &Value) -> Option<VideoItem> {
+fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
     if l["contentType"] != "LOCKUP_CONTENT_TYPE_VIDEO" {
         return None;
     }
@@ -263,8 +291,8 @@ fn lockup(l: &Value) -> Option<VideoItem> {
         .and_then(|b| b["text"].as_str())
         .map(String::from);
     let live = badge.as_deref() == Some("LIVE") || parts.iter().any(|p| p.contains("watching"));
-    let avatar =
-        find(&md["image"], "avatarViewModel").and_then(|a| smallest_image(&a["image"]["sources"]));
+    let avatar = find(&md["image"], "avatarViewModel")
+        .and_then(|a| pick_image(&a["image"]["sources"], CARD_AVATAR_W, false));
     Some(VideoItem {
         id: id.into(),
         title: text(&md["title"]).unwrap_or_default(),
@@ -278,7 +306,11 @@ fn lockup(l: &Value) -> Option<VideoItem> {
         length: badge.filter(|b| b.contains(':')),
         views: parts.iter().find(|p| is_views(p)).cloned(),
         published: parts.iter().find(|p| is_age(p)).cloned(),
-        thumbnail: best_image(&l["contentImage"]["thumbnailViewModel"]["image"]["sources"]),
+        thumbnail: card_thumb(
+            &l["contentImage"]["thumbnailViewModel"]["image"]["sources"],
+            id,
+            want,
+        ),
         live,
         short: false,
     })
@@ -292,8 +324,12 @@ fn short_lockup(s: &Value) -> Option<VideoItem> {
         id: id.into(),
         title: text(&s["overlayMetadata"]["primaryText"]).unwrap_or_default(),
         views: text(&s["overlayMetadata"]["secondaryText"]),
-        thumbnail: best_image(&s["thumbnail"]["sources"]).or_else(|| {
-            best_image(&s["thumbnailViewModel"]["thumbnailViewModel"]["image"]["sources"])
+        thumbnail: pick_image(&s["thumbnail"]["sources"], SHORT_THUMB_W, false).or_else(|| {
+            pick_image(
+                &s["thumbnailViewModel"]["thumbnailViewModel"]["image"]["sources"],
+                SHORT_THUMB_W,
+                false,
+            )
         }),
         short: true,
         ..VideoItem::default()
@@ -305,7 +341,7 @@ fn reel_item(r: &Value) -> Option<VideoItem> {
         id: r["videoId"].as_str()?.into(),
         title: text(&r["headline"]).unwrap_or_default(),
         views: text(&r["viewCountText"]),
-        thumbnail: best_image(&r["thumbnail"]["thumbnails"]),
+        thumbnail: pick_image(&r["thumbnail"]["thumbnails"], SHORT_THUMB_W, false),
         short: true,
         ..VideoItem::default()
     })
@@ -323,7 +359,7 @@ fn channel_renderer(r: &Value) -> Option<ChannelItem> {
     Some(ChannelItem {
         id: r["channelId"].as_str()?.into(),
         title: text(&r["title"]).unwrap_or_default(),
-        avatar: best_image(&r["thumbnail"]["thumbnails"]),
+        avatar: pick_image(&r["thumbnail"]["thumbnails"], BIG_AVATAR_W, false),
         handle,
         subscribers,
         description: text(&r["descriptionSnippet"]),
@@ -340,15 +376,20 @@ fn token_of(c: &Value) -> Option<String> {
 /// Collect every known item under `v` into a feed. Comment threads and end screens are
 /// skipped: their continuations are not the list's next page.
 pub fn parse_feed(v: &Value) -> Feed {
+    parse_feed_for(v, GRID_THUMB_W)
+}
+
+/// [`parse_feed`] with video thumbnails chosen for cells `thumb_w` device px wide.
+pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
     let mut f = Feed::default();
-    collect(v, &mut f);
+    collect(v, &mut f, thumb_w);
     let mut seen = std::collections::HashSet::new();
     f.videos.retain(|x| seen.insert(x.id.clone()));
     f.shorts.retain(|x| seen.insert(x.id.clone()));
     f
 }
 
-fn collect(v: &Value, f: &mut Feed) {
+fn collect(v: &Value, f: &mut Feed, want: u64) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
@@ -358,7 +399,7 @@ fn collect(v: &Value, f: &mut Feed) {
                     | "gridVideoRenderer"
                     | "playlistVideoRenderer" => {
                         if let Some(id) = x["videoId"].as_str() {
-                            let item = video_renderer(x, id);
+                            let item = video_renderer(x, id, want);
                             if item.short {
                                 f.shorts.push(item);
                             } else {
@@ -366,7 +407,7 @@ fn collect(v: &Value, f: &mut Feed) {
                             }
                         }
                     }
-                    "lockupViewModel" => f.videos.extend(lockup(x)),
+                    "lockupViewModel" => f.videos.extend(lockup(x, want)),
                     "shortsLockupViewModel" => f.shorts.extend(short_lockup(x)),
                     "reelItemRenderer" => f.shorts.extend(reel_item(x)),
                     "channelRenderer" => f.channels.extend(channel_renderer(x)),
@@ -380,11 +421,11 @@ fn collect(v: &Value, f: &mut Feed) {
                     | "playerOverlays"
                     | "frameworkUpdates"
                     | "topbar" => {}
-                    _ => collect(x, f),
+                    _ => collect(x, f, want),
                 }
             }
         }
-        Value::Array(a) => a.iter().for_each(|x| collect(x, f)),
+        Value::Array(a) => a.iter().for_each(|x| collect(x, f, want)),
         _ => {}
     }
 }
@@ -453,7 +494,7 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
         .map(String::from);
     let comments_token = find_section(&results["results"], "comment-item-section")
         .and_then(|s| token_of(&s["contents"][0]["continuationItemRenderer"]));
-    let related = parse_feed(&results["secondaryResults"]);
+    let related = parse_feed_for(&results["secondaryResults"], UP_NEXT_THUMB_W);
     let vc = &primary["viewCount"]["videoViewCountRenderer"];
     WatchPage {
         id: id.into(),
@@ -463,7 +504,7 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
         date: text(&primary["dateText"]),
         channel: text(&owner["title"]).unwrap_or_default(),
         channel_id: channel_id_in(&owner["title"]).or_else(|| channel_id_in(owner)),
-        avatar: smallest_image(&owner["thumbnail"]["thumbnails"]),
+        avatar: pick_image(&owner["thumbnail"]["thumbnails"], ROW_AVATAR_W, false),
         subscribers: text(&owner["subscriberCountText"]),
         likes,
         chapters: parse_chapters(&description),
@@ -618,11 +659,11 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
             .or_else(|| text(&ph["title"]["dynamicTextViewModel"]["text"]))
             .unwrap_or_default(),
         handle: parts.iter().find(|p| p.starts_with('@')).cloned(),
-        avatar: smallest_image(&meta["avatar"]["thumbnails"])
-            .or_else(|| smallest_image(&c4["avatar"]["thumbnails"])),
+        avatar: pick_image(&meta["avatar"]["thumbnails"], BIG_AVATAR_W, false)
+            .or_else(|| pick_image(&c4["avatar"]["thumbnails"], BIG_AVATAR_W, false)),
         banner: find(&ph["banner"], "sources")
-            .and_then(best_image)
-            .or_else(|| best_image(&c4["banner"]["thumbnails"])),
+            .and_then(|s| pick_image(s, BANNER_W, false))
+            .or_else(|| pick_image(&c4["banner"]["thumbnails"], BANNER_W, false)),
         subscribers: parts
             .iter()
             .find(|p| p.contains("subscriber"))
@@ -665,6 +706,63 @@ mod tests {
         );
         assert!(parse_chapters("3:00 late start\n4:00 more").is_empty());
         assert!(parse_chapters("0:00 only one").is_empty());
+    }
+
+    fn src(list: &[(&str, u64, u64)]) -> Value {
+        Value::Array(
+            list.iter()
+                .map(|(u, w, h)| serde_json::json!({"url": u, "width": w, "height": h}))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn card_thumbnails_are_16_9_and_sized_to_the_cell() {
+        let l = src(&[
+            ("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg", 480, 360),
+            ("https://i.ytimg.com/vi/abcdefghijk/sddefault.jpg", 640, 480),
+            ("https://i.ytimg.com/vi/abcdefghijk/hq720_a.jpg", 360, 202),
+            ("https://i.ytimg.com/vi/abcdefghijk/hq720_b.jpg", 720, 404),
+            (
+                "https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg",
+                1280,
+                720,
+            ),
+        ]);
+        let t = |w| card_thumb(&l, "abcdefghijk", w).unwrap();
+        // Small cells: the always-present 320×180 image, never a 4:3 one.
+        assert!(t(300).ends_with("/mqdefault.jpg"));
+        assert!(t(UP_NEXT_THUMB_W).ends_with("/hq720_a.jpg"));
+        assert!(t(GRID_THUMB_W).ends_with("/hq720_b.jpg"));
+        // maxres only when the cell needs it.
+        assert!(t(1000).ends_with("/maxresdefault.jpg"));
+        // Only 4:3 images: fall back to mqdefault instead of a letterboxed sddefault.
+        let four_three = src(&[("https://i.ytimg.com/vi/abcdefghijk/sddefault.jpg", 640, 480)]);
+        assert!(
+            card_thumb(&four_three, "abcdefghijk", 720)
+                .unwrap()
+                .ends_with("/mqdefault.jpg")
+        );
+    }
+
+    #[test]
+    fn avatars_are_the_smallest_at_twice_the_display_size() {
+        let l = src(&[
+            ("https://yt3.ggpht.com/a=s48", 48, 48),
+            ("https://yt3.ggpht.com/a=s88", 88, 88),
+            ("https://yt3.ggpht.com/a=s176", 176, 176),
+            ("https://yt3.ggpht.com/a=s900", 900, 900),
+        ]);
+        let a = |w| pick_image(&l, w, false).unwrap();
+        assert_eq!(a(CARD_AVATAR_W), "https://yt3.ggpht.com/a=s88");
+        assert_eq!(a(ROW_AVATAR_W), "https://yt3.ggpht.com/a=s88");
+        assert_eq!(a(BIG_AVATAR_W), "https://yt3.ggpht.com/a=s900");
+        // None big enough: the largest there is.
+        assert_eq!(a(4000), "https://yt3.ggpht.com/a=s900");
+        assert_eq!(
+            pick_image(&src(&[("//yt3.ggpht.com/b", 68, 68)]), 72, false).as_deref(),
+            Some("https://yt3.ggpht.com/b")
+        );
     }
 
     #[test]

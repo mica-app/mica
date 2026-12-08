@@ -110,6 +110,9 @@ fn watch_page_from_next() {
         );
     }
     assert!(w.related.iter().any(|v| v.length.is_some()));
+    // G-5: Up next lists `hqdefault.jpg?sqp=…` at 168×94 and 336×188 (the signed query
+    // crops it to 16:9; the fixture keeps only the path). The 336 px one fits a 168 px cell.
+    assert!(w.related.iter().all(|v| v.thumbnail.is_some()));
 }
 
 #[test]
