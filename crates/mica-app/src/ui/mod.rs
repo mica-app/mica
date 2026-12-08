@@ -200,6 +200,8 @@ pub(crate) struct Views {
     toast: Retained<NSTextField>,
     pub(crate) meter: Retained<NSTextField>,
     browser: Retained<NSButton>,
+    another: Retained<NSButton>,
+    show_log: Retained<NSButton>,
 }
 
 define_class!(
@@ -642,6 +644,15 @@ define_class!(
         #[unsafe(method(showCustomize:))]
         fn show_customize(&self, _s: Option<&AnyObject>) {
             guard(|| crate::customize::toggle(self.mtm()))
+        }
+
+        #[unsafe(method(showLog:))]
+        fn show_log(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                if let Some(i) = side_index("Help") {
+                    self.navigate(Route::Page(i));
+                }
+            })
         }
 
         #[unsafe(method(laterNote:))]
@@ -1181,6 +1192,14 @@ impl Delegate {
         meter.setAccessibilityLabel(Some(ns_string!("Memory used by Mica")));
         let browser = pill_button(mtm, "Open in browser", t, sel!(openInBrowser:), false);
         browser.setHidden(true);
+        let another = pill_button(mtm, "Try another way", t, sel!(laterNote:), true);
+        dim(
+            &another,
+            "Other ways to reach YouTube arrive with playback in the next build",
+        );
+        another.setHidden(true);
+        let show_log = pill_button(mtm, "Show log", t, sel!(showLog:), false);
+        show_log.setHidden(true);
 
         for v in [
             &*top as &NSView,
@@ -1196,6 +1215,8 @@ impl Delegate {
             &toast,
             &meter,
             &browser,
+            &another,
+            &show_log,
         ] {
             root.addSubview(v);
         }
@@ -1228,6 +1249,8 @@ impl Delegate {
             toast,
             meter,
             browser,
+            another,
+            show_log,
         }
     }
 
@@ -1368,18 +1391,23 @@ impl Delegate {
             20.0,
         ));
         v.meter.setFrame(rect(24.0, h - 32.0, SIDEBAR - 48.0, 18.0));
-        v.browser.setFrame(rect(
-            sw + cw / 2.0 + 70.0,
-            TOP_BAR + above + ch / 3.0 + 36.0,
-            150.0,
-            36.0,
-        ));
-        v.retry.setFrame(rect(
-            sw + cw / 2.0 - 60.0,
-            TOP_BAR + above + ch / 3.0 + 36.0,
-            120.0,
-            36.0,
-        ));
+        // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
+        // visible ones centred.
+        let row: Vec<&NSButton> = [&v.another, &v.retry, &v.browser, &v.show_log]
+            .into_iter()
+            .map(|b| &**b)
+            .filter(|b| !b.isHidden())
+            .collect();
+        let widths: Vec<f64> = row
+            .iter()
+            .map(|b| b.attributedTitle().size().width.ceil() + 32.0)
+            .collect();
+        let total = widths.iter().sum::<f64>() + 8.0 * widths.len().saturating_sub(1) as f64;
+        let mut bx = sw + (cw - total) / 2.0;
+        for (b, w) in row.iter().zip(widths) {
+            b.setFrame(rect(bx, TOP_BAR + above + ch / 3.0 + 36.0, w, 36.0));
+            bx += w + 8.0;
+        }
     }
 
     /// The rail shows when the user collapsed the sidebar or the window is 760 pt or
@@ -1538,6 +1566,8 @@ impl Delegate {
         v.grid.reloadData();
         self.close_watch();
         v.browser.setHidden(true);
+        v.another.setHidden(true);
+        v.show_log.setHidden(true);
         crate::channel::clear_head(&v.head);
         self.purge_images();
         v.chip_bar.setHidden(!matches!(route, Route::Home));
@@ -1929,10 +1959,26 @@ impl Delegate {
             }
             _ => "Couldn't load this page. Check your connection.",
         };
+        let blocked = matches!(e, YtError::BotCheck(_));
+        let v = self.views();
+        v.browser.setHidden(!blocked);
+        v.another.setHidden(!blocked);
+        v.show_log.setHidden(false);
         self.show_status(line, true);
-        self.views()
-            .browser
-            .setHidden(!matches!(e, YtError::BotCheck(_)));
+        self.relayout();
+        let entry = mica_store::ErrorEntry {
+            at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64),
+            kind: data::err_kind(e).into(),
+            route: Some(route_kind(&self.ivars().route.borrow()).into()),
+            video_id: match &*self.ivars().route.borrow() {
+                Route::Watch(id) => Some(id.clone()),
+                _ => None,
+            },
+            detail: None,
+        };
+        state::write(move |s| s.log_error(entry));
     }
 
     /// The one line shown when the current screen's grid comes back empty.
@@ -1992,6 +2038,18 @@ fn push_capped(list: &mut Vec<Visit>, r: Visit) {
         list.remove(0);
     }
     list.push(r);
+}
+
+/// A route's kind for the error log (no ids or search text).
+fn route_kind(r: &Route) -> &'static str {
+    match r {
+        Route::Home => "home",
+        Route::Page(_) => "page",
+        Route::Search(_) => "search",
+        Route::Channel(_) => "channel",
+        Route::Watch(_) => "watch",
+        Route::Playlist(_) => "playlist",
+    }
 }
 
 /// The youtube.com page for a route (ids are validated where routes are made).
