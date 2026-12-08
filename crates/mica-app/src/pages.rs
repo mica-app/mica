@@ -1,0 +1,365 @@
+//! Library screens from the store (Subscriptions, History, Watch later, Playlists and a
+//! playlist), the Downloads empty state, Help, and the sidebar memory meter
+//! (docs/ui-build-1.md, plan §4 screens table).
+
+use mica_store::{HistoryRow, PlaylistRow, VideoRow, WATCH_LATER};
+use mica_yt::feed::VideoItem;
+use objc2::{DefinedClass, MainThreadOnly, sel};
+use objc2_app_kit::*;
+use objc2_foundation::NSString;
+
+use crate::state;
+use crate::theme::*;
+use crate::ui::{Delegate, Route, flip, label, pill_button, rect, wrapping};
+
+/// What the grid shows; playlist cards open a playlist, everything else a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GridKind {
+    #[default]
+    Videos,
+    Playlists,
+}
+
+pub(crate) fn item_from_row(v: &VideoRow) -> VideoItem {
+    VideoItem {
+        id: v.id.clone(),
+        title: v.title.clone(),
+        channel: v.channel_title.clone().unwrap_or_default(),
+        channel_id: v.channel_id.clone(),
+        length: v.duration_s.map(clock),
+        views: v.views.clone(),
+        short: v.is_short,
+        ..Default::default()
+    }
+}
+
+fn item_from_history(h: &HistoryRow) -> VideoItem {
+    VideoItem {
+        id: h.video_id.clone(),
+        title: h.title.clone(),
+        channel: h.channel.clone(),
+        published: Some(watched_ago(h.watched_at, now_ms())),
+        ..Default::default()
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// "Watched 3 days ago" from milliseconds since 1970.
+fn watched_ago(at: i64, now: i64) -> String {
+    let mins = (now - at).max(0) / 60_000;
+    let (n, unit) = match mins {
+        0 => return "Watched just now".into(),
+        1..60 => (mins, "minute"),
+        60..1440 => (mins / 60, "hour"),
+        _ => (mins / 1440, "day"),
+    };
+    format!("Watched {n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+fn clock(s: i64) -> String {
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+impl Delegate {
+    /// Sidebar destinations other than Home and Explore. Returns false for the ones
+    /// this module does not build.
+    pub(crate) fn show_library(&self, name: &str) -> bool {
+        match name {
+            "History" => self.load_store("Videos you open appear here.", |s| {
+                Ok(s.history(200)?.iter().map(item_from_history).collect())
+            }),
+            "Watch later" => self.load_playlist(
+                WATCH_LATER.into(),
+                "Save videos from their page to watch them later.",
+            ),
+            "Playlists" => self.load_playlists(),
+            "Subscriptions" => self.load_subscriptions(),
+            "Shorts" => {
+                self.load_grid_with("No Shorts right now.", async {
+                    crate::data::search("#shorts").await.map(|f| {
+                        f.shorts
+                            .into_iter()
+                            .chain(f.videos.into_iter().filter(|v| v.short))
+                            .collect()
+                    })
+                });
+            }
+            "Downloads" => self.show_status(
+                "Downloaded videos appear here. Downloads arrive in a later build.",
+                false,
+            ),
+            "Help" => self.show_help(),
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn load_playlist(&self, id: String, empty: &'static str) {
+        self.load_store(empty, move |s| {
+            Ok(s.playlist_items(&id)?
+                .iter()
+                .map(|(v, _)| item_from_row(v))
+                .collect())
+        });
+    }
+
+    /// Playlist cards: the first video's thumbnail, the title, and the count.
+    fn load_playlists(&self) {
+        let generation = self.ivars().generation.get();
+        self.show_status("Loading…", false);
+        state::with_store(
+            |s| {
+                let lists: Vec<PlaylistRow> = s.playlists()?;
+                let mut out = Vec::new();
+                for p in lists {
+                    let first = s
+                        .playlist_items(&p.id)?
+                        .into_iter()
+                        .next()
+                        .map(|(v, _)| v.id);
+                    out.push((p, first));
+                }
+                Ok(out)
+            },
+            move |d, r| {
+                if generation != d.ivars().generation.get() {
+                    return;
+                }
+                let lists = r.unwrap_or_default();
+                *d.ivars().playlist_ids.borrow_mut() =
+                    lists.iter().map(|(p, _)| p.id.clone()).collect();
+                d.ivars().grid_kind.set(GridKind::Playlists);
+                let items = lists
+                    .into_iter()
+                    .map(|(p, first)| VideoItem {
+                        id: first.unwrap_or_default(),
+                        title: p.title,
+                        channel: format!(
+                            "{} video{}",
+                            p.count,
+                            if p.count == 1 { "" } else { "s" }
+                        ),
+                        ..Default::default()
+                    })
+                    .collect();
+                d.set_empty_line("Your playlists appear here.");
+                d.on_videos(generation, Ok(items));
+            },
+        );
+    }
+
+    /// The latest from every subscribed channel, two at a time like Home.
+    fn load_subscriptions(&self) {
+        let generation = self.ivars().generation.get();
+        state::with_store(
+            |s| s.subscriptions(),
+            move |d, subs| {
+                if generation != d.ivars().generation.get() {
+                    return;
+                }
+                let subs = subs.unwrap_or_default();
+                if subs.is_empty() {
+                    d.show_status("Subscribe to channels to see their new videos here.", false);
+                    return;
+                }
+                d.set_empty_line("You're all caught up.");
+                d.load_home_from(
+                    subs.into_iter()
+                        .map(|c| crate::data::HomeSource::Channel(c.id))
+                        .collect(),
+                );
+            },
+        );
+    }
+
+    /// Fill the grid from the store; `empty` is the one line shown when there is nothing.
+    fn load_store(
+        &self,
+        empty: &'static str,
+        f: impl FnOnce(&mica_store::Store) -> Result<Vec<VideoItem>, mica_store::StoreError>
+        + Send
+        + 'static,
+    ) {
+        let generation = self.ivars().generation.get();
+        self.set_empty_line(empty);
+        self.show_status("Loading…", false);
+        state::with_store(f, move |d, r| match r {
+            Some(items) => d.on_videos(generation, Ok(items)),
+            None => {
+                if generation == d.ivars().generation.get() {
+                    d.show_status("Couldn't read your library. Try again.", true);
+                }
+            }
+        });
+    }
+
+    pub(crate) fn open_playlist_card(&self, i: usize) -> bool {
+        if self.ivars().grid_kind.get() != GridKind::Playlists {
+            return false;
+        }
+        let id = self.ivars().playlist_ids.borrow().get(i).cloned();
+        if let Some(id) = id {
+            self.navigate(Route::Playlist(id));
+        }
+        true
+    }
+
+    /// Help: replay the intro, the keyboard shortcuts, and the local error log.
+    fn show_help(&self) {
+        let mtm = self.mtm();
+        let doc = flip(mtm, Some(pal().bg), 0.0);
+        let mut y = 24.0;
+        let w = 640.0;
+        let mut add = |v: &NSView, h: f64, gap: f64| {
+            v.setFrame(rect(PAD, y, w, h));
+            doc.addSubview(v);
+            y += h + gap;
+        };
+        add(&label(mtm, "Help", 24.0, true, pal().ink), 32.0, 16.0);
+        let replay = pill_button(
+            mtm,
+            "Replay the intro",
+            self.target(),
+            sel!(replayIntro:),
+            false,
+        );
+        replay.setFrame(rect(0.0, 0.0, 180.0, 36.0));
+        add(&replay, 36.0, 28.0);
+        replay.setFrameSize(objc2_foundation::NSSize::new(180.0, 36.0));
+        add(
+            &label(mtm, "Keyboard shortcuts", 20.0, true, pal().ink),
+            28.0,
+            8.0,
+        );
+        for (keys, what) in [
+            ("⌘F", "Search"),
+            ("⌘[  ⌘]", "Back and forward"),
+            ("⌘S", "Show or hide the sidebar"),
+            ("Arrow keys, Return", "Move in a grid and open a video"),
+            ("⌘Q", "Quit"),
+        ] {
+            add(
+                &label(mtm, &format!("{keys}    {what}"), 14.0, false, pal().ink),
+                20.0,
+                6.0,
+            );
+        }
+        add(&flip(mtm, None, 0.0), 0.0, 20.0);
+        add(&label(mtm, "Error log", 20.0, true, pal().ink), 28.0, 8.0);
+        let log = wrapping(mtm, "Loading…", 13.0, false, pal().mute, 0);
+        add(&log, 200.0, 0.0);
+        doc.setFrame(rect(0.0, 0.0, w + 2.0 * PAD, y + 40.0));
+        let v = self.views();
+        v.scroll.setHidden(true);
+        v.watch_scroll.setDocumentView(Some(&doc));
+        v.watch_scroll.setHidden(false);
+        let log = dispatch2::MainThreadBound::new(log, mtm);
+        state::with_store(
+            |s| s.errors(),
+            move |d, r| {
+                let text = match r {
+                    Some(e) if e.is_empty() => "Nothing has gone wrong yet.".to_string(),
+                    Some(e) => e
+                        .iter()
+                        .take(30)
+                        .map(|e| {
+                            let at = watched_ago(e.at, now_ms()).replacen("Watched ", "", 1);
+                            format!("{at}: {}", e.kind)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    None => "The error log could not be read.".into(),
+                };
+                let l = log.get(d.mtm());
+                l.setStringValue(&NSString::from_str(&text));
+            },
+        );
+    }
+
+    // ---- Memory meter (sidebar footer) ----
+
+    /// "Mica is using N MB", refreshed every 5 s while the window is visible (review
+    /// O-10: no wake-ups while hidden), when the setting is on.
+    pub(crate) fn start_memory_meter(&self) {
+        crate::runtime().spawn(async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                crate::on_main(|d| d.update_memory_meter());
+            }
+        });
+        self.update_memory_meter();
+    }
+
+    fn update_memory_meter(&self) {
+        let on = state::get::<mica_core::settings::MemoryMeter>();
+        let v = self.views();
+        let visible = self
+            .ivars()
+            .window
+            .get()
+            .is_some_and(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
+        v.meter.setHidden(!on || self.rail_now());
+        if on && (visible || v.meter.stringValue().length() == 0) {
+            let mb = footprint_bytes().map_or(0, |b| b / (1024 * 1024));
+            v.meter
+                .setStringValue(&NSString::from_str(&format!("Mica is using {mb} MB")));
+        }
+    }
+}
+
+/// The app's physical footprint, the number `footprint` and the RAM gates use.
+pub(crate) fn footprint_bytes() -> Option<u64> {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    // rusage_info_v2: 16-byte uuid, then u64 fields; ri_phys_footprint is the 8th.
+    const RUSAGE_INFO_V2: i32 = 2;
+    let mut buf = [0u64; 32];
+    // SAFETY: the buffer is larger than rusage_info_v2 (19 u64 after the uuid).
+    let r = unsafe { proc_pid_rusage(std::process::id() as i32, RUSAGE_INFO_V2, buf.as_mut_ptr()) };
+    (r == 0).then_some(buf[2 + 7])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn footprint_is_plausible() {
+        let b = footprint_bytes().expect("rusage");
+        assert!(b > 1024 * 1024 && b < 4 * 1024 * 1024 * 1024, "{b}");
+    }
+
+    #[test]
+    fn watched_ago_reads_naturally() {
+        let now = 10 * 86_400_000;
+        assert_eq!(watched_ago(now, now), "Watched just now");
+        assert_eq!(watched_ago(now - 60_000, now), "Watched 1 minute ago");
+        assert_eq!(watched_ago(now - 3 * 3_600_000, now), "Watched 3 hours ago");
+        assert_eq!(watched_ago(now - 2 * 86_400_000, now), "Watched 2 days ago");
+    }
+
+    #[test]
+    fn rows_become_cards() {
+        let v = VideoRow {
+            id: "dQw4w9WgXcQ".into(),
+            title: "t".into(),
+            duration_s: Some(3735),
+            channel_title: Some("c".into()),
+            ..Default::default()
+        };
+        let i = item_from_row(&v);
+        assert_eq!(i.length.as_deref(), Some("1:02:15"));
+        assert_eq!(i.channel, "c");
+    }
+}
