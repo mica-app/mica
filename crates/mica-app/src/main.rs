@@ -136,7 +136,6 @@ fn main() {
     quiet_panics();
     let app = autoreleasepool(|_| {
         fonts::register();
-        state::init();
         let app = NSApplication::sharedApplication(mtm);
         let delegate = ui::Delegate::new(mtm);
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));

@@ -12,10 +12,9 @@ use crate::ui::Delegate;
 
 static HTTP: OnceLock<Option<Http>> = OnceLock::new();
 
-/// Point the network policy at the settings (the store and settings themselves are
-/// opened by `startup`).
-pub fn init() {
-    if let Some(h) = http() {
+/// Re-read the opt-in hosts after a settings change (only if the client exists).
+pub fn follow_settings() {
+    if let Some(Some(h)) = HTTP.get() {
         h.policy().follow(settings());
     }
 }
@@ -28,13 +27,16 @@ pub fn get<S: Setting>() -> S::Value {
     settings().get::<S>()
 }
 
-/// The network client for everything outside mica-yt (online search suggestions);
-/// its host policy follows the settings.
+/// The network client for everything outside mica-yt (online search suggestions),
+/// made on first use so it costs nothing until then; its host policy follows the
+/// settings.
 pub fn http() -> Option<&'static Http> {
     HTTP.get_or_init(|| {
-        Http::new()
+        let h = Http::new()
             .inspect_err(|_| eprintln!("mica: network client did not start"))
-            .ok()
+            .ok()?;
+        h.policy().follow(settings());
+        Some(h)
     })
     .as_ref()
 }

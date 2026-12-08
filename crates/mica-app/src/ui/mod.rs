@@ -659,9 +659,7 @@ impl Delegate {
     }
 
     fn on_setting(&self, key: &str) {
-        if let Some(h) = state::http() {
-            h.policy().follow(state::settings());
-        }
+        state::follow_settings();
         match key {
             "theme" | "appearance" | "accent" | "*" => self.rebuild(),
             "density" | "videos_per_row" => {
