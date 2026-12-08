@@ -1,10 +1,14 @@
 //! Parsers for WEB `browse`, `search` and `next` responses: video lists, the watch page,
 //! comments and channel pages. YouTube mixes old renderers (`videoRenderer`) and new view
 //! models (`lockupViewModel`, `shortsLockupViewModel`, comment entity payloads) in the same
-//! responses, so every list is collected by walking the tree for any known item shape.
+//! responses, so item lists are collected by walking the tree for any known item shape;
+//! continuation tokens are read by position (the last item of a list).
 
+use crate::innertube::image_url_allowed;
+use reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct VideoItem {
@@ -115,14 +119,83 @@ pub struct ChannelPage {
     pub feed: Feed,
 }
 
-/// `simpleText`, `runs` or view-model `content` text.
-fn text(p: &Value) -> Option<String> {
+/// A YouTube video id: exactly 11 characters of `[A-Za-z0-9_-]`. Ids end up in URLs.
+fn video_id(s: &str) -> Option<&str> {
+    (s.len() == 11 && s.bytes().all(is_id_byte)).then_some(s)
+}
+
+/// A channel id: `UC` plus 22 id characters.
+fn channel_id(s: &str) -> Option<&str> {
+    (s.len() == 24 && s.starts_with("UC") && s.bytes().all(is_id_byte)).then_some(s)
+}
+
+fn is_id_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+const TITLE_MAX: usize = 300;
+const NAME_MAX: usize = 100;
+const COMMENT_MAX: usize = 5000;
+const DESCRIPTION_MAX: usize = 10_000;
+
+/// Untrusted text made safe for the UI: no control characters, no bidi overrides or
+/// invisible spacers (zero-width joiners stay: emoji sequences and Persian need them),
+/// at most `max` characters. `multiline` keeps newlines; otherwise all whitespace runs
+/// collapse to one space.
+fn clean(s: &str, max: usize, multiline: bool) -> String {
+    let mut out = String::new();
+    let (mut n, mut gap) = (0, false);
+    for c in s.chars() {
+        if n >= max {
+            break;
+        }
+        if c == '\n' && multiline {
+            out.push('\n');
+            n += 1;
+            gap = false;
+        } else if c.is_whitespace() {
+            gap = gap || out.chars().next_back().is_some_and(|l| l != '\n');
+        } else if !c.is_control()
+            && !matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+        {
+            if n + usize::from(gap) >= max {
+                break;
+            }
+            if gap {
+                out.push(' ');
+                n += 1;
+                gap = false;
+            }
+            out.push(c);
+            n += 1;
+        }
+    }
+    out
+}
+
+/// `simpleText`, `runs` or view-model `content`, before cleaning.
+fn raw_text(p: &Value) -> Option<String> {
     if let Some(s) = p["simpleText"].as_str().or_else(|| p["content"].as_str()) {
         return Some(s.into());
     }
     let runs = p["runs"].as_array()?;
     let s: String = runs.iter().filter_map(|x| x["text"].as_str()).collect();
     (!s.is_empty()).then_some(s)
+}
+
+/// One-line text of at most `max` characters.
+fn text_max(p: &Value, max: usize) -> Option<String> {
+    Some(clean(&raw_text(p)?, max, false)).filter(|s| !s.is_empty())
+}
+
+/// One-line text, title length.
+fn text(p: &Value) -> Option<String> {
+    text_max(p, TITLE_MAX)
+}
+
+/// Multi-line text (descriptions).
+fn block(p: &Value, max: usize) -> Option<String> {
+    Some(clean(&raw_text(p)?, max, true)).filter(|s| !s.is_empty())
 }
 
 // Wanted image widths in device pixels: the display width from DESIGN.md × 2 (Retina).
@@ -145,18 +218,28 @@ const BANNER_W: u64 = 2048;
 /// else the largest. With `wide`, only 16:9 images count (4:3 `hqdefault`/`sddefault`
 /// carry letterbox bars).
 fn pick_image(list: &Value, want: u64, wide: bool) -> Option<String> {
-    let w = |t: &Value| t["width"].as_u64().unwrap_or(0);
-    let h = |t: &Value| t["height"].as_u64().unwrap_or(0);
-    let ok = |t: &&Value| {
-        t["url"].is_string() && (!wide || (w(t) > 0 && (w(t) * 9).abs_diff(h(t) * 16) <= w(t) / 2))
-    };
-    let a: Vec<&Value> = list.as_array()?.iter().filter(ok).collect();
-    a.iter()
-        .filter(|t| w(t) >= want)
-        .min_by_key(|t| w(t))
-        .or_else(|| a.iter().max_by_key(|t| w(t)))
-        .and_then(|t| t["url"].as_str())
-        .map(absolute)
+    // One pass: the smallest image that covers `want`, and the largest as the fallback.
+    let mut covering: Option<(u64, String)> = None;
+    let mut largest: Option<(u64, String)> = None;
+    for t in list.as_array()? {
+        let w = t["width"].as_u64().unwrap_or(0);
+        let h = t["height"].as_u64().unwrap_or(0);
+        let sixteen_nine =
+            w > 0 && (u128::from(w) * 9).abs_diff(u128::from(h) * 16) <= u128::from(w / 2);
+        if wide && !sixteen_nine {
+            continue;
+        }
+        let Some(url) = t["url"].as_str().and_then(absolute) else {
+            continue;
+        };
+        if w >= want && covering.as_ref().is_none_or(|(cw, _)| w < *cw) {
+            covering = Some((w, url.clone()));
+        }
+        if largest.as_ref().is_none_or(|(lw, _)| w > *lw) {
+            largest = Some((w, url));
+        }
+    }
+    covering.or(largest).map(|(_, url)| url)
 }
 
 /// A 16:9 card thumbnail for a cell `want` px wide. Cells up to 320 px get `mqdefault`
@@ -170,15 +253,19 @@ fn card_thumb(list: &Value, id: &str, want: u64) -> Option<String> {
     pick_image(list, want, true).or_else(mq)
 }
 
-/// Avatars come as `//yt3.ggpht.com/...` in some renderers.
-fn absolute(u: &str) -> String {
-    match u.strip_prefix("//") {
+/// An image URL on an image host, else `None`. Avatars come as `//yt3.ggpht.com/...` in
+/// some renderers.
+fn absolute(u: &str) -> Option<String> {
+    let u = match u.strip_prefix("//") {
         Some(r) => format!("https://{r}"),
         None => u.into(),
-    }
+    };
+    image_url_allowed(&Url::parse(&u).ok()?).then_some(u)
 }
 
-/// First value of `key` anywhere under `v` (depth-first, document order).
+/// First value of `key` anywhere under `v`: depth-first, array elements in order, object
+/// keys alphabetically (`serde_json` maps are sorted, so this is deterministic but not the
+/// order of the response text).
 fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     match v {
         Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|x| find(x, key))),
@@ -187,13 +274,13 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
-/// First channel id (`UC…`) of a `browseEndpoint` under `v`.
+/// First channel id (`UC…`) of a `browseEndpoint` under `v`, in the order of [`find`].
 fn channel_id_in(v: &Value) -> Option<String> {
     match v {
         Value::Object(m) => m
             .get("browseEndpoint")
             .and_then(|b| b["browseId"].as_str())
-            .filter(|id| id.starts_with("UC"))
+            .and_then(channel_id)
             .map(Into::into)
             .or_else(|| m.values().find_map(channel_id_in)),
         Value::Array(a) => a.iter().find_map(channel_id_in),
@@ -201,12 +288,19 @@ fn channel_id_in(v: &Value) -> Option<String> {
     }
 }
 
+/// "1.6B views", "1 view", "12 watching" or "No views": a count, then the unit.
 fn is_views(s: &str) -> bool {
-    s.contains("view") || s.contains("watching") || s == "No views"
+    s == "No views"
+        || (s.starts_with(|c: char| c.is_ascii_digit())
+            && (s.ends_with(" views") || s.ends_with(" view") || is_watching(s)))
+}
+
+fn is_watching(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_digit()) && s.ends_with(" watching")
 }
 
 fn is_age(s: &str) -> bool {
-    s.contains(" ago") || s.starts_with("Streamed") || s.starts_with("Premiere")
+    s.ends_with(" ago") || s.starts_with("Streamed") || s.starts_with("Premiere")
 }
 
 fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
@@ -238,7 +332,7 @@ fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
     VideoItem {
         id: id.into(),
         title: text(&r["title"]).unwrap_or_default(),
-        channel: text(byline).unwrap_or_default(),
+        channel: text_max(byline, NAME_MAX).unwrap_or_default(),
         channel_id: channel_id_in(byline),
         avatar: pick_image(
             &r["channelThumbnailSupportedRenderers"]["channelThumbnailWithLinkRenderer"]
@@ -264,7 +358,7 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
     if l["contentType"] != "LOCKUP_CONTENT_TYPE_VIDEO" {
         return None;
     }
-    let id = l["contentId"].as_str()?;
+    let id = video_id(l["contentId"].as_str()?)?;
     let md = &l["metadata"]["lockupMetadataViewModel"];
     let parts: Vec<String> = md["metadata"]["contentMetadataViewModel"]["metadataRows"]
         .as_array()
@@ -278,9 +372,9 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
             let label = p["accessibilityLabel"].as_str().unwrap_or("");
             Some(if is_views(&t) {
                 t
-            } else if label.contains("watching") {
+            } else if label.ends_with(" watching") {
                 format!("{t} watching")
-            } else if label.contains("view") {
+            } else if label.ends_with(" views") || label.ends_with(" view") {
                 format!("{t} views")
             } else {
                 t
@@ -289,8 +383,8 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
         .collect();
     let badge = find(&l["contentImage"], "thumbnailBadgeViewModel")
         .and_then(|b| b["text"].as_str())
-        .map(String::from);
-    let live = badge.as_deref() == Some("LIVE") || parts.iter().any(|p| p.contains("watching"));
+        .map(|b| clean(b, NAME_MAX, false));
+    let live = badge.as_deref() == Some("LIVE") || parts.iter().any(|p| is_watching(p));
     let avatar = find(&md["image"], "avatarViewModel")
         .and_then(|a| pick_image(&a["image"]["sources"], CARD_AVATAR_W, false));
     Some(VideoItem {
@@ -299,7 +393,7 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
         channel: parts
             .iter()
             .find(|p| !is_views(p) && !is_age(p))
-            .cloned()
+            .map(|p| clean(p, NAME_MAX, false))
             .unwrap_or_default(),
         channel_id: channel_id_in(&md["metadata"]).or_else(|| channel_id_in(&md["image"])),
         avatar,
@@ -319,7 +413,12 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
 fn short_lockup(s: &Value) -> Option<VideoItem> {
     let id = find(s, "reelWatchEndpoint")
         .and_then(|r| r["videoId"].as_str())
-        .or_else(|| s["entityId"].as_str()?.rsplit('-').next())?;
+        .or_else(|| {
+            // The entity id ends with the video id, which may itself contain '-'.
+            let e = s["entityId"].as_str()?;
+            e.get(e.len().checked_sub(11)?..)
+        })?;
+    let id = video_id(id)?;
     Some(VideoItem {
         id: id.into(),
         title: text(&s["overlayMetadata"]["primaryText"]).unwrap_or_default(),
@@ -338,7 +437,7 @@ fn short_lockup(s: &Value) -> Option<VideoItem> {
 
 fn reel_item(r: &Value) -> Option<VideoItem> {
     Some(VideoItem {
-        id: r["videoId"].as_str()?.into(),
+        id: video_id(r["videoId"].as_str()?)?.into(),
         title: text(&r["headline"]).unwrap_or_default(),
         views: text(&r["viewCountText"]),
         thumbnail: pick_image(&r["thumbnail"]["thumbnails"], SHORT_THUMB_W, false),
@@ -357,12 +456,12 @@ fn channel_renderer(r: &Value) -> Option<ChannelItem> {
         (s, _) => (None, s),
     };
     Some(ChannelItem {
-        id: r["channelId"].as_str()?.into(),
+        id: channel_id(r["channelId"].as_str()?)?.into(),
         title: text(&r["title"]).unwrap_or_default(),
         avatar: pick_image(&r["thumbnail"]["thumbnails"], BIG_AVATAR_W, false),
         handle,
         subscribers,
-        description: text(&r["descriptionSnippet"]),
+        description: block(&r["descriptionSnippet"], DESCRIPTION_MAX),
     })
 }
 
@@ -371,6 +470,12 @@ fn token_of(c: &Value) -> Option<String> {
         .and_then(|c| c["token"].as_str())
         .or_else(|| c["continuationEndpoint"]["continuationCommand"]["token"].as_str())
         .map(Into::into)
+}
+
+/// The next-page token of a list: its last item, when that is a `continuationItemRenderer`.
+/// Selecting by position (not by object key order) keeps nested lists from clobbering it.
+fn list_continuation(a: &[Value]) -> Option<String> {
+    token_of(a.last()?.get("continuationItemRenderer")?)
 }
 
 /// Collect every known item under `v` into a feed. Comment threads and end screens are
@@ -383,9 +488,17 @@ pub fn parse_feed(v: &Value) -> Feed {
 pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
     let mut f = Feed::default();
     collect(v, &mut f, thumb_w);
-    let mut seen = std::collections::HashSet::new();
-    f.videos.retain(|x| seen.insert(x.id.clone()));
-    f.shorts.retain(|x| seen.insert(x.id.clone()));
+    // First occurrence wins, across videos then shorts; ids are looked up, not cloned.
+    let mut seen = HashSet::new();
+    let keep: Vec<bool> = f
+        .videos
+        .iter()
+        .chain(&f.shorts)
+        .map(|x| seen.insert(x.id.as_str()))
+        .collect();
+    let mut keep = keep.into_iter();
+    f.videos.retain(|_| keep.next().unwrap_or(false));
+    f.shorts.retain(|_| keep.next().unwrap_or(false));
     f
 }
 
@@ -398,7 +511,7 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                     | "compactVideoRenderer"
                     | "gridVideoRenderer"
                     | "playlistVideoRenderer" => {
-                        if let Some(id) = x["videoId"].as_str() {
+                        if let Some(id) = x["videoId"].as_str().and_then(video_id) {
                             let item = video_renderer(x, id, want);
                             if item.short {
                                 f.shorts.push(item);
@@ -411,12 +524,8 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                     "shortsLockupViewModel" => f.shorts.extend(short_lockup(x)),
                     "reelItemRenderer" => f.shorts.extend(reel_item(x)),
                     "channelRenderer" => f.channels.extend(channel_renderer(x)),
-                    "continuationItemRenderer" => {
-                        if let Some(t) = token_of(x) {
-                            f.continuation = Some(t);
-                        }
-                    }
                     "commentThreadRenderer"
+                    | "continuationItemRenderer"
                     | "endScreenVideoRenderer"
                     | "playerOverlays"
                     | "frameworkUpdates"
@@ -425,7 +534,12 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                 }
             }
         }
-        Value::Array(a) => a.iter().for_each(|x| collect(x, f, want)),
+        Value::Array(a) => {
+            a.iter().for_each(|x| collect(x, f, want));
+            if let Some(t) = list_continuation(a) {
+                f.continuation = Some(t);
+            }
+        }
         _ => {}
     }
 }
@@ -470,7 +584,10 @@ pub fn parse_chapters(desc: &str) -> Vec<Chapter> {
         if title.is_empty() || out.last().is_some_and(|c| t <= c.start) {
             continue;
         }
-        out.push(Chapter { start: t, title });
+        out.push(Chapter {
+            start: t,
+            title: clean(&title, TITLE_MAX, false),
+        });
     }
     if out.len() < 2 || out[0].start != 0 {
         return vec![];
@@ -484,14 +601,14 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
     let primary = find(&results["results"], "videoPrimaryInfoRenderer").unwrap_or(&Value::Null);
     let secondary = find(&results["results"], "videoSecondaryInfoRenderer").unwrap_or(&Value::Null);
     let owner = &secondary["owner"]["videoOwnerRenderer"];
-    let description = text(&secondary["attributedDescription"])
-        .or_else(|| text(&secondary["description"]))
+    let description = block(&secondary["attributedDescription"], DESCRIPTION_MAX)
+        .or_else(|| block(&secondary["description"], DESCRIPTION_MAX))
         .unwrap_or_default();
     let likes = find(primary, "likeButtonViewModel")
         .and_then(|l| find(l, "buttonViewModel"))
         .and_then(|b| b["title"].as_str())
         .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
-        .map(String::from);
+        .map(|l| clean(l, NAME_MAX, false));
     let comments_token = find_section(&results["results"], "comment-item-section")
         .and_then(|s| token_of(&s["contents"][0]["continuationItemRenderer"]));
     let related = parse_feed_for(&results["secondaryResults"], UP_NEXT_THUMB_W);
@@ -502,7 +619,7 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
         views: text(&vc["viewCount"]).or_else(|| text(&vc["shortViewCount"])),
         published: text(&primary["relativeDateText"]),
         date: text(&primary["dateText"]),
-        channel: text(&owner["title"]).unwrap_or_default(),
+        channel: text_max(&owner["title"], NAME_MAX).unwrap_or_default(),
         channel_id: channel_id_in(&owner["title"]).or_else(|| channel_id_in(owner)),
         avatar: pick_image(&owner["thumbnail"]["thumbnails"], ROW_AVATAR_W, false),
         subscribers: text(&owner["subscriberCountText"]),
@@ -515,6 +632,7 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
     }
 }
 
+/// First `itemSectionRenderer` with this `sectionIdentifier`, in the order of [`find`].
 fn find_section<'a>(v: &'a Value, ident: &str) -> Option<&'a Value> {
     match v {
         Value::Object(m) => {
@@ -530,54 +648,79 @@ fn find_section<'a>(v: &'a Value, ident: &str) -> Option<&'a Value> {
     }
 }
 
-/// One page of comments from a `next` continuation response.
+/// One page of comments from a `next` continuation response, in thread order. Payloads
+/// that no thread names (reply pages) follow in the order of the mutations.
 pub fn parse_comments(v: &Value) -> CommentPage {
     let mut page = CommentPage::default();
-    // Thread renderers carry the reply tokens; the text lives in entity payloads.
-    let mut replies = std::collections::HashMap::new();
     let mut threads = vec![];
     walk_comments(v, &mut threads, &mut page);
-    for t in threads {
-        let cvm = &t["commentViewModel"]["commentViewModel"];
-        if let Some(id) = cvm["commentId"].as_str() {
-            replies.insert(
-                id.to_string(),
-                token_of(&t["replies"]["commentRepliesRenderer"]),
-            );
-        }
-    }
     let muts = v["frameworkUpdates"]["entityBatchUpdate"]["mutations"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    for m in muts {
-        let p = &m["payload"]["commentEntityPayload"];
-        let Some(id) = p["properties"]["commentId"].as_str() else {
+    let payloads: HashMap<&str, &Value> = muts
+        .iter()
+        .filter_map(|m| {
+            let p = &m["payload"]["commentEntityPayload"];
+            Some((p["properties"]["commentId"].as_str()?, p))
+        })
+        .collect();
+    // Thread renderers carry the reply tokens and the order; the text lives in payloads.
+    let mut order: Vec<(&str, Option<String>)> = threads
+        .iter()
+        .filter_map(|t| {
+            let id = t["commentViewModel"]["commentViewModel"]["commentId"].as_str()?;
+            Some((id, token_of(&t["replies"]["commentRepliesRenderer"])))
+        })
+        .collect();
+    let in_threads: HashSet<&str> = order.iter().map(|(id, _)| *id).collect();
+    order.extend(
+        muts.iter()
+            .filter_map(|m| {
+                m["payload"]["commentEntityPayload"]["properties"]["commentId"].as_str()
+            })
+            .filter(|id| !in_threads.contains(id))
+            .map(|id| (id, None)),
+    );
+    let mut seen = HashSet::new();
+    for (id, replies_token) in order {
+        let Some(p) = payloads.get(id).filter(|_| seen.insert(id)) else {
             continue;
         };
         let tb = &p["toolbar"];
         page.comments.push(Comment {
             id: id.into(),
-            author: p["author"]["displayName"].as_str().unwrap_or("").into(),
-            author_id: p["author"]["channelId"].as_str().map(Into::into),
-            avatar: p["author"]["avatarThumbnailUrl"].as_str().map(absolute),
-            text: p["properties"]["content"]["content"]
+            author: clean(
+                p["author"]["displayName"].as_str().unwrap_or(""),
+                NAME_MAX,
+                false,
+            ),
+            author_id: p["author"]["channelId"]
                 .as_str()
-                .unwrap_or("")
-                .into(),
-            published: p["properties"]["publishedTime"]
+                .and_then(channel_id)
+                .map(Into::into),
+            avatar: p["author"]["avatarThumbnailUrl"]
                 .as_str()
-                .unwrap_or("")
-                .into(),
+                .and_then(absolute),
+            text: clean(
+                p["properties"]["content"]["content"].as_str().unwrap_or(""),
+                COMMENT_MAX,
+                true,
+            ),
+            published: clean(
+                p["properties"]["publishedTime"].as_str().unwrap_or(""),
+                NAME_MAX,
+                false,
+            ),
             likes: tb["likeCountNotliked"]
                 .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().into()),
+                .map(|s| clean(s, NAME_MAX, false))
+                .filter(|s| !s.is_empty()),
             reply_count: tb["replyCount"]
                 .as_str()
-                .filter(|s| !s.is_empty() && *s != "0")
-                .map(Into::into),
-            replies_token: replies.get(id).cloned().flatten(),
+                .map(|s| clean(s, NAME_MAX, false))
+                .filter(|s| !s.is_empty() && s != "0"),
+            replies_token,
             hearted: tb["heartState"] == "TOOLBAR_HEART_STATE_HEARTED",
         });
     }
@@ -602,17 +745,17 @@ fn walk_comments<'a>(v: &'a Value, threads: &mut Vec<&'a Value>, page: &mut Comm
                             }
                         }
                     }
-                    "continuationItemRenderer" => {
-                        if let Some(t) = token_of(x) {
-                            page.continuation = Some(t);
-                        }
-                    }
-                    "frameworkUpdates" => {}
+                    "continuationItemRenderer" | "frameworkUpdates" => {}
                     _ => walk_comments(x, threads, page),
                 }
             }
         }
-        Value::Array(a) => a.iter().for_each(|x| walk_comments(x, threads, page)),
+        Value::Array(a) => {
+            a.iter().for_each(|x| walk_comments(x, threads, page));
+            if let Some(t) = list_continuation(a) {
+                page.continuation = Some(t);
+            }
+        }
         _ => {}
     }
 }
@@ -629,36 +772,44 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
         .filter_map(|p| text(&p["text"]))
         .collect();
     let c4 = &v["header"]["c4TabbedHeaderRenderer"];
-    let tabs = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
+    let tab_list = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let tabs = tab_list
+        .iter()
         .filter_map(|t| {
             let r = &t["tabRenderer"];
             Some(ChannelTab {
-                title: r["title"].as_str()?.into(),
+                title: clean(r["title"].as_str()?, NAME_MAX, false),
                 params: r["endpoint"]["browseEndpoint"]["params"].as_str()?.into(),
             })
         })
         .collect();
     // Only the selected tab's content: other tabs are empty placeholders.
-    let selected = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
-        .as_array()
-        .and_then(|a| a.iter().find(|t| t["tabRenderer"]["selected"] == true))
-        .unwrap_or(&Value::Null);
-    let mut feed = parse_feed(selected);
-    // Continuation pages arrive as `onResponseReceivedActions`.
-    if selected.is_null() {
-        feed = parse_feed(&v["onResponseReceivedActions"]);
-    }
+    let feed = match tab_list
+        .iter()
+        .find(|t| t["tabRenderer"]["selected"] == true)
+    {
+        Some(selected) => parse_feed(selected),
+        // Continuation pages arrive as `onResponseReceivedActions`.
+        None => parse_feed(&v["onResponseReceivedActions"]),
+    };
     ChannelPage {
-        id: meta["externalId"].as_str().unwrap_or(id).into(),
+        id: meta["externalId"]
+            .as_str()
+            .and_then(channel_id)
+            .unwrap_or(id)
+            .into(),
         title: meta["title"]
             .as_str()
-            .map(Into::into)
-            .or_else(|| text(&ph["title"]["dynamicTextViewModel"]["text"]))
+            .map(|t| clean(t, NAME_MAX, false))
+            .or_else(|| text_max(&ph["title"]["dynamicTextViewModel"]["text"], NAME_MAX))
             .unwrap_or_default(),
-        handle: parts.iter().find(|p| p.starts_with('@')).cloned(),
+        handle: parts
+            .iter()
+            .find(|p| p.starts_with('@'))
+            .map(|h| clean(h, NAME_MAX, false)),
         avatar: pick_image(&meta["avatar"]["thumbnails"], BIG_AVATAR_W, false)
             .or_else(|| pick_image(&c4["avatar"]["thumbnails"], BIG_AVATAR_W, false)),
         banner: find(&ph["banner"], "sources")
@@ -670,7 +821,11 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
             .cloned()
             .or_else(|| text(&c4["subscriberCountText"])),
         video_count: parts.iter().find(|p| p.contains("video")).cloned(),
-        description: meta["description"].as_str().unwrap_or("").into(),
+        description: clean(
+            meta["description"].as_str().unwrap_or(""),
+            DESCRIPTION_MAX,
+            true,
+        ),
         tabs,
         feed,
     }
@@ -679,6 +834,218 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_are_validated() {
+        assert_eq!(video_id("abc-_12345A"), Some("abc-_12345A"));
+        assert_eq!(video_id("abcdefghij"), None);
+        assert_eq!(video_id("x/../y?z"), None);
+        assert_eq!(video_id("abcdefghi\u{e9}k"), None);
+        assert!(channel_id("UCuAXFkgsw1L7xaCfnd5JJOw").is_some());
+        assert_eq!(channel_id("UCshort"), None);
+        assert_eq!(channel_id("XXuAXFkgsw1L7xaCfnd5JJOw"), None);
+    }
+
+    #[test]
+    fn items_with_invalid_ids_are_dropped() {
+        let bad = "x/../y?z";
+        let v = serde_json::json!([
+            {"videoRenderer": {"videoId": bad, "title": {"simpleText": "t"}}},
+            {"videoRenderer": {"videoId": "ab-_cdefgh1", "title": {"simpleText": "ok"}}},
+            {"lockupViewModel": {"contentType": "LOCKUP_CONTENT_TYPE_VIDEO", "contentId": "short"}},
+            {"shortsLockupViewModel": {"entityId": format!("shorts-shelf-item-{bad}")}},
+            {"reelItemRenderer": {"videoId": bad}},
+            {"channelRenderer": {"channelId": "UC/x"}},
+        ]);
+        let f = parse_feed(&v);
+        assert_eq!(f.videos.len(), 1);
+        assert_eq!(f.videos[0].id, "ab-_cdefgh1");
+        assert!(f.shorts.is_empty() && f.channels.is_empty());
+    }
+
+    #[test]
+    fn huge_image_sizes_do_not_overflow() {
+        let l = src(&[(
+            "https://i.ytimg.com/vi/abcdefghijk/a.jpg",
+            u64::MAX,
+            u64::MAX,
+        )]);
+        assert_eq!(pick_image(&l, 720, true), None);
+        assert!(pick_image(&l, 720, false).is_some());
+    }
+
+    fn lockup_with(parts: &[(&str, &str)]) -> VideoItem {
+        let parts: Vec<Value> = parts
+            .iter()
+            .map(|(t, l)| serde_json::json!({"text": {"content": t}, "accessibilityLabel": l}))
+            .collect();
+        let l = serde_json::json!({
+            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+            "contentId": "abcdefghijk",
+            "metadata": {"lockupMetadataViewModel": {
+                "title": {"content": "t"},
+                "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": parts}]}}
+            }}
+        });
+        lockup(&l, GRID_THUMB_W).unwrap()
+    }
+
+    #[test]
+    fn channel_names_with_view_in_them_are_not_view_counts() {
+        for name in ["Interview Club", "Reviews Daily", "Previews"] {
+            let v = lockup_with(&[(name, ""), ("1.6B views", ""), ("3 days ago", "")]);
+            assert_eq!(v.channel, name);
+            assert_eq!(v.views.as_deref(), Some("1.6B views"));
+            assert_eq!(v.published.as_deref(), Some("3 days ago"));
+        }
+        let v = lockup_with(&[
+            ("Interview Club", ""),
+            ("No views", ""),
+            ("Streamed 2 hours ago", ""),
+        ]);
+        assert_eq!(v.views.as_deref(), Some("No views"));
+        assert_eq!(v.published.as_deref(), Some("Streamed 2 hours ago"));
+        let v = lockup_with(&[("Chan", ""), ("12 watching", "")]);
+        assert_eq!(v.views.as_deref(), Some("12 watching"));
+        assert!(v.live);
+        // Compact label: a bare count is named from the accessibility label.
+        let v = lockup_with(&[("Chan", ""), ("1.6B", "1.6 billion views")]);
+        assert_eq!(v.views.as_deref(), Some("1.6B views"));
+        // "Watching Party" is a channel, not a live count.
+        assert!(!lockup_with(&[("Watching Party", "")]).live);
+    }
+
+    #[test]
+    fn short_entity_id_keeps_hyphens_in_the_video_id() {
+        let s = serde_json::json!({"entityId": "shorts-shelf-item--ab-cd_ef-g"});
+        assert_eq!(short_lockup(&s).unwrap().id, "-ab-cd_ef-g");
+        let s = serde_json::json!({"entityId": "x-short"});
+        assert!(short_lockup(&s).is_none());
+    }
+
+    fn cont(t: &str) -> Value {
+        serde_json::json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": t}}}})
+    }
+
+    #[test]
+    fn feed_continuation_is_the_last_item_of_the_list() {
+        // "a" sorts before "z" in a sorted map: neither key order may decide.
+        let v = serde_json::json!({
+            "a": [{"x": 1}, cont("TOKEN_next")],
+            "z": {"nested": [cont("TOKEN_inner"), {"x": 2}]},
+        });
+        assert_eq!(parse_feed(&v).continuation.as_deref(), Some("TOKEN_next"));
+        let v = serde_json::json!({"z": [cont("TOKEN_z")], "a": [cont("TOKEN_a")]});
+        // Two lists in distinct keys: the later list in traversal order wins, deterministically.
+        assert_eq!(parse_feed(&v).continuation.as_deref(), Some("TOKEN_z"));
+    }
+
+    #[test]
+    fn comments_follow_thread_order_not_mutation_order() {
+        let thread = |id: &str| serde_json::json!({"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {"commentId": id}}}});
+        let mutation = |id: &str, text: &str| {
+            serde_json::json!({"payload": {"commentEntityPayload": {
+                "properties": {"commentId": id, "content": {"content": text}}}}})
+        };
+        let v = serde_json::json!({
+            "onResponseReceivedEndpoints": [{"reloadContinuationItemsCommand": {"continuationItems": [
+                thread("c1"), thread("c2"), thread("c3"), cont("TOKEN_more"),
+            ]}}],
+            "frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+                mutation("c3", "third"), mutation("c1", "first"), mutation("c2", "second"),
+                mutation("c3", "dup"), mutation("r1", "reply"),
+            ]}},
+        });
+        let p = parse_comments(&v);
+        let got: Vec<(&str, &str)> = p
+            .comments
+            .iter()
+            .map(|c| (c.id.as_str(), c.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("c1", "first"),
+                ("c2", "second"),
+                ("c3", "dup"),
+                ("r1", "reply")
+            ]
+        );
+        assert_eq!(p.continuation.as_deref(), Some("TOKEN_more"));
+    }
+
+    #[test]
+    fn images_on_other_hosts_are_dropped() {
+        let l = src(&[("https://www.youtube.com/a.jpg", 100, 100)]);
+        assert_eq!(pick_image(&l, 72, false), None);
+        let l = src(&[
+            ("https://i.ytimg.com:99/a.jpg", 100, 100),
+            ("//yt3.googleusercontent.com/b", 50, 50),
+        ]);
+        assert_eq!(
+            pick_image(&l, 72, false),
+            Some("https://yt3.googleusercontent.com/b".into())
+        );
+    }
+
+    #[test]
+    fn untrusted_text_is_cleaned() {
+        // Bidi override and zero-width space are dropped; a joiner emoji and an accent stay.
+        assert_eq!(
+            clean("a\u{202E}b\u{200B}c\u{FEFF}\u{0007}d", 99, false),
+            "abcd"
+        );
+        assert_eq!(
+            clean(
+                "Caf\u{e9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F3A5}",
+                99,
+                false
+            ),
+            "Caf\u{e9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F3A5}"
+        );
+        assert_eq!(
+            clean("  one\n\ttwo \r\n three  ", 99, false),
+            "one two three"
+        );
+        assert_eq!(clean("a  b\r\n\nc\u{0}", 99, true), "a b\n\nc");
+        // Truncated on a character boundary, counting characters not bytes.
+        assert_eq!(clean("\u{e9}\u{e9}\u{e9}", 2, false), "\u{e9}\u{e9}");
+        assert_eq!(clean("a b c", 3, false), "a b");
+        let big = "x".repeat(1_000_000);
+        assert_eq!(clean(&big, TITLE_MAX, false).chars().count(), 300);
+    }
+
+    #[test]
+    fn parsed_fields_are_cleaned_and_capped() {
+        let v = serde_json::json!({"videoRenderer": {
+            "videoId": "abcdefghijk",
+            "title": {"runs": [{"text": "Evil\u{202E}gnp.exe\nline two "}]},
+            "ownerText": {"simpleText": "c".repeat(1000)},
+        }});
+        let f = parse_feed(&v);
+        assert_eq!(f.videos[0].title, "Evilgnp.exe line two");
+        assert_eq!(f.videos[0].channel.chars().count(), 100);
+        let c = serde_json::json!({"frameworkUpdates": {"entityBatchUpdate": {"mutations": [{"payload": {"commentEntityPayload": {
+            "properties": {"commentId": "c1", "content": {"content": format!("hi\u{202E}\n{}", "y".repeat(9000))}},
+            "author": {"displayName": "@a\u{200B}b\n"},
+        }}}]}}});
+        let p = parse_comments(&c);
+        assert_eq!(p.comments[0].author, "@ab");
+        assert!(p.comments[0].text.starts_with("hi\ny"));
+        assert_eq!(p.comments[0].text.chars().count(), COMMENT_MAX);
+    }
+
+    #[test]
+    fn duplicate_ids_keep_the_first_item() {
+        let item = |id: &str, t: &str| serde_json::json!({"videoRenderer": {"videoId": id, "title": {"simpleText": t}}});
+        let v = serde_json::json!([item("aaaaaaaaaaa", "one"), item("bbbbbbbbbbb", "two"), item("aaaaaaaaaaa", "again"),
+            {"reelItemRenderer": {"videoId": "bbbbbbbbbbb"}}, {"reelItemRenderer": {"videoId": "ccccccccccc"}}]);
+        let f = parse_feed(&v);
+        let ids: Vec<&str> = f.videos.iter().map(|x| x.title.as_str()).collect();
+        assert_eq!(ids, ["one", "two"]);
+        assert_eq!(f.shorts.len(), 1);
+        assert_eq!(f.shorts[0].id, "ccccccccccc");
+    }
 
     #[test]
     fn time_parsing() {

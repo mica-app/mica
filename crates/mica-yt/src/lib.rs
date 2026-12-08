@@ -11,4 +11,4 @@ pub mod innertube;
 
 pub use error::YtError;
 pub use extractor::{Extractor, Master, Playable};
-pub use innertube::{ClientDef, Innertube, PlayerResponse, SearchItem};
+pub use innertube::{ClientDef, Endpoint, Innertube, PlayerResponse, SearchItem};

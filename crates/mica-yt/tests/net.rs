@@ -1,7 +1,7 @@
 //! Innertube against a loopback mock server: visitor id, body caps, redirects, status codes.
 
 use mica_yt::error::YtError;
-use mica_yt::innertube::{ClientDef, Innertube};
+use mica_yt::innertube::{ClientDef, Endpoint, Innertube};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -251,4 +251,39 @@ fn gzip_spaces(n: usize) -> Vec<u8> {
     let out = c.wait_with_output().unwrap();
     w.join().unwrap();
     out.stdout
+}
+
+#[tokio::test]
+async fn web_json_parses_the_body_and_learns_the_visitor() {
+    let mut v: Value = serde_json::from_str(&fx("next_watch.json")).unwrap();
+    v["responseContext"] = serde_json::json!({"visitorData": "vis"});
+    let body = v.to_string();
+    let (base, _s) = serve(1, move |_| ok(body.clone()));
+    let client = yt(base);
+    let got = client
+        .web_json(Endpoint::Next, serde_json::json!({}))
+        .await
+        .unwrap();
+    assert_eq!(got["responseContext"]["visitorData"], "vis");
+    assert_eq!(client.visitor_data().as_deref(), Some("vis"));
+    let (base, _s) = serve(1, |_| ok("{not json"));
+    let e = yt(base)
+        .web_json(Endpoint::Next, serde_json::json!({}))
+        .await;
+    assert!(matches!(e, Err(YtError::Parse(_))), "{e:?}");
+}
+
+#[tokio::test]
+async fn get_image_accepts_images_and_rejects_other_bytes() {
+    let (base, _s) = serve(2, |req| {
+        if req.contains("/good") {
+            ok(b"\x89PNG\r\n\x1a\nrest".to_vec())
+        } else {
+            ok("<html>not an image</html>")
+        }
+    });
+    let client = yt(base.clone());
+    assert!(client.get_image(&format!("{base}/good")).await.is_ok());
+    let e = client.get_image(&format!("{base}/bad")).await;
+    assert!(matches!(e, Err(YtError::Parse(_))), "{e:?}");
 }

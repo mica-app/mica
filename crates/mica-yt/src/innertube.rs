@@ -662,6 +662,25 @@ pub fn host_allowed(u: &Url) -> bool {
         && host_ok
 }
 
+/// Hosts that serve thumbnails, avatars and channel art.
+const IMAGE_HOSTS: [&str; 3] = ["i.ytimg.com", "yt3.ggpht.com", "yt3.googleusercontent.com"];
+
+/// Images come only from [`IMAGE_HOSTS`] over https, with no port or credentials.
+pub fn image_url_allowed(u: &Url) -> bool {
+    u.scheme() == "https"
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.host_str().is_some_and(|h| IMAGE_HOSTS.contains(&h))
+}
+
+/// JPEG, PNG or WebP by magic bytes.
+fn is_image(b: &[u8]) -> bool {
+    b.starts_with(&[0xFF, 0xD8, 0xFF])
+        || b.starts_with(b"\x89PNG\r\n\x1a\n")
+        || (b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP")
+}
+
 /// HLS playlists and segments come only from `*.googlevideo.com` over https.
 pub fn media_url_allowed(u: &str) -> bool {
     Url::parse(u).is_ok_and(|u| {
@@ -697,7 +716,11 @@ async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>,
     if resp.content_length().is_some_and(|n| n > cap as u64) {
         return Err(YtError::TooLarge);
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(
+        resp.content_length()
+            .map_or(0, |n| usize::try_from(n).unwrap_or(cap))
+            .min(cap),
+    );
     while let Some(c) = resp.chunk().await.map_err(YtError::from_reqwest)? {
         if out.len() + c.len() > cap {
             return Err(YtError::TooLarge);
@@ -712,6 +735,23 @@ fn is_bot_check(pr: &PlayerResponse) -> bool {
         YtError::from_playability(&pr.playability),
         Some(YtError::BotCheck(_))
     )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Endpoint {
+    Browse,
+    Next,
+    Search,
+}
+
+impl Endpoint {
+    fn path(self) -> &'static str {
+        match self {
+            Endpoint::Browse => "browse",
+            Endpoint::Next => "next",
+            Endpoint::Search => "search",
+        }
+    }
 }
 
 pub struct Innertube {
@@ -792,10 +832,10 @@ impl Innertube {
         String::from_utf8(body).map_err(|_| YtError::Parse("playlist: utf8".into()))
     }
 
-    /// GET of a thumbnail (≤ 1 MB) from `i.ytimg.com` only.
+    /// GET of a JPEG, PNG or WebP (≤ 1 MB) from the image hosts only, also after redirects.
     pub async fn get_image(&self, url: &str) -> Result<Vec<u8>, YtError> {
         let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
-        if !(host_allowed(&u) && u.host_str() == Some("i.ytimg.com")) {
+        if !self.image_url_ok(&u) {
             return Err(YtError::UntrustedUrl);
         }
         let resp = self
@@ -804,12 +844,23 @@ impl Innertube {
             .send()
             .await
             .map_err(YtError::from_reqwest)?;
+        if !self.image_url_ok(resp.url()) {
+            return Err(YtError::UntrustedUrl);
+        }
         match resp.status().as_u16() {
             200..=299 => {}
             429 => return Err(YtError::RateLimited),
             s => return Err(YtError::Http(s)),
         }
-        read_capped(resp, IMAGE_CAP).await
+        let body = read_capped(resp, IMAGE_CAP).await?;
+        if !is_image(&body) {
+            return Err(YtError::Parse("image: not jpeg, png or webp".into()));
+        }
+        Ok(body)
+    }
+
+    fn image_url_ok(&self, u: &Url) -> bool {
+        image_url_allowed(u) || (self.loopback && is_loopback(u))
     }
 
     pub fn client(&self, key: &str) -> Option<&ClientDef> {
@@ -952,20 +1003,23 @@ impl Innertube {
 
     /// POST `browse`, `next` or `search` through the plain WEB client (no PO token needed
     /// for these) and return the parsed body. Learns the visitor id like `player` does.
-    pub async fn web_json(&self, ep: &str, body: Value) -> Result<Value, YtError> {
-        self.feed_json("web", ep, body).await
-    }
-
-    /// Like [`web_json`](Self::web_json) with another client from the table.
-    pub async fn feed_json(&self, client: &str, ep: &str, body: Value) -> Result<Value, YtError> {
-        if !matches!(ep, "browse" | "next" | "search") {
-            return Err(YtError::InvalidInput("endpoint"));
-        }
+    pub async fn web_json(&self, endpoint: Endpoint, body: Value) -> Result<Value, YtError> {
+        let ep = endpoint.path();
         let visitor = self.visitor_data();
         let raw = self
-            .call_capped(ep, client, visitor.as_deref(), body, FEED_CAP)
+            .call_capped(ep, "web", visitor.as_deref(), body, FEED_CAP)
             .await?;
-        let v: Value = serde_json::from_slice(&raw)
+        // Parse off the async workers, and free the raw body as soon as the tree exists.
+        let v: Value = tokio::task::spawn_blocking(move || serde_json::from_slice(&raw))
+            .await
+            .map_err(|e| {
+                let what = if e.is_panic() {
+                    "panicked"
+                } else {
+                    "was cancelled"
+                };
+                YtError::Parse(format!("{ep} response: parser task {what}"))
+            })?
             .map_err(|e| YtError::Parse(format!("{ep} response: {}", category(&e))))?;
         self.learn_visitor(
             visitor.as_deref(),
@@ -1043,13 +1097,40 @@ mod tests {
         assert!(!media_url_allowed("https://www.youtube.com/x"));
     }
 
+    #[test]
+    fn image_hosts() {
+        let ok = |s: &str| image_url_allowed(&Url::parse(s).unwrap());
+        assert!(ok("https://i.ytimg.com/vi/x/mqdefault.jpg"));
+        assert!(ok("https://yt3.ggpht.com/a=s88"));
+        assert!(ok("https://yt3.googleusercontent.com/a=s88"));
+        assert!(!ok("https://www.youtube.com/x.jpg"));
+        assert!(!ok("https://rr1---sn-abc.googlevideo.com/x.jpg"));
+        assert!(!ok("https://yt3.ggpht.com.evil.example/a"));
+        assert!(!ok("https://evil.example/yt3.ggpht.com"));
+        assert!(!ok("http://i.ytimg.com/vi/x/mqdefault.jpg"));
+        assert!(!ok("https://i.ytimg.com:8443/x.jpg"));
+        assert!(!ok("https://u@i.ytimg.com/x.jpg"));
+    }
+
+    #[test]
+    fn image_magic_bytes() {
+        assert!(is_image(&[0xFF, 0xD8, 0xFF, 0xE0, 0]));
+        assert!(is_image(b"\x89PNG\r\n\x1a\nrest"));
+        assert!(is_image(b"RIFF\x10\0\0\0WEBPVP8 "));
+        assert!(!is_image(b"RIFF\x10\0\0\0WAVEfmt "));
+        assert!(!is_image(b"<html>"));
+        assert!(!is_image(b"GIF89a"));
+        assert!(!is_image(b""));
+    }
+
     #[tokio::test]
-    async fn get_image_only_fetches_ytimg() {
+    async fn get_image_only_fetches_image_hosts() {
         let yt = Innertube::new().unwrap();
         for u in [
             "https://www.youtube.com/vi/x/mqdefault.jpg",
             "https://rr1---sn-abc.googlevideo.com/x.jpg",
             "http://i.ytimg.com/vi/x/mqdefault.jpg",
+            "https://evil.example/yt3.ggpht.com",
         ] {
             assert!(
                 matches!(yt.get_image(u).await, Err(YtError::UntrustedUrl)),

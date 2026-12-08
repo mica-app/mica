@@ -15,3 +15,5 @@
 /.claude/worktrees/
 **/.impeccable/hook.cache.json
 /design/ref/
+/mica-dump/
+/dump/

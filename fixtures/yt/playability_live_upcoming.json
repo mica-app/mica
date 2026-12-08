@@ -29,12 +29,12 @@
       "thumbnail": {
        "thumbnails": [
         {
-         "url": "https://i.ytimg.com/vi/WjpCS-a6ar0/mqdefault.jpg?v=6b0b0651",
+         "url": "https://i.ytimg.com/vi/WjpCS-a6ar0/mqdefault.jpg",
          "width": 320,
          "height": 180
         },
         {
-         "url": "https://i.ytimg.com/vi/WjpCS-a6ar0/hq720.jpg?v=6b0b0651",
+         "url": "https://i.ytimg.com/vi/WjpCS-a6ar0/hq720.jpg",
          "width": 1280,
          "height": 720
         }
@@ -45,13 +45,7 @@
        "isCollapsible": true,
        "expandButton": {
         "buttonRenderer": {
-         "isDisabled": false,
-         "trackingParams": "CAEQ8FsiEwjSp5S_kb-YAxVe6HMBHY0JCnE=",
-         "accessibilityData": {
-          "accessibilityData": {
-           "label": "See more details about the upcoming video."
-          }
-         }
+         "isDisabled": false
         }
        },
        "autoCollapseDelayMs": "15000"

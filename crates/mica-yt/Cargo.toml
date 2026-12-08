@@ -10,6 +10,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 percent-encoding = "2"
+tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
 # The app's runtime lives in mica-core; only examples and tests need their own.
