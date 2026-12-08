@@ -101,12 +101,19 @@ pub fn home_ready() {
     });
 }
 
+/// The Mac's Reduce Motion, or Mica's own Motion setting set to Reduced.
+pub fn reduce_motion() -> bool {
+    launch::reduce_motion_enabled()
+        || settings().get::<mica_core::settings::Motion>()
+            == mica_core::settings::FollowSystem::Reduced
+}
+
 /// Called once the window is built: the intro on the first launch, else the launch animation.
 pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
     let args: Vec<String> = std::env::args().collect();
     let flags = launch::Flags::parse(&args);
     let sink = sink();
-    let reduce = flags.reduce_motion || launch::reduce_motion_enabled();
+    let reduce = flags.reduce_motion || reduce_motion();
 
     if args.iter().any(|a| a == "--force-first-launch") {
         if args.iter().any(|a| a.starts_with("--data-dir=")) {
@@ -141,7 +148,7 @@ fn sink() -> Rc<dyn SettingsSink> {
 
 /// Help → Replay the intro (command `help.intro`).
 pub fn replay_intro(mtm: MainThreadMarker) {
-    open_intro(mtm, sink(), launch::reduce_motion_enabled());
+    open_intro(mtm, sink(), reduce_motion());
 }
 
 /// False (after logging) if the intro could not open.

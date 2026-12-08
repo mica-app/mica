@@ -405,7 +405,7 @@ impl Delegate {
         self.update_memory_meter();
     }
 
-    fn update_memory_meter(&self) {
+    pub(crate) fn update_memory_meter(&self) {
         let on = state::get::<mica_core::settings::MemoryMeter>();
         let v = self.views();
         let visible = self

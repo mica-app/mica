@@ -152,7 +152,6 @@ pub const SPECS: &[SettingSpec] = &[
             ("home", "Home"),
             ("subscriptions", "Subscriptions"),
             ("watch_later", "Watch later"),
-            ("last", "Where I left off"),
         ]),
         Some("open_on"),
         Now
@@ -1361,7 +1360,6 @@ mod tests {
         let st = Settings::new(MemoryBackend::default());
         for s in SPECS {
             let Some(k) = s.key else { continue };
-            let default = st.get_raw(k).expect("default");
             match s.control {
                 Control::Choice(opts) => {
                     for (v, _) in opts {
@@ -1376,9 +1374,7 @@ mod tests {
                 }
                 Control::Stepper { min, max } => {
                     assert!(st.set_raw(k, Value::from(u64::from(max) + 50)));
-                    // set_raw stores what it is given; the typed setters clamp, and a
-                    // reload through get_raw must stay valid.
-                    assert!(valid_value(k, &st.get_raw(k).expect("value")));
+                    assert_eq!(st.get_raw(k), Some(Value::from(max)), "{k} clamps high");
                     assert!(st.set_raw(k, Value::from(u64::from(min))));
                 }
                 _ => {}

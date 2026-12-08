@@ -226,7 +226,16 @@ define_class!(
                 let start = std::env::var("MICA_TEST_ROUTE").ok().and_then(|r| test_route(&r));
                 #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
                 let start = None;
-                self.navigate(start.unwrap_or(Route::Home));
+                let first = start.or_else(|| {
+                    use mica_core::settings::{OpenOn, StartScreen};
+                    let name = match state::get::<OpenOn>() {
+                        StartScreen::Subscriptions => "Subscriptions",
+                        StartScreen::WatchLater => "Watch later",
+                        _ => return None,
+                    };
+                    side_index(name).map(Route::Page)
+                });
+                self.navigate(first.unwrap_or(Route::Home));
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
@@ -859,6 +868,7 @@ impl Delegate {
         match key {
             "theme" | "appearance" | "accent" | "text_size" | "font" | "*" => self.rebuild(),
             "app_icon" => crate::appicon::apply(self.mtm()),
+            "memory_meter" => self.update_memory_meter(),
             "density" | "videos_per_row" => {
                 self.apply_theme();
                 self.views().layout.setMinimumLineSpacing(gap_y());

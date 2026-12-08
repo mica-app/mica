@@ -130,9 +130,10 @@ impl Settings {
         let Some(&known) = ALL_KEYS.iter().find(|k| **k == key) else {
             return false;
         };
-        if !valid_value(known, &v) {
+        // Numbers are brought into range, so a hand-edited or imported 250 reads as the max.
+        let Some(v) = clamp_value(known, &v) else {
             return false;
-        }
+        };
         let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
         let current = cache
             .get(known)
@@ -205,6 +206,17 @@ macro_rules! settings {
             match key {
                 $($key => serde_json::from_value::<$ty>(v.clone()).is_ok(),)*
                 _ => false,
+            }
+        }
+
+        /// `v` brought into range by the setting's own rules; `None` if it is not a valid
+        /// value for that setting.
+        pub fn clamp_value(key: &str, v: &Value) -> Option<Value> {
+            match key {
+                $($key => serde_json::from_value::<$ty>(v.clone())
+                    .ok()
+                    .and_then(|x| serde_json::to_value(<$name as Setting>::normalize(x)).ok()),)*
+                _ => None,
             }
         }
 
@@ -589,5 +601,7 @@ mod tests {
         assert_eq!((s.get::<TextSize>(), s.get::<VideosPerRow>()), (18, 2));
         s.set::<VideosPerRow>(9);
         assert_eq!(s.get::<VideosPerRow>(), 6);
+        assert!(s.set_raw("title_lines", serde_json::json!(200)));
+        assert_eq!(s.get_raw("title_lines"), Some(serde_json::json!(3)));
     }
 }

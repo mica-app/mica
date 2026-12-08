@@ -710,7 +710,32 @@ impl Controller {
         match id {
             "replay_intro" => crate::startup::replay_intro(mtm),
             "export_everything" => export(mtm),
+            "clear_history" => {
+                if confirm(
+                    mtm,
+                    "Clear watch history?",
+                    "Everything you have watched is deleted from this Mac. This cannot be undone.",
+                ) {
+                    crate::state::write(|s| s.delete_history(None));
+                }
+            }
+            "clear_searches" => {
+                if confirm(
+                    mtm,
+                    "Clear search history?",
+                    "Everything you have searched for is deleted from this Mac. This cannot be undone.",
+                ) {
+                    crate::state::write(|s| s.clear_searches());
+                }
+            }
             "clear_cache" => {
+                if !confirm(
+                    mtm,
+                    "Clear the cache?",
+                    "Saved thumbnails and feeds are deleted. Your data stays.",
+                ) {
+                    return;
+                }
                 crate::state::write(|s| s.clear_http_cache());
                 // The write runs on the store's thread; show the size once it has had a moment.
                 unsafe {
@@ -720,6 +745,19 @@ impl Controller {
             _ => {}
         }
     }
+}
+
+/// Ask before deleting data, unless "Ask before clearing data" is off.
+fn confirm(mtm: MainThreadMarker, title: &str, detail: &str) -> bool {
+    if !crate::state::get::<mica_core::settings::ConfirmDestructive>() {
+        return true;
+    }
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(detail));
+    alert.addButtonWithTitle(ns_string!("Cancel"));
+    alert.addButtonWithTitle(ns_string!("Clear"));
+    alert.runModal() == NSAlertSecondButtonReturn
 }
 
 /// "12 MB" for the HTTP cache; "0 MB" when the store cannot be read.
