@@ -132,14 +132,69 @@ fn is_id_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
 }
 
-/// `simpleText`, `runs` or view-model `content` text.
-fn text(p: &Value) -> Option<String> {
+const TITLE_MAX: usize = 300;
+const NAME_MAX: usize = 100;
+const COMMENT_MAX: usize = 5000;
+const DESCRIPTION_MAX: usize = 10_000;
+
+/// Untrusted text made safe for the UI: no control characters, no bidi overrides or
+/// invisible spacers (zero-width joiners stay: emoji sequences and Persian need them),
+/// at most `max` characters. `multiline` keeps newlines; otherwise all whitespace runs
+/// collapse to one space.
+fn clean(s: &str, max: usize, multiline: bool) -> String {
+    let mut out = String::new();
+    let (mut n, mut gap) = (0, false);
+    for c in s.chars() {
+        if n >= max {
+            break;
+        }
+        if c == '\n' && multiline {
+            out.push('\n');
+            n += 1;
+            gap = false;
+        } else if c.is_whitespace() {
+            gap = gap || out.chars().next_back().is_some_and(|l| l != '\n');
+        } else if !c.is_control()
+            && !matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+        {
+            if n + usize::from(gap) >= max {
+                break;
+            }
+            if gap {
+                out.push(' ');
+                n += 1;
+                gap = false;
+            }
+            out.push(c);
+            n += 1;
+        }
+    }
+    out
+}
+
+/// `simpleText`, `runs` or view-model `content`, before cleaning.
+fn raw_text(p: &Value) -> Option<String> {
     if let Some(s) = p["simpleText"].as_str().or_else(|| p["content"].as_str()) {
         return Some(s.into());
     }
     let runs = p["runs"].as_array()?;
     let s: String = runs.iter().filter_map(|x| x["text"].as_str()).collect();
     (!s.is_empty()).then_some(s)
+}
+
+/// One-line text of at most `max` characters.
+fn text_max(p: &Value, max: usize) -> Option<String> {
+    Some(clean(&raw_text(p)?, max, false)).filter(|s| !s.is_empty())
+}
+
+/// One-line text, title length.
+fn text(p: &Value) -> Option<String> {
+    text_max(p, TITLE_MAX)
+}
+
+/// Multi-line text (descriptions).
+fn block(p: &Value, max: usize) -> Option<String> {
+    Some(clean(&raw_text(p)?, max, true)).filter(|s| !s.is_empty())
 }
 
 // Wanted image widths in device pixels: the display width from DESIGN.md × 2 (Retina).
@@ -276,7 +331,7 @@ fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
     VideoItem {
         id: id.into(),
         title: text(&r["title"]).unwrap_or_default(),
-        channel: text(byline).unwrap_or_default(),
+        channel: text_max(byline, NAME_MAX).unwrap_or_default(),
         channel_id: channel_id_in(byline),
         avatar: pick_image(
             &r["channelThumbnailSupportedRenderers"]["channelThumbnailWithLinkRenderer"]
@@ -327,7 +382,7 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
         .collect();
     let badge = find(&l["contentImage"], "thumbnailBadgeViewModel")
         .and_then(|b| b["text"].as_str())
-        .map(String::from);
+        .map(|b| clean(b, NAME_MAX, false));
     let live = badge.as_deref() == Some("LIVE") || parts.iter().any(|p| is_watching(p));
     let avatar = find(&md["image"], "avatarViewModel")
         .and_then(|a| pick_image(&a["image"]["sources"], CARD_AVATAR_W, false));
@@ -337,7 +392,7 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
         channel: parts
             .iter()
             .find(|p| !is_views(p) && !is_age(p))
-            .cloned()
+            .map(|p| clean(p, NAME_MAX, false))
             .unwrap_or_default(),
         channel_id: channel_id_in(&md["metadata"]).or_else(|| channel_id_in(&md["image"])),
         avatar,
@@ -405,7 +460,7 @@ fn channel_renderer(r: &Value) -> Option<ChannelItem> {
         avatar: pick_image(&r["thumbnail"]["thumbnails"], BIG_AVATAR_W, false),
         handle,
         subscribers,
-        description: text(&r["descriptionSnippet"]),
+        description: block(&r["descriptionSnippet"], DESCRIPTION_MAX),
     })
 }
 
@@ -520,7 +575,10 @@ pub fn parse_chapters(desc: &str) -> Vec<Chapter> {
         if title.is_empty() || out.last().is_some_and(|c| t <= c.start) {
             continue;
         }
-        out.push(Chapter { start: t, title });
+        out.push(Chapter {
+            start: t,
+            title: clean(&title, TITLE_MAX, false),
+        });
     }
     if out.len() < 2 || out[0].start != 0 {
         return vec![];
@@ -534,14 +592,14 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
     let primary = find(&results["results"], "videoPrimaryInfoRenderer").unwrap_or(&Value::Null);
     let secondary = find(&results["results"], "videoSecondaryInfoRenderer").unwrap_or(&Value::Null);
     let owner = &secondary["owner"]["videoOwnerRenderer"];
-    let description = text(&secondary["attributedDescription"])
-        .or_else(|| text(&secondary["description"]))
+    let description = block(&secondary["attributedDescription"], DESCRIPTION_MAX)
+        .or_else(|| block(&secondary["description"], DESCRIPTION_MAX))
         .unwrap_or_default();
     let likes = find(primary, "likeButtonViewModel")
         .and_then(|l| find(l, "buttonViewModel"))
         .and_then(|b| b["title"].as_str())
         .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
-        .map(String::from);
+        .map(|l| clean(l, NAME_MAX, false));
     let comments_token = find_section(&results["results"], "comment-item-section")
         .and_then(|s| token_of(&s["contents"][0]["continuationItemRenderer"]));
     let related = parse_feed_for(&results["secondaryResults"], UP_NEXT_THUMB_W);
@@ -552,7 +610,7 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
         views: text(&vc["viewCount"]).or_else(|| text(&vc["shortViewCount"])),
         published: text(&primary["relativeDateText"]),
         date: text(&primary["dateText"]),
-        channel: text(&owner["title"]).unwrap_or_default(),
+        channel: text_max(&owner["title"], NAME_MAX).unwrap_or_default(),
         channel_id: channel_id_in(&owner["title"]).or_else(|| channel_id_in(owner)),
         avatar: pick_image(&owner["thumbnail"]["thumbnails"], ROW_AVATAR_W, false),
         subscribers: text(&owner["subscriberCountText"]),
@@ -623,27 +681,36 @@ pub fn parse_comments(v: &Value) -> CommentPage {
         let tb = &p["toolbar"];
         page.comments.push(Comment {
             id: id.into(),
-            author: p["author"]["displayName"].as_str().unwrap_or("").into(),
-            author_id: p["author"]["channelId"].as_str().map(Into::into),
+            author: clean(
+                p["author"]["displayName"].as_str().unwrap_or(""),
+                NAME_MAX,
+                false,
+            ),
+            author_id: p["author"]["channelId"]
+                .as_str()
+                .and_then(channel_id)
+                .map(Into::into),
             avatar: p["author"]["avatarThumbnailUrl"]
                 .as_str()
                 .and_then(absolute),
-            text: p["properties"]["content"]["content"]
-                .as_str()
-                .unwrap_or("")
-                .into(),
-            published: p["properties"]["publishedTime"]
-                .as_str()
-                .unwrap_or("")
-                .into(),
+            text: clean(
+                p["properties"]["content"]["content"].as_str().unwrap_or(""),
+                COMMENT_MAX,
+                true,
+            ),
+            published: clean(
+                p["properties"]["publishedTime"].as_str().unwrap_or(""),
+                NAME_MAX,
+                false,
+            ),
             likes: tb["likeCountNotliked"]
                 .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().into()),
+                .map(|s| clean(s, NAME_MAX, false))
+                .filter(|s| !s.is_empty()),
             reply_count: tb["replyCount"]
                 .as_str()
-                .filter(|s| !s.is_empty() && *s != "0")
-                .map(Into::into),
+                .map(|s| clean(s, NAME_MAX, false))
+                .filter(|s| !s.is_empty() && s != "0"),
             replies_token,
             hearted: tb["heartState"] == "TOOLBAR_HEART_STATE_HEARTED",
         });
@@ -703,7 +770,7 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
         .filter_map(|t| {
             let r = &t["tabRenderer"];
             Some(ChannelTab {
-                title: r["title"].as_str()?.into(),
+                title: clean(r["title"].as_str()?, NAME_MAX, false),
                 params: r["endpoint"]["browseEndpoint"]["params"].as_str()?.into(),
             })
         })
@@ -719,13 +786,20 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
         feed = parse_feed(&v["onResponseReceivedActions"]);
     }
     ChannelPage {
-        id: meta["externalId"].as_str().unwrap_or(id).into(),
+        id: meta["externalId"]
+            .as_str()
+            .and_then(channel_id)
+            .unwrap_or(id)
+            .into(),
         title: meta["title"]
             .as_str()
-            .map(Into::into)
-            .or_else(|| text(&ph["title"]["dynamicTextViewModel"]["text"]))
+            .map(|t| clean(t, NAME_MAX, false))
+            .or_else(|| text_max(&ph["title"]["dynamicTextViewModel"]["text"], NAME_MAX))
             .unwrap_or_default(),
-        handle: parts.iter().find(|p| p.starts_with('@')).cloned(),
+        handle: parts
+            .iter()
+            .find(|p| p.starts_with('@'))
+            .map(|h| clean(h, NAME_MAX, false)),
         avatar: pick_image(&meta["avatar"]["thumbnails"], BIG_AVATAR_W, false)
             .or_else(|| pick_image(&c4["avatar"]["thumbnails"], BIG_AVATAR_W, false)),
         banner: find(&ph["banner"], "sources")
@@ -737,7 +811,11 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
             .cloned()
             .or_else(|| text(&c4["subscriberCountText"])),
         video_count: parts.iter().find(|p| p.contains("video")).cloned(),
-        description: meta["description"].as_str().unwrap_or("").into(),
+        description: clean(
+            meta["description"].as_str().unwrap_or(""),
+            DESCRIPTION_MAX,
+            true,
+        ),
         tabs,
         feed,
     }
@@ -898,6 +976,53 @@ mod tests {
             pick_image(&l, 72, false),
             Some("https://yt3.googleusercontent.com/b".into())
         );
+    }
+
+    #[test]
+    fn untrusted_text_is_cleaned() {
+        // Bidi override and zero-width space are dropped; a joiner emoji and an accent stay.
+        assert_eq!(
+            clean("a\u{202E}b\u{200B}c\u{FEFF}\u{0007}d", 99, false),
+            "abcd"
+        );
+        assert_eq!(
+            clean(
+                "Caf\u{e9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F3A5}",
+                99,
+                false
+            ),
+            "Caf\u{e9} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F3A5}"
+        );
+        assert_eq!(
+            clean("  one\n\ttwo \r\n three  ", 99, false),
+            "one two three"
+        );
+        assert_eq!(clean("a  b\r\n\nc\u{0}", 99, true), "a b\n\nc");
+        // Truncated on a character boundary, counting characters not bytes.
+        assert_eq!(clean("\u{e9}\u{e9}\u{e9}", 2, false), "\u{e9}\u{e9}");
+        assert_eq!(clean("a b c", 3, false), "a b");
+        let big = "x".repeat(1_000_000);
+        assert_eq!(clean(&big, TITLE_MAX, false).chars().count(), 300);
+    }
+
+    #[test]
+    fn parsed_fields_are_cleaned_and_capped() {
+        let v = serde_json::json!({"videoRenderer": {
+            "videoId": "abcdefghijk",
+            "title": {"runs": [{"text": "Evil\u{202E}gnp.exe\nline two "}]},
+            "ownerText": {"simpleText": "c".repeat(1000)},
+        }});
+        let f = parse_feed(&v);
+        assert_eq!(f.videos[0].title, "Evilgnp.exe line two");
+        assert_eq!(f.videos[0].channel.chars().count(), 100);
+        let c = serde_json::json!({"frameworkUpdates": {"entityBatchUpdate": {"mutations": [{"payload": {"commentEntityPayload": {
+            "properties": {"commentId": "c1", "content": {"content": format!("hi\u{202E}\n{}", "y".repeat(9000))}},
+            "author": {"displayName": "@a\u{200B}b\n"},
+        }}}]}}});
+        let p = parse_comments(&c);
+        assert_eq!(p.comments[0].author, "@ab");
+        assert!(p.comments[0].text.starts_with("hi\ny"));
+        assert_eq!(p.comments[0].text.chars().count(), COMMENT_MAX);
     }
 
     #[test]
