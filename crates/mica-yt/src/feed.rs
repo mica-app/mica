@@ -219,12 +219,19 @@ fn channel_id_in(v: &Value) -> Option<String> {
     }
 }
 
+/// "1.6B views", "1 view", "12 watching" or "No views": a count, then the unit.
 fn is_views(s: &str) -> bool {
-    s.contains("view") || s.contains("watching") || s == "No views"
+    s == "No views"
+        || (s.starts_with(|c: char| c.is_ascii_digit())
+            && (s.ends_with(" views") || s.ends_with(" view") || is_watching(s)))
+}
+
+fn is_watching(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_digit()) && s.ends_with(" watching")
 }
 
 fn is_age(s: &str) -> bool {
-    s.contains(" ago") || s.starts_with("Streamed") || s.starts_with("Premiere")
+    s.ends_with(" ago") || s.starts_with("Streamed") || s.starts_with("Premiere")
 }
 
 fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
@@ -296,9 +303,9 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
             let label = p["accessibilityLabel"].as_str().unwrap_or("");
             Some(if is_views(&t) {
                 t
-            } else if label.contains("watching") {
+            } else if label.ends_with(" watching") {
                 format!("{t} watching")
-            } else if label.contains("view") {
+            } else if label.ends_with(" views") || label.ends_with(" view") {
                 format!("{t} views")
             } else {
                 t
@@ -308,7 +315,7 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
     let badge = find(&l["contentImage"], "thumbnailBadgeViewModel")
         .and_then(|b| b["text"].as_str())
         .map(String::from);
-    let live = badge.as_deref() == Some("LIVE") || parts.iter().any(|p| p.contains("watching"));
+    let live = badge.as_deref() == Some("LIVE") || parts.iter().any(|p| is_watching(p));
     let avatar = find(&md["image"], "avatarViewModel")
         .and_then(|a| pick_image(&a["image"]["sources"], CARD_AVATAR_W, false));
     Some(VideoItem {
@@ -736,6 +743,47 @@ mod tests {
         )]);
         assert_eq!(pick_image(&l, 720, true), None);
         assert!(pick_image(&l, 720, false).is_some());
+    }
+
+    fn lockup_with(parts: &[(&str, &str)]) -> VideoItem {
+        let parts: Vec<Value> = parts
+            .iter()
+            .map(|(t, l)| serde_json::json!({"text": {"content": t}, "accessibilityLabel": l}))
+            .collect();
+        let l = serde_json::json!({
+            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+            "contentId": "abcdefghijk",
+            "metadata": {"lockupMetadataViewModel": {
+                "title": {"content": "t"},
+                "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": parts}]}}
+            }}
+        });
+        lockup(&l, GRID_THUMB_W).unwrap()
+    }
+
+    #[test]
+    fn channel_names_with_view_in_them_are_not_view_counts() {
+        for name in ["Interview Club", "Reviews Daily", "Previews"] {
+            let v = lockup_with(&[(name, ""), ("1.6B views", ""), ("3 days ago", "")]);
+            assert_eq!(v.channel, name);
+            assert_eq!(v.views.as_deref(), Some("1.6B views"));
+            assert_eq!(v.published.as_deref(), Some("3 days ago"));
+        }
+        let v = lockup_with(&[
+            ("Interview Club", ""),
+            ("No views", ""),
+            ("Streamed 2 hours ago", ""),
+        ]);
+        assert_eq!(v.views.as_deref(), Some("No views"));
+        assert_eq!(v.published.as_deref(), Some("Streamed 2 hours ago"));
+        let v = lockup_with(&[("Chan", ""), ("12 watching", "")]);
+        assert_eq!(v.views.as_deref(), Some("12 watching"));
+        assert!(v.live);
+        // Compact label: a bare count is named from the accessibility label.
+        let v = lockup_with(&[("Chan", ""), ("1.6B", "1.6 billion views")]);
+        assert_eq!(v.views.as_deref(), Some("1.6B views"));
+        // "Watching Party" is a channel, not a live count.
+        assert!(!lockup_with(&[("Watching Party", "")]).live);
     }
 
     #[test]
