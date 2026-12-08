@@ -161,6 +161,11 @@ define_class!(
             guard(|| self.refresh_colours())
         }
 
+        #[unsafe(method(refreshCache:))]
+        fn refresh_cache(&self, _s: Option<&AnyObject>) {
+            guard(|| self.render())
+        }
+
         #[unsafe(method(endFlash:))]
         fn end_flash(&self, _s: Option<&AnyObject>) {
             guard(|| {
@@ -339,7 +344,7 @@ impl Controller {
             t.addSubview(&ic);
             b.addSubview(&t);
             let l = label(mtm, pane.title(), 14.0, false, p.ink);
-            l.setFrame(rect(40.0, 8.0, NAV_W - 70.0, 18.0));
+            l.setFrame(rect(40.0, 5.0, NAV_W - 70.0, 24.0));
             b.addSubview(&l);
             b.setAccessibilityLabel(Some(&NSString::from_str(pane.title())));
             b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
@@ -544,13 +549,14 @@ impl Controller {
         };
         let text_w = w - ctl_w - 48.0;
         let t = label(mtm, s.title, 14.0, true, p.ink);
-        t.setFrame(rect(16.0, 12.0, text_w, 18.0));
+        t.setFrame(rect(16.0, 8.0, text_w, 24.0));
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
+            None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),
             None => s.description.to_owned(),
         };
         let d = wrapping(mtm, &desc, 12.0, false, p.mute, 2);
-        d.setFrame(rect(16.0, 32.0, text_w, 28.0));
+        d.setFrame(rect(16.0, 34.0, text_w, 28.0));
         r.addSubview(&t);
         r.addSubview(&d);
         let cx = w - 16.0 - ctl_w;
@@ -702,10 +708,20 @@ impl Controller {
             "export_everything" => export(mtm),
             "clear_cache" => {
                 crate::state::write(|s| s.clear_http_cache());
+                // The write runs on the store's thread; show the size once it has had a moment.
+                unsafe {
+                    self.performSelector_withObject_afterDelay(sel!(refreshCache:), None, 0.4)
+                };
             }
             _ => {}
         }
     }
+}
+
+/// "12 MB" for the HTTP cache; "0 MB" when the store cannot be read.
+fn cache_size() -> String {
+    let bytes = crate::state::read_now(|s| s.cache_bytes()).unwrap_or(0);
+    format!("{} MB", (bytes + 500_000) / 1_000_000)
 }
 
 pub(crate) fn export(mtm: MainThreadMarker) {
