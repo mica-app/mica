@@ -697,7 +697,8 @@ async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>,
     if resp.content_length().is_some_and(|n| n > cap as u64) {
         return Err(YtError::TooLarge);
     }
-    let mut out = Vec::new();
+    // Reserving the announced length up front avoids the doubling copies of a growing Vec.
+    let mut out = Vec::with_capacity(resp.content_length().map_or(0, |n| n as usize).min(cap));
     while let Some(c) = resp.chunk().await.map_err(YtError::from_reqwest)? {
         if out.len() + c.len() > cap {
             return Err(YtError::TooLarge);
@@ -965,7 +966,10 @@ impl Innertube {
         let raw = self
             .call_capped(ep, client, visitor.as_deref(), body, FEED_CAP)
             .await?;
-        let v: Value = serde_json::from_slice(&raw)
+        // Parse off the async workers, and free the raw body as soon as the tree exists.
+        let v: Value = tokio::task::spawn_blocking(move || serde_json::from_slice(&raw))
+            .await
+            .map_err(|_| YtError::Parse(format!("{ep} response: parser task failed")))?
             .map_err(|e| YtError::Parse(format!("{ep} response: {}", category(&e))))?;
         self.learn_visitor(
             visitor.as_deref(),

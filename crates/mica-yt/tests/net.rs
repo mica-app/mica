@@ -252,3 +252,21 @@ fn gzip_spaces(n: usize) -> Vec<u8> {
     w.join().unwrap();
     out.stdout
 }
+
+#[tokio::test]
+async fn web_json_parses_the_body_and_learns_the_visitor() {
+    let mut v: Value = serde_json::from_str(&fx("next_watch.json")).unwrap();
+    v["responseContext"] = serde_json::json!({"visitorData": "vis"});
+    let body = v.to_string();
+    let (base, _s) = serve(1, move |_| ok(body.clone()));
+    let client = yt(base);
+    let got = client
+        .web_json("next", serde_json::json!({}))
+        .await
+        .unwrap();
+    assert_eq!(got["responseContext"]["visitorData"], "vis");
+    assert_eq!(client.visitor_data().as_deref(), Some("vis"));
+    let (base, _s) = serve(1, |_| ok("{not json"));
+    let e = yt(base).web_json("next", serde_json::json!({})).await;
+    assert!(matches!(e, Err(YtError::Parse(_))), "{e:?}");
+}
