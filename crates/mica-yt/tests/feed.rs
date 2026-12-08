@@ -1,8 +1,8 @@
 //! Feed parsers against WEB responses recorded on 2026-12-06 and scrubbed with
 //! `fixtures/yt/scrub.py` (no visitor ids, tracking data, signed URLs or real tokens).
 
-use mica_yt::feed::{parse_channel, parse_comments, parse_feed, parse_watch};
-use serde_json::Value;
+use mica_yt::feed::{Feed, parse_channel, parse_comments, parse_feed, parse_watch};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 fn json(name: &str) -> Value {
@@ -13,12 +13,22 @@ fn json(name: &str) -> Value {
     serde_json::from_str(&s).unwrap()
 }
 
+fn assert_valid_id(id: &str) {
+    assert!(
+        id.len() == 11
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        "{id}"
+    );
+}
+
 #[test]
 fn topic_channel_feed_has_video_renderers() {
     let f = parse_feed(&json("browse_topic_news.json"));
     assert!(f.videos.len() >= 8, "{}", f.videos.len());
     for v in &f.videos {
-        assert_eq!(v.id.len(), 11, "{v:?}");
+        assert_valid_id(&v.id);
         assert!(!v.title.is_empty(), "{v:?}");
         assert!(!v.channel.is_empty(), "{v:?}");
         assert!(
@@ -98,7 +108,7 @@ fn watch_page_from_next() {
     // Related videos are lockup view models.
     assert!(w.related.len() >= 5, "{}", w.related.len());
     for v in &w.related {
-        assert_eq!(v.id.len(), 11);
+        assert_valid_id(&v.id);
         assert!(!v.title.is_empty() && !v.channel.is_empty(), "{v:?}");
         assert!(v.views.is_some() || v.live, "{v:?}");
         // Compact cards give a bare "1.6B"; the parser names it from the a11y label.
@@ -110,9 +120,12 @@ fn watch_page_from_next() {
         );
     }
     assert!(w.related.iter().any(|v| v.length.is_some()));
-    // G-5: Up next lists `hqdefault.jpg?sqp=…` at 168×94 and 336×188 (the signed query
-    // crops it to 16:9; the fixture keeps only the path). The 336 px one fits a 168 px cell.
-    assert!(w.related.iter().all(|v| v.thumbnail.is_some()));
+    // Every related video gets a thumbnail on the image host, even when the response only
+    // lists 4:3 images (the parser then falls back to the 16:9 `mqdefault`).
+    for v in &w.related {
+        let t = v.thumbnail.as_deref().unwrap_or_default();
+        assert!(t.starts_with("https://i.ytimg.com/vi/"), "{v:?}");
+    }
 }
 
 #[test]
@@ -120,7 +133,7 @@ fn shorts_lockups_are_parsed() {
     let f = parse_feed(&json("search_shorts.json"));
     assert!(!f.shorts.is_empty());
     for s in &f.shorts {
-        assert_eq!(s.id.len(), 11, "{s:?}");
+        assert_valid_id(&s.id);
         assert!(!s.title.is_empty());
         assert!(s.short);
     }
@@ -165,4 +178,81 @@ fn channel_videos_tab() {
         "{:?}",
         c.feed.videos
     );
+}
+
+fn renderer(id: &str) -> Value {
+    json!({"videoRenderer": {"videoId": id, "title": {"simpleText": id}}})
+}
+
+#[test]
+fn hostile_input_yields_empty_results_not_panics() {
+    for v in [
+        json!({}),
+        json!([]),
+        json!(null),
+        json!([{}, {"videoRenderer": {}}, {"lockupViewModel": {}}]),
+    ] {
+        assert_eq!(parse_feed(&v), Feed::default());
+        assert!(parse_comments(&v).comments.is_empty());
+        let _ = parse_watch("aaaaaaaaaaa", &v);
+        let _ = parse_channel("UCaaaaaaaaaaaaaaaaaaaaaa", &v);
+    }
+}
+
+#[test]
+fn hostile_sizes_and_ids_are_rejected() {
+    let v = json!([
+        {"videoRenderer": {"videoId": "a/../b?c=d", "title": {"simpleText": "x"}}},
+        {"videoRenderer": {"videoId": "aaaaaaaaaaa", "title": {"simpleText": "ok"},
+            "thumbnail": {"thumbnails": [
+                {"url": "https://i.ytimg.com/vi/aaaaaaaaaaa/x.jpg", "width": u64::MAX, "height": u64::MAX}]}}},
+    ]);
+    let f = parse_feed(&v);
+    assert_eq!(f.videos.len(), 1);
+    assert_eq!(
+        f.videos[0].thumbnail.as_deref(),
+        Some("https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg")
+    );
+}
+
+#[test]
+fn duplicates_across_the_tree_keep_the_first() {
+    let v = json!({"a": [renderer("aaaaaaaaaaa")], "b": [renderer("bbbbbbbbbbb"), renderer("aaaaaaaaaaa")]});
+    let ids: Vec<String> = parse_feed(&v).videos.into_iter().map(|v| v.id).collect();
+    assert_eq!(ids, ["aaaaaaaaaaa", "bbbbbbbbbbb"]);
+}
+
+#[test]
+fn next_page_token_is_the_last_item_of_the_list() {
+    let cont = |t: &str| json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": t}}}});
+    let v = json!({"z": [renderer("aaaaaaaaaaa"), cont("TOKEN_real")], "a": {"inner": [cont("TOKEN_inner"), renderer("bbbbbbbbbbb")]}});
+    assert_eq!(parse_feed(&v).continuation.as_deref(), Some("TOKEN_real"));
+}
+
+#[test]
+fn comments_keep_thread_order() {
+    let thread = |id: &str| json!({"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {"commentId": id}}}});
+    let payload =
+        |id: &str| json!({"payload": {"commentEntityPayload": {"properties": {"commentId": id}}}});
+    let v = json!({
+        "contents": [thread("b"), thread("a")],
+        "frameworkUpdates": {"entityBatchUpdate": {"mutations": [payload("a"), payload("b")]}},
+    });
+    let ids: Vec<String> = parse_comments(&v)
+        .comments
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(ids, ["b", "a"]);
+}
+
+/// serde_json refuses documents nested deeper than 128 levels, which bounds the recursion
+/// of every parser here. The parsers must handle the deepest value it accepts.
+#[test]
+fn nesting_limit_of_serde_json_bounds_the_parsers() {
+    let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+    let deep: Value = serde_json::from_str(&nest(127)).unwrap();
+    assert_eq!(parse_feed(&deep), Feed::default());
+    assert!(parse_comments(&deep).comments.is_empty());
+    assert!(serde_json::from_str::<Value>(&nest(129)).is_err());
 }
