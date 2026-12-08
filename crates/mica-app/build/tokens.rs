@@ -10,7 +10,7 @@ pub const TEXT_MIN: f64 = 4.5;
 
 pub fn hex(s: &str) -> Result<u32, String> {
     s.strip_prefix('#')
-        .filter(|h| h.len() == 6)
+        .filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         .and_then(|h| u32::from_str_radix(h, 16).ok())
         .ok_or_else(|| format!("not a #RRGGBB colour: {s:?}"))
 }
@@ -100,6 +100,13 @@ fn need(problems: &mut Vec<String>, what: String, ratio: f64, min: f64) {
 }
 
 pub const MODES: [&str; 2] = ["dark", "light"];
+const FIXED: [&str; 5] = [
+    "badge_bg",
+    "badge_ink",
+    "player_controls",
+    "scrim",
+    "sponsor",
+];
 pub const THEMES: [&str; 3] = ["cinema", "paper", "classic"];
 pub const ROLES: [&str; 6] = ["bg", "ink", "mute", "line", "soft", "hov"];
 
@@ -132,8 +139,17 @@ pub fn check(t: &Value) -> Vec<String> {
             accents.len()
         ));
     }
+    let mut names = std::collections::HashSet::new();
     for a in accents {
         let name = a["name"].as_str().unwrap_or("?");
+        if !names.insert(name) {
+            p.push(format!("accent {name}: name used twice"));
+        }
+        match &a["default_for"] {
+            Value::Null => {}
+            Value::String(t) if THEMES.contains(&t.as_str()) => {}
+            other => p.push(format!("accent {name}: default_for {other} is not a theme")),
+        }
         let acc = color(&a["acc"], &format!("accent {name}"), &mut p);
         let on = color(&a["on_acc"], &format!("accent {name} on_acc"), &mut p);
         need(
@@ -142,6 +158,14 @@ pub fn check(t: &Value) -> Vec<String> {
             contrast(on, acc),
             TEXT_MIN,
         );
+    }
+    for theme in THEMES {
+        let n = accents.iter().filter(|a| a["default_for"] == theme).count();
+        if n != 1 {
+            p.push(format!(
+                "theme {theme}: {n} default accents, needs exactly 1"
+            ));
+        }
     }
     let tiles = t["tiles"].as_array().map(Vec::as_slice).unwrap_or_default();
     if tiles.len() != 8 {
@@ -161,23 +185,50 @@ pub fn check(t: &Value) -> Vec<String> {
             TEXT_MIN,
         );
     }
-    for k in [
-        "badge_bg",
-        "badge_ink",
-        "player_controls",
-        "scrim",
-        "sponsor",
-    ] {
-        color(&t["fixed"][k], &format!("fixed {k}"), &mut p);
-    }
-    for k in ["type", "space"] {
-        if !t[k].is_array() {
-            p.push(format!("{k}: missing"));
+    let [badge_bg, badge_ink, ..] =
+        FIXED.map(|k| color(&t["fixed"][k], &format!("fixed {k}"), &mut p));
+    need(
+        &mut p,
+        "badge text on badge".into(),
+        contrast(badge_ink, badge_bg),
+        TEXT_MIN,
+    );
+    for k in ["badge_bg_alpha", "scrim_alpha"] {
+        if !t["fixed"][k]
+            .as_f64()
+            .is_some_and(|a| (0.0..=1.0).contains(&a))
+        {
+            p.push(format!("fixed {k}: needs a number from 0 to 1"));
         }
     }
+    let styles = t["type"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if styles.is_empty() {
+        p.push("type: missing".into());
+    }
+    for s in styles {
+        let name = s["name"].as_str().unwrap_or("?");
+        if !s["weight"].as_u64().is_some_and(|w| w == 400 || w == 600) {
+            p.push(format!(
+                "type {name}: weight must be 400 or 600 (DESIGN.md §3)"
+            ));
+        }
+        for k in ["size", "line"] {
+            if !s[k].as_f64().is_some_and(|v| v > 0.0) {
+                p.push(format!("type {name}: {k} must be a positive number"));
+            }
+        }
+    }
+    let positive = |v: &Value| v.as_f64().is_some_and(|n| n > 0.0);
+    if !t["space"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty() && a.iter().all(positive))
+    {
+        p.push("space: needs positive numbers".into());
+    }
     for k in ["layout", "radius"] {
-        if !t[k].is_object() {
-            p.push(format!("{k}: missing"));
+        match t[k].as_object() {
+            Some(m) if m.values().all(positive) => {}
+            _ => p.push(format!("{k}: needs positive numbers")),
         }
     }
     p
@@ -277,13 +328,7 @@ pub fn generate(t: &Value) -> Result<String, String> {
     }
     o.push_str("];\n\n/// Same in every theme: these sit on video.\npub mod fixed {\n");
     let f = &t["fixed"];
-    for k in [
-        "badge_bg",
-        "badge_ink",
-        "player_controls",
-        "scrim",
-        "sponsor",
-    ] {
+    for k in FIXED {
         w(
             &mut o,
             format!(
@@ -299,7 +344,7 @@ pub fn generate(t: &Value) -> Result<String, String> {
             format!("    pub const {}: f64 = {:?};\n", ident(k), num(&f[k], k)?),
         );
     }
-    o.push_str("}\n\n/// Type scale (DESIGN.md §3), sizes in points at the 14 pt base.\npub mod text {\n    use super::TypeStyle;\n");
+    o.push_str("}\n\n/// Type scale (DESIGN.md §3) at the default text size.\npub mod text {\n    use super::TypeStyle;\n");
     for s in t["type"].as_array().ok_or("type: missing")? {
         let name = s["name"].as_str().ok_or("type name")?;
         w(
@@ -309,7 +354,10 @@ pub fn generate(t: &Value) -> Result<String, String> {
                 ident(name),
                 num(&s["size"], name)?,
                 num(&s["line"], name)?,
-                num(&s["weight"], name)? as u16,
+                s["weight"]
+                    .as_u64()
+                    .and_then(|w| u16::try_from(w).ok())
+                    .ok_or("type weight")?,
                 num(&s["tracking"], name)?
             ),
         );
@@ -411,6 +459,28 @@ mod tests {
             "SPACE: [f64; 11]",
         ] {
             assert!(src.contains(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn malformed_values_and_accent_defaults_are_reported() {
+        assert!(hex("#+12345").is_err());
+        let mut t: Value =
+            serde_json::from_str(include_str!("../../../design/tokens.json")).unwrap();
+        t["accents"][3]["default_for"] = "cinema".into();
+        t["accents"][4]["name"] = "teal".into();
+        t["type"][0]["weight"] = 700.into();
+        t["fixed"]["scrim_alpha"] = 1.5.into();
+        t["layout"]["top_bar"] = 0.into();
+        let p = check(&t);
+        for want in [
+            "theme cinema: 2 default accents",
+            "accent teal: name used twice",
+            "type display: weight",
+            "fixed scrim_alpha",
+            "layout: needs positive",
+        ] {
+            assert!(p.iter().any(|x| x.starts_with(want)), "{want}: {p:?}");
         }
     }
 }

@@ -105,7 +105,10 @@ pub fn gate(root: &Path) -> Result<(), String> {
         problems.push(format!("generating tokens.rs: {e}"));
     }
     if problems.is_empty() {
-        println!("gate contrast: ok (6 palettes, 6 accents, 8 tiles; DESIGN.md matches)");
+        println!(
+            "gate contrast: ok (6 palettes, 6 accents, 8 tiles, badge text; DESIGN.md colour \
+             tables match; sizes and type are range-checked, not compared with DESIGN.md)"
+        );
         Ok(())
     } else {
         Err(format!(

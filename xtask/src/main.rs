@@ -1,4 +1,4 @@
-//! Developer commands (technical plan §2, §12): std and serde_json only.
+//! Developer commands (technical plan §2, §12).
 //!
 //! - `cargo xtask bundle`: release build of `mica-app`, assembled into `target/Mica.app`,
 //!   ad-hoc signed with the hardened runtime and verified.

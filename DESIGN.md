@@ -34,11 +34,11 @@ Six built-in palettes: three themes, each in dark and light. Cinema dark is the 
 | Green | #3FA34D | #111417 | |
 | Yellow | #F2C230 | #16181A | |
 
-Text and glyphs on an accent fill use `on-acc`, at least 4.5 : 1. Blue, Teal and Green use the dark `#111417`, because white on them measured 3.2–3.7 : 1 (review E-5, 2026-12-08).
+Text and glyphs on an accent fill use `on-acc`, at least 4.5 : 1. Blue, Teal and Green use the dark `#111417`: white on them is only 3.2–3.7 : 1.
 
 Accent is used only for: progress bars, toggles that are on, the selected accent ring, chapter timestamps, new-video dots, the memory meter fill, primary buttons in the welcome film, focus rings and text selection. Subscribe buttons use `ink` on `bg`, like YouTube's black/white button.
 
-**Settings pane tiles** (white glyph on the fill, each at least 4.5 : 1; fills darkened from the prototype for E-5):
+**Settings pane tiles** (white glyph on the fill, each at least 4.5 : 1):
 
 | Pane | Fill | Pane | Fill |
 | --- | --- | --- | --- |
@@ -135,4 +135,4 @@ WCAG 2.2 AA. Every control has a label and role; video cards read as "title, cha
 - `design/welcome.html`: first-launch film and setup.
 - `design/icons.html`, `design/icons/*.svg`: icon set.
 - `design/screens/*.png`: 37 reference screenshots at 1440 × 900.
-- `design/tokens.json`: these tokens as data. `crates/mica-app/build.rs` turns them into Rust constants and checks contrast and banned colours; `cargo xtask gate contrast` checks they match this file.
+- `design/tokens.json`: these tokens as data (see §2, Contrast).

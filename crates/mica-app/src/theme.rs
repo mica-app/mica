@@ -1,11 +1,12 @@
-//! Design tokens generated from design/tokens.json (DESIGN.md §2–4) by build.rs, plus
-//! the Cinema dark values the screens use until the theme engine switches palettes.
+//! Design tokens generated from design/tokens.json (DESIGN.md §2–4) by build.rs, and the
+//! Cinema dark values the screens use today.
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
 use objc2_core_foundation::CGFloat;
 
-// The theme engine (window track) uses the rest as palettes and accents become switchable.
+// shortcut: most generated tokens are unused until palettes and accents can be switched;
+// remove this allow then.
 #[allow(dead_code)]
 pub mod tokens {
     include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
@@ -13,13 +14,36 @@ pub mod tokens {
 
 use tokens::{ACCENTS, PALETTES, layout, radius};
 
-const CINEMA_DARK: tokens::Palette = PALETTES[0].2;
+const fn palette(theme: &str, mode: &str) -> tokens::Palette {
+    let mut i = 0;
+    while i < PALETTES.len() {
+        let (t, m, p) = PALETTES[i];
+        if t.eq_ignore_ascii_case(theme) && m.eq_ignore_ascii_case(mode) {
+            return p;
+        }
+        i += 1;
+    }
+    panic!("no such palette in design/tokens.json")
+}
+
+const fn accent(name: &str) -> tokens::Accent {
+    let mut i = 0;
+    while i < ACCENTS.len() {
+        if ACCENTS[i].name.eq_ignore_ascii_case(name) {
+            return ACCENTS[i];
+        }
+        i += 1;
+    }
+    panic!("no such accent in design/tokens.json")
+}
+
+const CINEMA_DARK: tokens::Palette = palette("cinema", "dark");
 pub const BG: u32 = CINEMA_DARK.bg;
 pub const INK: u32 = CINEMA_DARK.ink;
 pub const MUTE: u32 = CINEMA_DARK.mute;
 pub const LINE: u32 = CINEMA_DARK.line;
 pub const SOFT: u32 = CINEMA_DARK.soft;
-pub const ACC: u32 = ACCENTS[0].acc;
+pub const ACC: u32 = accent("amber").acc;
 /// Duration badge text and fill (fixed colours, they sit on video).
 pub const BADGE_INK: u32 = tokens::fixed::BADGE_INK;
 pub const BADGE_BG: (u32, CGFloat) = (tokens::fixed::BADGE_BG, tokens::fixed::BADGE_BG_ALPHA);
