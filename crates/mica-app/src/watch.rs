@@ -1,0 +1,546 @@
+//! The watch page without playback (docs/ui-build-1.md): the thumbnail where the player
+//! goes with one line saying when playback arrives, then title, channel row, action
+//! pills, description with chapters, comments, and Up next.
+
+use mica_yt::YtError;
+use mica_yt::feed::{Comment, CommentPage, VideoItem, WatchPage};
+use objc2::rc::Retained;
+use objc2::{AnyThread, DefinedClass, MainThreadOnly, sel};
+use objc2_app_kit::*;
+use objc2_foundation::{NSMutableAttributedString, NSRange, NSString};
+
+use crate::theme::*;
+use crate::ui::{
+    Delegate, FlipView, announce, attributed, avatar_hue, badge, dim, flip, join, label,
+    pill_button, rect, text_button, text_height, wrapping,
+};
+
+const UP_NEXT_W: f64 = 400.0;
+const UP_NEXT_THUMB: (f64, f64) = (168.0, 94.0);
+const TWO_COLUMNS_FROM: f64 = 980.0;
+
+pub(crate) struct WatchViews {
+    doc: Retained<FlipView>,
+    player: Retained<FlipView>,
+    title: Retained<NSTextField>,
+    avatar: Retained<FlipView>,
+    channel: Retained<NSButton>,
+    subscribers: Retained<NSTextField>,
+    subscribe: Retained<NSButton>,
+    pills: Vec<Retained<NSButton>>,
+    desc_box: Retained<FlipView>,
+    desc_meta: Retained<NSTextField>,
+    desc: Retained<NSTextField>,
+    chapters: Vec<Retained<NSTextField>>,
+    comments_head: Retained<NSTextField>,
+    comments: Vec<Retained<FlipView>>,
+    more: Retained<NSButton>,
+    comments_token: Option<String>,
+    up_next_head: Retained<NSTextField>,
+    up_next: Vec<Retained<FlipView>>,
+    page: WatchPage,
+}
+
+impl Delegate {
+    pub(crate) fn open_watch(&self, page: WatchPage) {
+        let mtm = self.mtm();
+        let t = self.target();
+        let v = self.views();
+        let doc = flip(mtm, Some(BG), 0.0);
+
+        let player = flip(mtm, Some(0x0B0E10), CARD_RADIUS);
+        if let Some(l) = player.layer() {
+            l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
+        }
+        let note = label(
+            mtm,
+            "Playback arrives in the next build",
+            14.0,
+            true,
+            BADGE_INK,
+        );
+        note.setAlignment(NSTextAlignment::Center);
+        note.setDrawsBackground(true);
+        note.setBackgroundColor(Some(&color_a(BADGE_BG.0, BADGE_BG.1)));
+        note.setWantsLayer(true);
+        if let Some(l) = note.layer() {
+            l.setCornerRadius(18.0);
+            l.setMasksToBounds(true);
+        }
+        player.addSubview(&note);
+        player.setAccessibilityElement(true);
+        player.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+            "{}. Playback arrives in the next build",
+            page.title
+        ))));
+        if let Some(url) = crate::images::thumb_url_named(&page.id, "hq720") {
+            self.thumb_into(&player, &format!("hq720/{}", page.id), &url, 1920);
+        }
+
+        let title = wrapping(mtm, &page.title, 20.0, true, INK, 0);
+        let avatar = flip(mtm, Some(avatar_hue(&page.channel)), 20.0);
+        let channel = text_button(mtm, &page.channel, t, sel!(openWatchTarget:));
+        channel.setAttributedTitle(&attributed(&page.channel, 15.0, true, INK));
+        if let Some(id) = &page.channel_id {
+            channel.setIdentifier(Some(&NSString::from_str(&format!("channel:{id}"))));
+        } else {
+            channel.setEnabled(false);
+        }
+        channel.setAccessibilityRole(Some(unsafe { NSAccessibilityLinkRole }));
+        let subscribers = label(
+            mtm,
+            page.subscribers.as_deref().unwrap_or(""),
+            12.5,
+            false,
+            MUTE,
+        );
+        let subscribe = pill_button(mtm, "Subscribe", t, sel!(retry:), true);
+        dim(&subscribe, "Subscriptions arrive later in this build");
+
+        let mut pills = Vec::new();
+        if let Some(likes) = &page.likes {
+            let b = pill_button(mtm, &format!("{likes} likes"), t, sel!(retry:), false);
+            dim(&b, "Likes are shown only; rating arrives in a later build");
+            pills.push(b);
+        }
+        for (title, when) in [
+            (
+                "Save",
+                "Watch later and playlists arrive later in this build",
+            ),
+            ("Download", "Downloads arrive in a later build"),
+            ("Audio only", "Playback arrives in the next build"),
+            (
+                "Transcript",
+                "Transcripts arrive with playback in the next build",
+            ),
+        ] {
+            let b = pill_button(mtm, title, t, sel!(retry:), false);
+            dim(&b, when);
+            pills.push(b);
+        }
+        let share = pill_button(mtm, "Copy link", t, sel!(copyLink:), false);
+        share.setToolTip(Some(&NSString::from_str("Copy the video's link")));
+        pills.push(share);
+
+        let desc_box = flip(mtm, Some(SOFT), 12.0);
+        let desc_meta = label(
+            mtm,
+            &join([page.views.as_deref(), page.published.as_deref()], " · "),
+            14.0,
+            true,
+            INK,
+        );
+        let desc = wrapping(mtm, &page.description, 14.0, false, INK, 0);
+        desc.setSelectable(true);
+        let chapters: Vec<_> = page
+            .chapters
+            .iter()
+            .map(|c| {
+                let l = label(mtm, "", 14.0, false, INK);
+                let stamp = clock(c.start);
+                let s = attributed(&format!("{stamp}  {}", c.title), 14.0, false, INK);
+                let m = NSMutableAttributedString::initWithAttributedString(
+                    NSMutableAttributedString::alloc(),
+                    &s,
+                );
+                // Chapter timestamps in the accent (DESIGN.md §2).
+                let acc = color(ACC);
+                unsafe {
+                    m.addAttribute_value_range(
+                        NSForegroundColorAttributeName,
+                        &acc,
+                        NSRange::new(0, stamp.encode_utf16().count()),
+                    );
+                }
+                l.setAttributedStringValue(&m);
+                l
+            })
+            .collect();
+        for c in [&*desc_meta as &NSView, &desc] {
+            desc_box.addSubview(c);
+        }
+        for c in &chapters {
+            desc_box.addSubview(c);
+        }
+
+        let comments_head = label(mtm, "Comments", 20.0, true, INK);
+        let more = pill_button(mtm, "Show more comments", t, sel!(moreComments:), false);
+        more.setHidden(true);
+
+        let up_next_head = label(mtm, "Up next", 20.0, true, INK);
+        let up_next: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+
+        for c in [
+            &*player as &NSView,
+            &title,
+            &avatar,
+            &channel,
+            &subscribers,
+            &subscribe,
+            &desc_box,
+            &comments_head,
+            &more,
+            &up_next_head,
+        ] {
+            doc.addSubview(c);
+        }
+        for p in &pills {
+            doc.addSubview(p);
+        }
+        for r in &up_next {
+            doc.addSubview(r);
+        }
+        v.watch_scroll.setDocumentView(Some(&doc));
+        v.watch_scroll.setHidden(false);
+
+        let token = page.comments_token.clone();
+        *self.ivars().watch.borrow_mut() = Some(WatchViews {
+            doc,
+            player,
+            title,
+            avatar,
+            channel,
+            subscribers,
+            subscribe,
+            pills,
+            desc_box,
+            desc_meta,
+            desc,
+            chapters,
+            comments_head,
+            comments: Vec::new(),
+            more,
+            comments_token: None,
+            up_next_head,
+            up_next,
+            page,
+        });
+        self.layout_watch();
+        if let Some(token) = token {
+            self.fetch_comments(token);
+        } else {
+            self.set_comments_head("Comments are turned off or unavailable.");
+        }
+    }
+
+    fn up_next_row(&self, r: &VideoItem) -> Retained<FlipView> {
+        let mtm = self.mtm();
+        let row = flip(mtm, None, 0.0);
+        let (tw, th) = UP_NEXT_THUMB;
+        let thumb = flip(mtm, Some(SOFT), 8.0);
+        thumb.setFrame(rect(0.0, 0.0, tw, th));
+        if let Some(l) = thumb.layer() {
+            l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
+        }
+        if let Some(len) = r.length.as_deref().or(r.live.then_some("Live")) {
+            let b = badge(mtm);
+            b.setStringValue(&NSString::from_str(len));
+            b.sizeToFit();
+            let bw = b.frame().size.width + 10.0;
+            b.setFrame(rect(tw - 4.0 - bw, th - 4.0 - 20.0, bw, 20.0));
+            thumb.addSubview(&b);
+        }
+        if let Some(url) = crate::images::thumb_url(&r.id) {
+            self.thumb_into(&thumb, &r.id, &url, (tw * 1.5) as i32);
+        }
+        let title = wrapping(mtm, &r.title, 14.0, true, INK, 2);
+        let channel = label(mtm, &r.channel, 12.5, false, MUTE);
+        let meta = label(
+            mtm,
+            &join([r.views.as_deref(), r.published.as_deref()], " · "),
+            12.5,
+            false,
+            MUTE,
+        );
+        let hit = text_button(mtm, "", self.target(), sel!(openWatchTarget:));
+        hit.setTransparent(true);
+        hit.setIdentifier(Some(&NSString::from_str(&r.id)));
+        hit.setAccessibilityLabel(Some(&NSString::from_str(&join(
+            [
+                Some(r.title.as_str()),
+                Some(r.channel.as_str()),
+                r.length.as_deref(),
+            ],
+            ", ",
+        ))));
+        for c in [&*thumb as &NSView, &title, &channel, &meta, &hit] {
+            row.addSubview(c);
+        }
+        row
+    }
+
+    pub(crate) fn close_watch(&self) {
+        if self.ivars().watch.borrow_mut().take().is_some() {
+            let v = self.views();
+            v.watch_scroll.setDocumentView(None);
+            v.watch_scroll.setHidden(true);
+        }
+    }
+
+    /// Position the page for the current width: two columns from 980 pt, else Up next
+    /// goes under the description (the prototype's breakpoint).
+    pub(crate) fn layout_watch(&self) {
+        let guard = self.ivars().watch.borrow();
+        let Some(w) = guard.as_ref() else { return };
+        let width = self.views().watch_scroll.contentSize().width;
+        let two = width >= TWO_COLUMNS_FROM;
+        let main_w = if two {
+            width - 2.0 * PAD - UP_NEXT_W - 24.0
+        } else {
+            width - 2.0 * PAD
+        };
+        let x = PAD;
+        let mut y = 20.0;
+        let ph = (main_w * 9.0 / 16.0).round();
+        w.player.setFrame(rect(x, y, main_w, ph));
+        if let Some(note) = w.player.subviews().firstObject() {
+            note.setFrame(rect((main_w - 320.0) / 2.0, ph - 64.0, 320.0, 36.0));
+        }
+        y += ph + 12.0;
+        let h = text_height(&w.title, main_w);
+        w.title.setFrame(rect(x, y, main_w, h));
+        y += h + 12.0;
+        w.avatar.setFrame(rect(x, y, 40.0, 40.0));
+        let cw = w.channel.attributedTitle().size().width.ceil() + 4.0;
+        w.channel.setFrame(rect(x + 52.0, y + 1.0, cw, 20.0));
+        w.subscribers
+            .setFrame(rect(x + 52.0, y + 22.0, 200.0, 16.0));
+        w.subscribe
+            .setFrame(rect(x + 52.0 + cw.max(200.0) + 12.0, y + 2.0, 112.0, 36.0));
+        y += 52.0;
+        let mut px = x;
+        for p in &w.pills {
+            let pw = p.attributedTitle().size().width.ceil() + 32.0;
+            if px + pw > x + main_w {
+                px = x;
+                y += 44.0;
+            }
+            p.setFrame(rect(px, y, pw, 36.0));
+            px += pw + 8.0;
+        }
+        y += 52.0;
+
+        // Description box.
+        let inner = main_w - 24.0;
+        let mut by = 12.0;
+        w.desc_meta.setFrame(rect(12.0, by, inner, 20.0));
+        by += 26.0;
+        let dh = text_height(&w.desc, inner);
+        w.desc.setFrame(rect(12.0, by, inner, dh));
+        by += dh + 8.0;
+        for c in &w.chapters {
+            c.setFrame(rect(12.0, by, inner, 20.0));
+            by += 22.0;
+        }
+        w.desc_box.setFrame(rect(x, y, main_w, by + 12.0));
+        y += by + 12.0 + 24.0;
+
+        let place_up_next = |y: &mut f64, ux: f64, uw: f64| {
+            w.up_next_head.setFrame(rect(ux, *y, uw, 26.0));
+            *y += 36.0;
+            for r in &w.up_next {
+                let h = layout_up_next_row(r, uw);
+                r.setFrame(rect(ux, *y, uw, h));
+                *y += h + 12.0;
+            }
+        };
+        let mut side_y = 20.0;
+        if two {
+            place_up_next(&mut side_y, x + main_w + 24.0, UP_NEXT_W);
+        } else {
+            place_up_next(&mut y, x, main_w);
+            y += 12.0;
+        }
+
+        w.comments_head.setFrame(rect(x, y, main_w, 26.0));
+        y += 40.0;
+        for c in &w.comments {
+            let h = layout_comment(c, main_w);
+            c.setFrame(rect(x, y, main_w, h));
+            y += h + 16.0;
+        }
+        if !w.more.isHidden() {
+            w.more.setFrame(rect(x, y, 200.0, 36.0));
+            y += 52.0;
+        }
+        let height = (y + 40.0).max(side_y + 40.0);
+        w.doc.setFrame(rect(0.0, 0.0, width, height));
+    }
+
+    fn fetch_comments(&self, token: String) {
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            let r = crate::data::comments(&token).await;
+            crate::on_main(move |d| d.on_comments(generation, r));
+        });
+    }
+
+    fn on_comments(&self, generation: u64, r: Result<CommentPage, YtError>) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        let page = match r {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("mica: comments: {e}");
+                self.set_comments_head("Couldn't load comments.");
+                return;
+            }
+        };
+        let rows: Vec<_> = page.comments.iter().map(|c| self.comment_row(c)).collect();
+        {
+            let mut guard = self.ivars().watch.borrow_mut();
+            let Some(w) = guard.as_mut() else { return };
+            if let Some(count) = &page.count {
+                w.comments_head.setStringValue(&NSString::from_str(count));
+            }
+            for r in &rows {
+                w.doc.addSubview(r);
+            }
+            w.comments.extend(rows);
+            w.comments_token = page.continuation.clone();
+            w.more.setHidden(w.comments_token.is_none());
+            w.more.setEnabled(true);
+        }
+        self.layout_watch();
+    }
+
+    pub(crate) fn load_more_comments(&self) {
+        let token = {
+            let guard = self.ivars().watch.borrow();
+            let Some(w) = guard.as_ref() else { return };
+            w.more.setEnabled(false);
+            w.comments_token.clone()
+        };
+        if let Some(t) = token {
+            self.fetch_comments(t);
+        }
+    }
+
+    fn set_comments_head(&self, text: &str) {
+        if let Some(w) = self.ivars().watch.borrow().as_ref() {
+            w.comments_head.setStringValue(&NSString::from_str(text));
+        }
+    }
+
+    fn comment_row(&self, c: &Comment) -> Retained<FlipView> {
+        let mtm = self.mtm();
+        let row = flip(mtm, None, 0.0);
+        let avatar = flip(mtm, Some(avatar_hue(&c.author)), 16.0);
+        let head = label(
+            mtm,
+            &join([Some(c.author.as_str()), Some(c.published.as_str())], " · "),
+            13.0,
+            true,
+            INK,
+        );
+        let text = wrapping(mtm, &c.text, 14.0, false, INK, 0);
+        text.setSelectable(true);
+        let likes = label(
+            mtm,
+            &join(
+                [
+                    c.likes.as_deref().map(|l| format!("{l} likes")).as_deref(),
+                    c.reply_count.as_deref(),
+                ],
+                " · ",
+            ),
+            12.5,
+            false,
+            MUTE,
+        );
+        for v in [&*avatar as &NSView, &head, &text, &likes] {
+            row.addSubview(v);
+        }
+        row.setAccessibilityElement(true);
+        row.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+            "{}: {}",
+            c.author, c.text
+        ))));
+        row
+    }
+
+    pub(crate) fn copy_watch_link(&self) {
+        let guard = self.ivars().watch.borrow();
+        let Some(w) = guard.as_ref() else { return };
+        let link = format!("https://www.youtube.com/watch?v={}", w.page.id);
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        pb.setString_forType(&NSString::from_str(&link), unsafe {
+            NSPasteboardTypeString
+        });
+        announce(&w.doc, "Link copied");
+        if let Some(b) = w.pills.last() {
+            b.setAttributedTitle(&attributed("Link copied", 14.0, true, INK));
+        }
+    }
+}
+
+fn layout_up_next_row(row: &NSView, w: f64) -> f64 {
+    let subs = row.subviews();
+    let (tw, th) = UP_NEXT_THUMB;
+    let tx = tw + 8.0;
+    let text_w = (w - tx).max(80.0);
+    let mut y = 0.0;
+    for (i, v) in subs.iter().enumerate() {
+        match i {
+            0 => v.setFrame(rect(0.0, 0.0, tw, th)),
+            1 => {
+                let h = text_height(&v, text_w).min(38.0);
+                v.setFrame(rect(tx, 0.0, text_w, h));
+                y = h + 4.0;
+            }
+            2 => v.setFrame(rect(tx, y, text_w, 17.0)),
+            3 => v.setFrame(rect(tx, y + 17.0, text_w, 17.0)),
+            _ => v.setFrame(rect(0.0, 0.0, w, th)),
+        }
+    }
+    th
+}
+
+fn layout_comment(row: &NSView, w: f64) -> f64 {
+    let subs = row.subviews();
+    let tx = 44.0;
+    let tw = w - tx;
+    let mut y = 0.0;
+    for (i, v) in subs.iter().enumerate() {
+        match i {
+            0 => v.setFrame(rect(0.0, 0.0, 32.0, 32.0)),
+            1 => {
+                v.setFrame(rect(tx, 0.0, tw, 18.0));
+                y = 22.0;
+            }
+            2 => {
+                let h = text_height(&v, tw);
+                v.setFrame(rect(tx, y, tw, h));
+                y += h + 4.0;
+            }
+            _ => {
+                v.setFrame(rect(tx, y, tw, 17.0));
+                y += 17.0;
+            }
+        }
+    }
+    y.max(32.0)
+}
+
+/// Seconds as "1:02:15" or "3:40".
+fn clock(s: u64) -> String {
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clock_formats_like_youtube() {
+        assert_eq!(super::clock(0), "0:00");
+        assert_eq!(super::clock(220), "3:40");
+        assert_eq!(super::clock(3735), "1:02:15");
+    }
+}

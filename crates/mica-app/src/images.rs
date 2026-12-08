@@ -30,11 +30,16 @@ pub const MAX_CONCURRENT: usize = 6;
 /// `i.ytimg.com` thumbnail URL for a video id; `None` unless the id has YouTube's shape,
 /// so an untrusted id cannot change the path.
 pub fn thumb_url(video_id: &str) -> Option<String> {
+    thumb_url_named(video_id, "mqdefault")
+}
+
+/// Another of YouTube's thumbnail names, such as `hq720` (1280 × 720) for the watch page.
+pub fn thumb_url_named(video_id: &str, name: &str) -> Option<String> {
     let ok = video_id.len() == 11
         && video_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    ok.then(|| format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"))
+    ok.then(|| format!("https://i.ytimg.com/vi/{video_id}/{name}.jpg"))
 }
 
 /// A decoded thumbnail: 32-bit BGRA pixels in an IOSurface. Core Animation shows it

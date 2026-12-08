@@ -14,6 +14,7 @@ mica-yt = { path = "../mica-yt" }
 mica-store = { path = "../mica-store" }
 mica-media = { path = "../mica-media" }
 # The app owns the one tokio runtime for now (plan §3 puts it in mica-core later).
+serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 objc2 = "0.6"
 block2 = "0.6"

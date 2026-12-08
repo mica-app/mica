@@ -1,10 +1,13 @@
 //! Mica — the AppKit binary. See docs/technical-plan.md §3–4.
 
+mod channel;
+mod data;
 mod fonts;
 mod icons;
 mod images;
 mod theme;
 mod ui;
+mod watch;
 
 use std::cell::OnceCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -87,6 +90,15 @@ fn on_main(f: impl FnOnce(&ui::Delegate) + Send + 'static) {
             })
         })
     });
+}
+
+/// Run `f` with the app delegate if we are on the main thread and it exists.
+fn with_app(f: impl FnOnce(&ui::Delegate)) {
+    APP.with(|a| {
+        if let Some(d) = a.get() {
+            f(d)
+        }
+    })
 }
 
 /// Hand freed malloc pages back to the system after a burst of work, at most once per
