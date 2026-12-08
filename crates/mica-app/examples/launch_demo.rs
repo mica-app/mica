@@ -2,6 +2,9 @@
 //! `cargo run -p mica-app --example launch_demo -- --launch-animation=quick [--reduce-motion]
 //!  [--ready-after-ms=N] [--shot=path.png]`
 #![cfg(target_os = "macos")]
+#![allow(unused_imports, dead_code)]
+#[path = "../src/intro.rs"]
+mod intro;
 #[path = "../src/launch.rs"]
 mod launch;
 #[path = "../src/sink.rs"]
@@ -49,7 +52,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flags = launch::Flags::parse(&args);
     let settings = MemorySettings::default();
-    settings.set(launch::KEY_INTRO_DONE, "true");
+    settings.set(intro::KEY_INTRO_DONE, "true");
     let mode = launch::resolve_mode(&settings, flags);
     let reduce = flags.reduce_motion || launch::reduce_motion_enabled();
     let ready_after = arg(&args, "--ready-after-ms=")

@@ -9,10 +9,10 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use crate::intro;
 use crate::sink::SettingsSink;
 
 pub const KEY_MODE: &str = "launch_animation";
-pub const KEY_INTRO_DONE: &str = "intro_done";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -70,7 +70,7 @@ pub fn resolve_mode(settings: &dyn SettingsSink, flags: Flags) -> Mode {
     if let Some(m) = flags.mode {
         return m;
     }
-    if settings.get(KEY_INTRO_DONE).as_deref() != Some("true") {
+    if intro::is_first_launch(settings) {
         return Mode::Off;
     }
     settings
@@ -138,7 +138,9 @@ mod mac {
     const AMBER: (f64, f64, f64) = (0xE8 as f64 / 255., 0xA3 as f64 / 255., 0x3D as f64 / 255.);
     /// The mark is drawn in the SVG's 1024-unit space; this is its visible diameter in those units.
     const MARK_EXTENT: f64 = 700.0;
+    /// The mark's on-screen diameter in points.
     const MARK_POINTS: f64 = 170.0;
+    /// Seconds after which the overlay dissolves even if Home never signals ready.
     const SAFETY_DEADLINE: f64 = 6.0;
 
     pub fn reduce_motion_enabled() -> bool {
@@ -164,7 +166,7 @@ mod mac {
         chime: Option<chime::Chime>,
     }
 
-    /// Put the overlay over `content` and start the animation. Returns `None` when `mode` is Off.
+    /// Put the overlay over `content` and start the animation. Returns false (nothing shown) when `mode` is Off or the overlay cannot be built.
     /// `ready` signals that Home content is ready (a closed sender also counts as ready).
     pub fn show(
         mtm: MainThreadMarker,
@@ -179,6 +181,7 @@ mod mac {
         let cinematic = mode == Mode::Cinematic && !reduce_motion;
         let now = CACurrentMediaTime();
         let Some(overlay) = build_overlay(mtm, content, cinematic, reduce_motion) else {
+            eprintln!("mica: launch animation: the overlay has no backing layer; skipped");
             return false;
         };
         // Make the layers visible now rather than at the end of the run loop turn.
@@ -266,7 +269,7 @@ mod mac {
         let finish = RcBlock::new(move |_t: NonNull<NSTimer>| {
             teardown(&owner);
         });
-        // One-shot: remove everything once the fade has finished.
+        // Fires just after the fade ends so the layer never disappears mid-animation.
         unsafe {
             NSTimer::scheduledTimerWithTimeInterval_repeats_block(secs + 0.05, false, &finish)
         };
@@ -366,6 +369,7 @@ mod mac {
         group.setPosition(CGPoint::new(512.0, 512.0));
         mark.addSublayer(&group);
 
+        // Time stretch: cinematic plays the same choreography 2.2 times slower.
         let t = if cinematic { 2.2 } else { 1.0 };
         for k in 0..6 {
             let theta = f64::from(k) * std::f64::consts::FRAC_PI_3;
@@ -589,7 +593,7 @@ mod tests {
     fn first_launch_never_plays() {
         let s = MemorySettings::default();
         assert_eq!(resolve_mode(&s, Flags::default()), Mode::Off);
-        s.set(KEY_INTRO_DONE, "true");
+        s.set(intro::KEY_INTRO_DONE, "true");
         assert_eq!(resolve_mode(&s, Flags::default()), Mode::Quick);
         s.set(KEY_MODE, "cinematic");
         assert_eq!(resolve_mode(&s, Flags::default()), Mode::Cinematic);

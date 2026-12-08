@@ -2,7 +2,10 @@
 //! activated) and optionally steps through every scene, saving WKWebView snapshots.
 //!
 //! `cargo run -p mica-app --example intro_demo -- [--reduce-motion] [--shots=DIR]
-//!  [--open-secs=N] [--finish-after-secs=N]`
+//!  [--open-secs=N] [--probe]`
+//!
+//! `--probe` checks that remote fetches and image loads are blocked and that the file-panel
+//! reply reaches the page.
 #![cfg(target_os = "macos")]
 #![allow(unused_imports, dead_code)]
 #[path = "../src/intro.rs"]
@@ -125,10 +128,9 @@ fn main() {
         "appearance",
         "accent",
         "app_icon",
-        "import_source",
-        "shorts",
-        "dislike_counts",
-        "dearrow",
+        "shorts_on_home",
+        "addon_dislikes",
+        "addon_dearrow",
         "memory_meter",
     ] {
         println!("{k}={:?}", settings.get(k));

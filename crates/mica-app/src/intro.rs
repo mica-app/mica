@@ -1,5 +1,6 @@
 //! First-run intro, interim: the bundled `welcome.html` in a `WKWebView` in its own window
-//! (docs/ui-build-1.md "First-run intro"). No network, no persistence, destroyed on close.
+//! (docs/ui-build-1.md "First-run intro"). Only `file:` loads are allowed, the web data store
+//! is non-persistent, and everything is destroyed on close.
 //!
 //! The page posts one JSON message when it finishes; this module validates it and writes the
 //! choices through a [`SettingsSink`]. The Takeout/OPML file panel is native; the chosen path goes
@@ -19,7 +20,7 @@ pub enum MessageError {
 /// What the page can ask the host to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Message {
-    /// Open the native file panel; `source` is "takeout" or "file".
+    /// Open the native file panel (the page's own `source` field is not needed here).
     PickFile,
     /// The intro finished or was skipped; these are the settings to store.
     Finish(Vec<(&'static str, String)>),
@@ -29,8 +30,8 @@ fn allowed<'a>(v: &'a serde_json::Value, key: &str, options: &[&str]) -> Option<
     v.get(key)?.as_str().filter(|s| options.contains(s))
 }
 
-/// Settings keys written when the intro ends. Values outside the known sets are dropped, so the
-/// page can never write anything the settings do not understand.
+/// Parse one page message. Unknown types are rejected; finish values outside the known sets
+/// are dropped.
 pub fn parse_message(json: &str) -> Result<Message, MessageError> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|_| MessageError::Json)?;
     match v.get("type").and_then(|t| t.as_str()) {
@@ -40,6 +41,8 @@ pub fn parse_message(json: &str) -> Result<Message, MessageError> {
     }
 }
 
+/// The settings written when the intro ends. Values outside the known sets are dropped, so the
+/// page can never write anything the settings do not understand.
 fn finish_settings(v: &serde_json::Value) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     let mut text = |key: &'static str, field: &str, options: &[&str]| {
@@ -63,7 +66,7 @@ fn finish_settings(v: &serde_json::Value) -> Vec<(&'static str, String)> {
         &["reel-less", "sheet", "frame", "flake", "paper", "mono"],
     );
     text("shorts_on_home", "shorts", &["show", "fewer", "hide"]);
-    // Opt-in features are off unless the page says exactly `true` (plan section 10).
+    // Opt-in features default to off unless the page sends exactly `true`.
     for (key, field) in [
         ("addon_dislikes", "dislikes"),
         ("addon_dearrow", "dearrow"),
@@ -111,16 +114,18 @@ mod mac {
         NSTimer, NSURL,
     };
     use objc2_web_kit::{
-        WKContentRuleList, WKContentRuleListStore, WKNavigationAction, WKNavigationActionPolicy,
-        WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler, WKUserContentController,
-        WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-        WKWebsiteDataStore,
+        WKContentRuleList, WKContentRuleListStore, WKNavigation, WKNavigationAction,
+        WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
+        WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+        WKWebViewConfiguration, WKWebsiteDataStore,
     };
 
     #[derive(Debug, thiserror::Error)]
     pub enum IntroError {
         #[error("intro resources not found (expected Contents/Resources/intro/welcome.html)")]
         NoResources,
+        #[error("WebKit has no content rule list store, so the network cannot be blocked")]
+        NoRuleStore,
     }
 
     #[derive(Clone, Default)]
@@ -164,6 +169,21 @@ mod mac {
         }
 
         unsafe impl WKNavigationDelegate for Delegate {
+            #[unsafe(method(webView:didFailNavigation:withError:))]
+            fn did_fail(&self, _w: &WKWebView, _n: Option<&WKNavigation>, error: &NSError) {
+                self.load_failed(error);
+            }
+
+            #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+            fn did_fail_provisional(
+                &self,
+                _w: &WKWebView,
+                _n: Option<&WKNavigation>,
+                error: &NSError,
+            ) {
+                self.load_failed(error);
+            }
+
             #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
             fn decide(
                 &self,
@@ -196,6 +216,15 @@ mod mac {
     );
 
     impl Delegate {
+        /// A blank black window is worse than none: close it and let the next launch retry.
+        fn load_failed(&self, error: &NSError) {
+            eprintln!(
+                "intro: the page did not load: {}",
+                error.localizedDescription()
+            );
+            schedule_teardown();
+        }
+
         fn handle(&self, json: &str) {
             match parse_message(json) {
                 Ok(Message::PickFile) => self.pick_file(),
@@ -300,7 +329,7 @@ mod mac {
             .ok_or(IntroError::NoResources)
     }
 
-    /// Open the intro (replay from Help calls this too). Does nothing if it is already open.
+    /// Open the intro (also used by Help, Replay the intro). Does nothing if it is already open.
     pub fn show(
         mtm: MainThreadMarker,
         settings: Rc<dyn SettingsSink>,
@@ -411,9 +440,18 @@ mod mac {
                 load_web.loadFileURL_allowingReadAccessToURL(&page, &root);
             }
         });
+        LIVE.with(|l| {
+            *l.borrow_mut() = Some(Window {
+                delegate,
+                window,
+                web,
+            })
+        });
         let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
+            // Registered first so teardown can destroy the blank window.
             eprintln!("intro: no content rule list store; not loading");
-            return Ok(());
+            schedule_teardown();
+            return Err(IntroError::NoRuleStore);
         };
         unsafe {
             store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
@@ -422,14 +460,6 @@ mod mac {
                 Some(&handler),
             );
         }
-
-        LIVE.with(|l| {
-            *l.borrow_mut() = Some(Window {
-                delegate,
-                window,
-                web,
-            })
-        });
         Ok(())
     }
 

@@ -1,5 +1,5 @@
-//! Settings access for the launch animation and the intro, kept behind a small trait so the
-//! real store can be wired in later.
+//! String-keyed settings access for the launch animation and the intro. The app implements it
+//! over the real settings (`startup.rs`); demos and tests use [`MemorySettings`].
 use std::cell::RefCell;
 use std::collections::HashMap;
 

@@ -4,7 +4,7 @@
 //! Test flags: `--data-dir=PATH` (use another data folder), `--force-first-launch` (play the
 //! intro again; only honoured together with `--data-dir`, so real data is never reset by
 //! accident), plus the flags of [`launch::Flags`].
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
@@ -74,6 +74,7 @@ impl SettingsSink for CoreSink {
         }
     }
 
+    /// Text first, then parsed JSON, so "true" reaches boolean settings and "teal" a choice.
     fn set(&self, key: &str, value: &str) {
         let as_text = Value::String(value.to_owned());
         let stored = self.0.set_raw(key, as_text)
@@ -86,14 +87,17 @@ impl SettingsSink for CoreSink {
 
 thread_local! {
     static READY: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
+    /// Home finished loading before the animation started; `begin` then signals at once.
+    static READY_EARLY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Home's first cards (or its first error) are on screen: let the launch animation end.
 pub fn home_ready() {
-    READY.with(|r| {
-        if let Some(tx) = r.borrow_mut().take() {
+    READY.with(|r| match r.borrow_mut().take() {
+        Some(tx) => {
             let _ = tx.send(());
         }
+        None => READY_EARLY.with(|e| e.set(true)),
     });
 }
 
@@ -101,7 +105,8 @@ pub fn home_ready() {
 pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
     let args: Vec<String> = std::env::args().collect();
     let flags = launch::Flags::parse(&args);
-    let sink: Rc<dyn SettingsSink> = Rc::new(CoreSink(settings().clone()));
+    let sink = sink();
+    let reduce = flags.reduce_motion || launch::reduce_motion_enabled();
 
     if args.iter().any(|a| a == "--force-first-launch") {
         if args.iter().any(|a| a.starts_with("--data-dir=")) {
@@ -110,34 +115,38 @@ pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
             eprintln!("mica: --force-first-launch is ignored without --data-dir");
         }
     }
-    if intro::is_first_launch(&*sink) {
-        open_intro(
-            mtm,
-            sink,
-            flags.reduce_motion || launch::reduce_motion_enabled(),
-        );
+    // If the intro cannot open it stays unfinished and retries next launch; the app starts
+    // normally meanwhile (no animation, because the intro is not done).
+    if intro::is_first_launch(&*sink) && open_intro(mtm, sink.clone(), reduce) {
         return;
     }
 
     let mode = launch::resolve_mode(&*sink, flags);
-    let reduce = flags.reduce_motion || launch::reduce_motion_enabled();
     let Some(content) = window.contentView() else {
+        eprintln!("mica: the window has no content view; no launch animation");
         return;
     };
     let (tx, rx) = channel();
+    if READY_EARLY.with(|e| e.get()) {
+        let _ = tx.send(());
+    }
     if launch::show(mtm, &content, mode, reduce, rx) {
         READY.with(|r| *r.borrow_mut() = Some(tx));
     }
 }
 
+fn sink() -> Rc<dyn SettingsSink> {
+    Rc::new(CoreSink(settings().clone()))
+}
+
 /// Help → Replay the intro (command `help.intro`).
 #[allow(dead_code)] // the Help screen calls this once it exists
 pub fn replay_intro(mtm: MainThreadMarker) {
-    let sink: Rc<dyn SettingsSink> = Rc::new(CoreSink(settings().clone()));
-    open_intro(mtm, sink, launch::reduce_motion_enabled());
+    open_intro(mtm, sink(), launch::reduce_motion_enabled());
 }
 
-fn open_intro(mtm: MainThreadMarker, sink: Rc<dyn SettingsSink>, reduce_motion: bool) {
+/// False (after logging) if the intro could not open.
+fn open_intro(mtm: MainThreadMarker, sink: Rc<dyn SettingsSink>, reduce_motion: bool) -> bool {
     let pending = sink.clone();
     // The Takeout importer is not in the store yet: keep the path for it and parse nothing.
     let on_import = Rc::new(move |path: String| {
@@ -153,9 +162,9 @@ fn open_intro(mtm: MainThreadMarker, sink: Rc<dyn SettingsSink>, reduce_motion: 
     {
         options.hidden_test_window = std::env::var_os("MICA_TEST_WINDOW").is_some();
     }
-    if let Err(e) = intro::show(mtm, sink, on_import, options) {
-        eprintln!("mica: could not show the intro: {e}");
-    }
+    intro::show(mtm, sink, on_import, options)
+        .inspect_err(|e| eprintln!("mica: could not show the intro: {e}"))
+        .is_ok()
 }
 
 #[cfg(test)]
