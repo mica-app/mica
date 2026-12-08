@@ -440,7 +440,7 @@ impl Controller {
         match view {
             View::Pane(pane) => {
                 let t = label(mtm, pane.title(), 20.0, true, p.ink);
-                t.setFrame(rect(x0, y, cw, 28.0));
+                t.setFrame(rect(x0, y, cw, 32.0));
                 t.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
                 doc.addSubview(&t);
                 y += 44.0;
@@ -631,19 +631,23 @@ impl Controller {
         r.addSubview(&ctl);
     }
 
-    /// The command list with its keys. Read-only for now (rebinding is not built).
+    /// The command list with its keys. Read-only: the registry has no override layer yet.
     fn shortcuts(&self, mtm: MainThreadMarker, doc: &FlipView, x: f64, y: f64, w: f64) -> f64 {
         let p = pal();
         let cmds: Vec<_> = COMMANDS.iter().filter(|c| !c.keys.is_empty()).collect();
+        let note = label(mtm, "Rebinding arrives soon.", 12.0, false, p.mute);
+        note.setFrame(rect(x, y - 8.0, w, 22.0));
+        doc.addSubview(&note);
+        let y = y + 26.0;
         let card = flip(mtm, Some(p.soft), 12.0);
         card.setFrame(rect(x, y, w, cmds.len() as f64 * 40.0));
         for (i, c) in cmds.iter().enumerate() {
             let t = label(mtm, c.title, 14.0, false, p.ink);
-            t.setFrame(rect(16.0, i as f64 * 40.0 + 10.0, w * 0.5, 18.0));
+            t.setFrame(rect(16.0, i as f64 * 40.0 + 7.0, w * 0.5, 26.0));
             let keys: Vec<_> = c.keys.iter().map(|k| pretty_keys(k)).collect();
             let k = label(mtm, &keys.join("   "), 14.0, true, p.mute);
             k.setAlignment(NSTextAlignment::Right);
-            k.setFrame(rect(w * 0.5, i as f64 * 40.0 + 10.0, w * 0.5 - 16.0, 18.0));
+            k.setFrame(rect(w * 0.5, i as f64 * 40.0 + 7.0, w * 0.5 - 16.0, 26.0));
             card.addSubview(&t);
             card.addSubview(&k);
         }
