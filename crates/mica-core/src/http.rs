@@ -74,11 +74,14 @@ impl Body {
     }
 }
 
+/// Hosts that are reachable only while the user has turned the feature on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Addon {
+pub enum OptIn {
     SponsorBlock,
     Dislikes,
     DeArrow,
+    /// Online search suggestions: sends what is typed to YouTube, so off by default.
+    SearchSuggestions,
 }
 
 /// Hosts always allowed (§11 network destinations).
@@ -98,25 +101,39 @@ pub struct Policy {
     sponsorblock: AtomicBool,
     dislikes: AtomicBool,
     dearrow: AtomicBool,
+    suggestions: AtomicBool,
     #[cfg(test)]
     loopback_ports: Vec<u16>,
 }
 
 impl Policy {
-    fn flag(&self, a: Addon) -> &AtomicBool {
+    fn flag(&self, a: OptIn) -> &AtomicBool {
         match a {
-            Addon::SponsorBlock => &self.sponsorblock,
-            Addon::Dislikes => &self.dislikes,
-            Addon::DeArrow => &self.dearrow,
+            OptIn::SponsorBlock => &self.sponsorblock,
+            OptIn::Dislikes => &self.dislikes,
+            OptIn::DeArrow => &self.dearrow,
+            OptIn::SearchSuggestions => &self.suggestions,
         }
     }
 
-    pub fn set_addon(&self, a: Addon, on: bool) {
+    pub fn set(&self, a: OptIn, on: bool) {
         self.flag(a).store(on, Ordering::Relaxed);
     }
 
-    pub fn addon(&self, a: Addon) -> bool {
+    pub fn is_on(&self, a: OptIn) -> bool {
         self.flag(a).load(Ordering::Relaxed)
+    }
+
+    /// Take every opt-in from the user's settings. Call at launch and on every settings
+    /// change, so the settings stay the one place this state lives.
+    pub fn follow(&self, s: &crate::Settings) {
+        use crate::settings::{
+            ClickbaitFilter, DislikeCounts, SearchSuggestionsOnline, SponsorSkip,
+        };
+        self.set(OptIn::SponsorBlock, s.get::<SponsorSkip>());
+        self.set(OptIn::Dislikes, s.get::<DislikeCounts>());
+        self.set(OptIn::DeArrow, s.get::<ClickbaitFilter>());
+        self.set(OptIn::SearchSuggestions, s.get::<SearchSuggestionsOnline>());
     }
 
     fn host_ok(&self, h: &str) -> bool {
@@ -124,8 +141,9 @@ impl Policy {
             || h.strip_suffix(".googlevideo.com")
                 .is_some_and(|s| !s.is_empty() && s.split('.').all(|l| !l.is_empty()))
             || (h == "sponsor.ajay.app"
-                && (self.addon(Addon::SponsorBlock) || self.addon(Addon::DeArrow)))
-            || (h == "returnyoutubedislikeapi.com" && self.addon(Addon::Dislikes))
+                && (self.is_on(OptIn::SponsorBlock) || self.is_on(OptIn::DeArrow)))
+            || (h == "returnyoutubedislikeapi.com" && self.is_on(OptIn::Dislikes))
+            || (h == "suggestqueries-clients6.youtube.com" && self.is_on(OptIn::SearchSuggestions))
     }
 
     pub fn allows(&self, u: &Url) -> bool {
@@ -304,15 +322,32 @@ mod tests {
         let sb = url("https://sponsor.ajay.app/api/skipSegments/abcd");
         let ryd = url("https://returnyoutubedislikeapi.com/votes?videoId=x");
         assert!(!p.allows(&sb) && !p.allows(&ryd));
-        p.set_addon(Addon::SponsorBlock, true);
+        p.set(OptIn::SponsorBlock, true);
         assert!(p.allows(&sb) && !p.allows(&ryd));
-        p.set_addon(Addon::SponsorBlock, false);
-        p.set_addon(Addon::DeArrow, true);
+        p.set(OptIn::SponsorBlock, false);
+        p.set(OptIn::DeArrow, true);
         assert!(p.allows(&sb));
-        p.set_addon(Addon::Dislikes, true);
+        p.set(OptIn::Dislikes, true);
         assert!(p.allows(&ryd));
-        p.set_addon(Addon::Dislikes, false);
+        p.set(OptIn::Dislikes, false);
         assert!(!p.allows(&ryd));
+    }
+
+    #[test]
+    fn online_suggestions_only_while_opted_in() {
+        use crate::settings::{MemoryBackend, SearchSuggestionsOnline, SponsorSkip};
+        let u = url("https://suggestqueries-clients6.youtube.com/complete/search?q=ab");
+        let p = Policy::default();
+        let s = crate::Settings::new(MemoryBackend::default());
+        p.follow(&s);
+        assert!(!p.allows(&u), "off by default");
+        assert!(p.is_on(OptIn::SponsorBlock), "sponsor skip defaults on");
+        s.set::<SearchSuggestionsOnline>(true);
+        s.set::<SponsorSkip>(false);
+        p.follow(&s);
+        assert!(p.allows(&u));
+        assert!(!p.is_on(OptIn::SponsorBlock));
+        assert!(!p.allows(&url("https://suggestqueries.google.com/complete/search")));
     }
 
     /// A one-shot HTTP server; returns its port and a handle yielding the request head.
