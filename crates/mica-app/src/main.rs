@@ -11,6 +11,7 @@ mod launch;
 #[allow(dead_code)] // the in-memory stub is for tests and examples
 mod sink;
 mod startup;
+mod state;
 mod theme;
 mod ui;
 mod watch;
@@ -32,14 +33,8 @@ use objc2_app_kit::NSApplication;
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .max_blocking_threads(2)
-            .thread_stack_size(256 * 1024)
-            .thread_name("mica-rt")
-            .enable_all()
-            .build()
-            .unwrap_or_else(|e| fatal(&format!("tokio runtime: {e}")))
+        mica_core::runtime::build()
+            .unwrap_or_else(|e| fatal(&format!("tokio runtime: {}", e.kind())))
     })
 }
 
@@ -141,6 +136,7 @@ fn main() {
     quiet_panics();
     let app = autoreleasepool(|_| {
         fonts::register();
+        state::init();
         let app = NSApplication::sharedApplication(mtm);
         let delegate = ui::Delegate::new(mtm);
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));

@@ -9,7 +9,9 @@ use objc2_app_kit::*;
 use objc2_foundation::NSString;
 
 use crate::theme::*;
-use crate::ui::{Delegate, avatar_hue, dim, flip, join, label, pill_button, rect};
+use objc2::DefinedClass;
+
+use crate::ui::{Delegate, avatar_hue, flip, join, label, pill_button, rect};
 
 const BASE_H: f64 = 148.0;
 /// YouTube channel banners are about 6.2 : 1.
@@ -68,8 +70,14 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
         false,
         MUTE,
     );
-    let subscribe = pill_button(mtm, "Subscribe", d.target(), sel!(laterNote:), true);
-    dim(&subscribe, "Subscriptions arrive later in this build");
+    let subscribe = pill_button(mtm, "Subscribe", d.target(), sel!(toggleSubscribe:), true);
+    *d.ivars().channel_row.borrow_mut() = Some(mica_store::ChannelRow {
+        id: page.id.clone(),
+        title: page.title.clone(),
+        handle: page.handle.clone(),
+        avatar_url: page.avatar.clone(),
+    });
+    crate::ui::sync_subscribe(&subscribe, page.id.clone());
     for v in [
         &*banner as &NSView,
         &avatar,

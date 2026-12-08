@@ -21,7 +21,8 @@ use crate::fonts::font;
 use crate::icons;
 use crate::images::{self, CACHE_BYTES, Lru, Surface};
 use crate::theme::*;
-use crate::{data, guard};
+use crate::{data, guard, state};
+use mica_core::settings::{HistoryPaused, SearchHistoryPaused, SearchSuggestionsOnline};
 
 mod thumbs;
 mod views;
@@ -148,14 +149,16 @@ pub struct Ivars {
     /// Whether the rail was showing at the last layout.
     rail_shown: Cell<bool>,
     chip: Cell<usize>,
-    /// shortcut: in memory until mica-store's `search_history` lands; feeds suggestions.
-    searches: RefCell<Vec<String>>,
+    /// Bumped per keystroke so a late online answer for older text is dropped.
+    suggest_seq: Cell<u64>,
+    /// The channel on screen (channel page or watch page), for Subscribe.
+    pub(crate) channel_row: RefCell<Option<mica_store::ChannelRow>>,
     pub(crate) watch: RefCell<Option<crate::watch::WatchViews>>,
     /// The watch page's large image, outside the LRU.
     pinned: RefCell<Vec<Rc<Surface>>>,
     toast_seq: Cell<u64>,
     /// Home's topic channels not loaded yet.
-    more_topics: RefCell<Vec<&'static str>>,
+    more_topics: RefCell<Vec<data::HomeSource>>,
     fetching_more: Cell<bool>,
 }
 
@@ -202,7 +205,10 @@ define_class!(
         fn did_finish_launching(&self, _n: &NSNotification) {
             guard(|| {
                 self.build();
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 let start = std::env::var("MICA_TEST_ROUTE").ok().and_then(|r| test_route(&r));
+                #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+                let start = None;
                 self.navigate(start.unwrap_or(Route::Home));
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
@@ -449,6 +455,41 @@ define_class!(
             })
         }
 
+        #[unsafe(method(toggleSubscribe:))]
+        fn toggle_subscribe(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                let Some(row) = self.ivars().channel_row.borrow().clone() else { return };
+                let Some(b) = sender.map(|b| b.retain()) else { return };
+                let now = b.tag() == 1; // tag 1 = subscribed
+                let b = dispatch2::MainThreadBound::new(b, self.mtm());
+                let id = row.id.clone();
+                state::with_store(
+                    move |s| {
+                        if now { s.unsubscribe(&id) } else { s.subscribe(&row, "mica") }?;
+                        Ok(!now)
+                    },
+                    move |d, r| match r {
+                        Some(on) => {
+                            style_subscribe(b.get(d.mtm()), on);
+                            d.toast(if on { "Subscribed" } else { "Unsubscribed" });
+                        }
+                        None => d.toast("Couldn't save that. Try again."),
+                    },
+                );
+            })
+        }
+
+        #[unsafe(method(saveWatchLater:))]
+        fn save_watch_later(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let Some(row) = self.watch_video_row() else { return };
+                state::with_store(
+                    move |s| s.add_to_playlist(mica_store::WATCH_LATER, &row),
+                    |d, r| d.toast(if r.is_some() { "Saved to Watch later" } else { "Couldn't save that. Try again." }),
+                );
+            })
+        }
+
         #[unsafe(method(laterNote:))]
         fn later_note(&self, sender: Option<&NSButton>) {
             guard(|| {
@@ -471,11 +512,12 @@ define_class!(
 );
 
 /// `MICA_TEST_ROUTE=watch:<id>|channel:<id>|search:<q>` opens a screen in a test window.
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
 fn test_route(s: &str) -> Option<Route> {
     let (kind, arg) = s.split_once(':')?;
     Some(match kind {
-        "watch" => Route::Watch(arg.into()),
-        "channel" => Route::Channel(arg.into()),
+        "watch" if data::valid_video_id(arg) => Route::Watch(arg.into()),
+        "channel" if data::valid_channel_id(arg) => Route::Channel(arg.into()),
         "search" => Route::Search(arg.into()),
         _ => return None,
     })
@@ -501,7 +543,8 @@ impl Delegate {
             collapsed: Cell::new(false),
             rail_shown: Cell::new(false),
             chip: Cell::new(0),
-            searches: RefCell::new(Vec::new()),
+            suggest_seq: Cell::new(0),
+            channel_row: RefCell::new(None),
             watch: RefCell::new(None),
             pinned: RefCell::new(Vec::new()),
             toast_seq: Cell::new(0),
@@ -525,7 +568,10 @@ impl Delegate {
     fn build(&self) {
         let mtm = self.mtm();
         let app = NSApplication::sharedApplication(mtm);
-        let test = std::env::var_os("MICA_TEST_WINDOW").is_some();
+        // Test hooks exist only in debug builds or with `--features test-hooks`, never in
+        // a release bundle (security review).
+        let test = cfg!(any(debug_assertions, feature = "test-hooks"))
+            && std::env::var_os("MICA_TEST_WINDOW").is_some();
         app.setActivationPolicy(if test {
             NSApplicationActivationPolicy::Accessory
         } else {
@@ -1183,8 +1229,8 @@ impl Delegate {
         }
     }
 
-    /// Home: the topic channels until subscriptions exist (spec "Data"); a chip runs a
-    /// search for its topic.
+    /// Home: the latest from subscribed channels, else the topic channels (spec "Data");
+    /// a chip browses or searches its topic.
     fn load_home(&self) {
         let chip = self.ivars().chip.get();
         self.ivars().more_topics.borrow_mut().clear();
@@ -1199,21 +1245,40 @@ impl Delegate {
             }
             return;
         }
-        // Two topics first; the rest load as the grid nears its end. Each topic page
-        // parse leaves 2–3 MB of malloc residue (open bug), so five at launch broke the
-        // idle gate (50 MB).
-        let (first, rest) = data::TOPICS.split_at(2);
-        self.ivars()
-            .more_topics
-            .borrow_mut()
-            .extend(rest.iter().map(|t| t.1));
-        let first: Vec<&'static str> = first.iter().map(|t| t.1).collect();
+        let generation = self.ivars().generation.get();
+        self.show_status("Loading videos…", false);
+        state::with_store(
+            |s| s.subscriptions(),
+            move |d, subs| {
+                if generation != d.ivars().generation.get() {
+                    return;
+                }
+                let sources: Vec<data::HomeSource> = match subs {
+                    Some(subs) if !subs.is_empty() => subs
+                        .into_iter()
+                        .map(|c| data::HomeSource::Channel(c.id))
+                        .collect(),
+                    _ => data::TOPICS
+                        .iter()
+                        .map(|t| data::HomeSource::Topic(t.1))
+                        .collect(),
+                };
+                d.load_home_from(sources);
+            },
+        );
+    }
+
+    /// Two sources first; the rest load as the grid nears its end. Each page parse leaves
+    /// 2–3 MB of malloc residue (open bug), so five at launch broke the idle gate (50 MB).
+    fn load_home_from(&self, mut sources: Vec<data::HomeSource>) {
+        let rest = sources.split_off(sources.len().min(2));
+        *self.ivars().more_topics.borrow_mut() = rest;
         self.load_grid(async move {
             let mut feeds = Vec::new();
             let mut last_err = None;
-            for id in first {
-                match data::topic(id).await {
-                    Ok(f) => feeds.push(f.videos),
+            for src in &sources {
+                match data::home_videos(src).await {
+                    Ok(v) => feeds.push(v),
                     Err(e) => last_err = Some(e),
                 }
             }
@@ -1237,12 +1302,12 @@ impl Delegate {
             let mut m = self.ivars().more_topics.borrow_mut();
             (!m.is_empty()).then(|| m.remove(0))
         };
-        let Some(id) = next else { return };
+        let Some(src) = next else { return };
         self.ivars().fetching_more.set(true);
         let generation = self.ivars().generation.get();
         crate::runtime().spawn(async move {
-            let r = data::topic(id).await;
-            crate::on_main(move |d| d.on_more(generation, r.map(|f| f.videos)));
+            let r = data::home_videos(&src).await;
+            crate::on_main(move |d| d.on_more(generation, r));
         });
     }
 
@@ -1343,6 +1408,10 @@ impl Delegate {
         match r {
             Ok(page) => {
                 self.show_status("", false);
+                if !state::get::<HistoryPaused>() {
+                    let row = video_row(&page);
+                    state::write(move |s| s.add_history(&row, 0.0));
+                }
                 self.open_watch(page);
                 self.restore_scroll();
             }
@@ -1360,18 +1429,36 @@ impl Delegate {
     // ---- Search suggestions ----
 
     fn remember_search(&self, q: &str) {
-        let mut s = self.ivars().searches.borrow_mut();
-        s.retain(|x| !x.eq_ignore_ascii_case(q));
-        s.insert(0, q.to_owned());
-        s.truncate(50);
+        if state::get::<SearchHistoryPaused>() {
+            return;
+        }
+        let q = q.to_owned();
+        state::write(move |s| s.record_search(&q));
     }
 
-    /// Past searches that start with what is typed (plan §4: suggestions also come from
-    /// YouTube; that source is an open bug until its host is allowed).
+    /// Past searches starting with what is typed, then YouTube's suggestions when the
+    /// user has switched them on (Settings → Privacy; off by default).
     fn update_suggestions(&self) {
+        let typed = self.views().field.stringValue().to_string();
+        let local = state::read_now(|s| s.recent_searches(typed.trim(), 8)).unwrap_or_default();
+        self.show_suggestions(merge_suggestions(local.clone(), Vec::new(), &typed));
+        let seq = self.ivars().suggest_seq.get() + 1;
+        self.ivars().suggest_seq.set(seq);
+        if typed.trim().is_empty() || !state::get::<SearchSuggestionsOnline>() {
+            return;
+        }
+        crate::runtime().spawn(async move {
+            let online = data::online_suggestions(typed.trim()).await;
+            crate::on_main(move |d| {
+                if d.ivars().suggest_seq.get() == seq {
+                    d.show_suggestions(merge_suggestions(local, online, &typed));
+                }
+            });
+        });
+    }
+
+    fn show_suggestions(&self, matches: Vec<String>) {
         let v = self.views();
-        let typed = v.field.stringValue().to_string().to_lowercase();
-        let matches = suggestions(&self.ivars().searches.borrow(), &typed);
         for old in v.suggest.subviews().iter() {
             old.removeFromSuperview();
         }
@@ -1501,15 +1588,58 @@ fn push_capped(list: &mut Vec<Visit>, r: Visit) {
     list.push(r);
 }
 
-/// Up to 8 past searches starting with `typed` (case-insensitive), most recent first.
-fn suggestions(past: &[String], typed: &str) -> Vec<String> {
-    if typed.is_empty() {
-        return past.iter().take(8).cloned().collect();
+/// What the store keeps of a watch page's video.
+pub(crate) fn video_row(p: &WatchPage) -> mica_store::VideoRow {
+    mica_store::VideoRow {
+        id: p.id.clone(),
+        title: p.title.clone(),
+        channel_id: p.channel_id.clone(),
+        channel_title: Some(p.channel.clone()),
+        views: p.views.clone(),
+        thumb_url: images::thumb_url(&p.id),
+        ..Default::default()
     }
-    past.iter()
-        .filter(|q| q.to_lowercase().starts_with(typed) && q.to_lowercase() != typed)
-        .take(8)
-        .cloned()
+}
+
+/// A Subscribe button's look for `on` (tag 1 = subscribed): `ink` fill to subscribe,
+/// `soft` once subscribed (DESIGN.md "Buttons").
+pub(crate) fn style_subscribe(b: &NSButton, on: bool) {
+    let (title, fg, bg) = if on {
+        ("Subscribed", INK, SOFT)
+    } else {
+        ("Subscribe", BG, INK)
+    };
+    b.setTag(on as NSInteger);
+    b.setAttributedTitle(&attributed(title, 14.0, true, fg));
+    if let Some(l) = b.layer() {
+        l.setBackgroundColor(Some(&color(bg).CGColor()));
+    }
+}
+
+/// Show whether the channel on screen is subscribed, once the store answers.
+pub(crate) fn sync_subscribe(b: &NSButton, channel_id: String) {
+    let b = dispatch2::MainThreadBound::new(b.retain(), b.mtm());
+    state::with_store(
+        move |s| s.is_subscribed(&channel_id),
+        move |d, r| {
+            style_subscribe(b.get(d.mtm()), r.unwrap_or(false));
+        },
+    );
+}
+
+/// Past searches first, then online ones, without repeats or the typed text itself;
+/// at most 10.
+fn merge_suggestions(local: Vec<String>, online: Vec<String>, typed: &str) -> Vec<String> {
+    let typed = typed.trim().to_lowercase();
+    let mut seen = HashSet::new();
+    local
+        .into_iter()
+        .chain(online)
+        .filter(|q| {
+            let k = q.trim().to_lowercase();
+            k != typed && seen.insert(k)
+        })
+        .take(10)
         .collect()
 }
 
@@ -1584,15 +1714,15 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_match_prefix_recent_first() {
-        let past = vec![
-            "rust talks".to_string(),
-            "Rust tutorial".into(),
-            "jazz".into(),
-        ];
-        assert_eq!(suggestions(&past, "ru"), ["rust talks", "Rust tutorial"]);
-        assert_eq!(suggestions(&past, "jazz"), Vec::<String>::new());
-        assert_eq!(suggestions(&past, "").len(), 3);
+    fn suggestions_put_history_first_without_repeats() {
+        let local = vec!["rust talks".to_string(), "rust".into()];
+        let online = vec!["Rust Talks".to_string(), "rust book".into()];
+        assert_eq!(
+            merge_suggestions(local, online, "Rust"),
+            ["rust talks", "rust book"]
+        );
+        let many: Vec<String> = (0..20).map(|i| format!("q{i}")).collect();
+        assert_eq!(merge_suggestions(many, vec![], "").len(), 10);
     }
 
     #[test]
@@ -1632,7 +1762,12 @@ mod tests {
 
     #[test]
     fn test_routes_parse() {
-        assert_eq!(test_route("watch:abc"), Some(Route::Watch("abc".into())));
+        assert_eq!(
+            test_route("watch:dQw4w9WgXcQ"),
+            Some(Route::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(test_route("watch:../x"), None);
+        assert_eq!(test_route("channel:UCnot-an-id"), None);
         assert_eq!(test_route("search:a:b"), Some(Route::Search("a:b".into())));
         assert_eq!(test_route("nope"), None);
     }

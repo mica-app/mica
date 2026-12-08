@@ -97,8 +97,19 @@ impl Delegate {
             false,
             MUTE,
         );
-        let subscribe = pill_button(mtm, "Subscribe", t, sel!(retry:), true);
-        dim(&subscribe, "Subscriptions arrive later in this build");
+        let subscribe = pill_button(mtm, "Subscribe", t, sel!(toggleSubscribe:), true);
+        match &page.channel_id {
+            Some(id) => {
+                *self.ivars().channel_row.borrow_mut() = Some(mica_store::ChannelRow {
+                    id: id.clone(),
+                    title: page.channel.clone(),
+                    handle: None,
+                    avatar_url: page.avatar.clone(),
+                });
+                crate::ui::sync_subscribe(&subscribe, id.clone());
+            }
+            None => dim(&subscribe, "This channel can't be subscribed to from here"),
+        }
 
         let mut pills = Vec::new();
         if let Some(likes) = &page.likes {
@@ -107,10 +118,6 @@ impl Delegate {
             pills.push(b);
         }
         for (title, when) in [
-            (
-                "Save",
-                "Watch later and playlists arrive later in this build",
-            ),
             ("Download", "Downloads arrive in a later build"),
             ("Audio only", "Playback arrives in the next build"),
             (
@@ -122,6 +129,8 @@ impl Delegate {
             dim(&b, when);
             pills.push(b);
         }
+        let save = pill_button(mtm, "Save to Watch later", t, sel!(saveWatchLater:), false);
+        pills.insert(usize::from(page.likes.is_some()), save);
         let share = pill_button(mtm, "Copy link", t, sel!(copyLink:), false);
         share.setToolTip(Some(&NSString::from_str("Copy the video's link")));
         pills.push(share);
@@ -465,6 +474,14 @@ impl Delegate {
             c.author, c.text
         ))));
         row
+    }
+
+    pub(crate) fn watch_video_row(&self) -> Option<mica_store::VideoRow> {
+        self.ivars()
+            .watch
+            .borrow()
+            .as_ref()
+            .map(|w| crate::ui::video_row(&w.page))
     }
 
     pub(crate) fn copy_watch_link(&self) {
