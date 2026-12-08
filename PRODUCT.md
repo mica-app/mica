@@ -54,7 +54,7 @@ The only native macOS YouTube client built for near-zero RAM, with no account, n
 - Binding type constraints: Inter variable with the optical-size axis, tight negative tracking on headings, at most two weights, no monospace in the UI.
 - Layout reference for Mica (2026-12-06, overrides the earlier Linear reference for this app): YouTube's familiar layout and conventions (top search, sidebar order, 3x3 grid then a Shorts row, watch page with Up next). The user rejected extra concepts such as subscription groups: keep it easy for playing. Identity comes from colour, logo and icons, never YouTube's red or marks.
 - Default theme: Cinema (blue-black #111417, screen white #E9ECEE, amber #E8A33D). Default app icon: Reel-less.
-- No splash screen or fake loader; busy states on slow actions instead. Light and dark themes, following the system first, choice saved, no flash.
+- No fake loaders; busy states on slow actions instead. **Owner exception, 2026-12-08:** a short branded launch animation on every launch (Off, Quick by default, Cinematic), shown only while the app really boots and never delaying it; spec in docs/ui-build-1.md. Light and dark themes, following the system first, choice saved, no flash.
 - Deliberate exception, requested 2026-12-06 and reworked 2026-12-07: an interactive cinematic setup walkthrough on first launch only (design/welcome.html: living background, generated music, real choices with live previews, try-it scenes), always skippable, replayable from Help, calm under Reduce Motion, 60 fps on Retina.
 - The app icon is customizable: several designs plus accent-following variants (Dock icon only; the Finder icon stays default).
 
