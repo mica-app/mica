@@ -416,15 +416,23 @@ mod tests {
                 c.menu
             );
             assert!(c.menu.len() >= 2, "{}: needs a menu item", c.id);
-            // Keyboard route: default keys, else the ⌘K bar, which lists every command
-            // by title and is itself bound to a key.
+        }
+        // Keyboard route: default keys, or the ⌘K bar, which finds a command by its title.
+        // So the bar needs a key and every keyless command a title of its own.
+        assert!(find("view.command_bar").is_some_and(|c| c.keys.contains(&"cmd+k")));
+        let mut titles = HashSet::new();
+        for c in COMMANDS {
             assert!(
-                !c.keys.is_empty() || !c.title.is_empty(),
+                titles.insert(c.title),
+                "{}: title shared, ⌘K cannot tell them apart",
+                c.id
+            );
+            assert!(
+                !c.keys.is_empty() || c.title.len() >= 3,
                 "{}: no keyboard route",
                 c.id
             );
         }
-        assert!(find("view.command_bar").is_some_and(|c| c.keys.contains(&"cmd+k")));
     }
 
     #[test]

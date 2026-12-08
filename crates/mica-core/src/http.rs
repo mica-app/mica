@@ -441,4 +441,46 @@ mod tests {
         assert_eq!(r.as_deref(), Ok(&b"ok"[..]));
         srv.join().unwrap();
     }
+
+    /// Serves `/0`, `/1`, … each redirecting to the next, and counts requests.
+    fn redirect_chain() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = hits.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().take(10) {
+                let Ok(mut s) = s else { return };
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let hop: u32 = head
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|p| p.trim_start_matches('/').parse().ok())
+                    .unwrap_or(0);
+                h.fetch_add(1, Ordering::SeqCst);
+                let _ = s.write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        hop + 1
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        (port, hits)
+    }
+
+    #[tokio::test]
+    async fn exactly_three_redirects_are_followed() {
+        let (port, hits) = redirect_chain();
+        let http = Http::for_loopback_tests(&[port]);
+        let r = http
+            .get(&format!("http://127.0.0.1:{port}/0"), Body::Json)
+            .await;
+        assert_eq!(r, Err(HttpError::Untrusted));
+        // The request plus three redirects reached the server; the fourth was refused.
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
+    }
 }

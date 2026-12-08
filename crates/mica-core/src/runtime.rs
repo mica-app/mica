@@ -25,8 +25,8 @@ pub fn build() -> std::io::Result<Runtime> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
     use std::time::Duration;
 
     #[test]
@@ -38,25 +38,37 @@ mod tests {
         let rt = build().unwrap();
         assert_eq!(rt.metrics().num_workers(), 2);
 
-        // At most 2 blocking tasks ever run at once.
-        let (now, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        // Two blocking tasks run together (they meet at a barrier), and a third waits
+        // until one of them finishes.
+        let meet = Arc::new(Barrier::new(2));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+        let third_ran = Arc::new(AtomicBool::new(false));
         rt.block_on(async {
-            let hs: Vec<_> = (0..5)
+            let hs: Vec<_> = (0..2)
                 .map(|_| {
-                    let (now, peak) = (now.clone(), peak.clone());
+                    let (meet, rx) = (meet.clone(), release_rx.clone());
                     tokio::task::spawn_blocking(move || {
-                        let n = now.fetch_add(1, Ordering::SeqCst) + 1;
-                        peak.fetch_max(n, Ordering::SeqCst);
-                        std::thread::sleep(Duration::from_millis(40));
-                        now.fetch_sub(1, Ordering::SeqCst);
+                        meet.wait();
+                        rx.lock().unwrap().recv().unwrap();
                     })
                 })
                 .collect();
+            let flag = third_ran.clone();
+            let third = tokio::task::spawn_blocking(move || flag.store(true, Ordering::SeqCst));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(
+                !third_ran.load(Ordering::SeqCst),
+                "a third blocking thread started"
+            );
+            release_tx.send(()).unwrap();
+            release_tx.send(()).unwrap();
             for h in hs {
                 h.await.unwrap();
             }
+            third.await.unwrap();
         });
-        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert!(third_ran.load(Ordering::SeqCst));
 
         // Tasks run on our named threads (the stack size has no getter; the constant
         // above is what `builder` passes).
