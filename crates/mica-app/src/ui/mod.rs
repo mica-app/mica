@@ -715,6 +715,43 @@ impl Delegate {
         unsafe { msg_send![super(this), init] }
     }
 
+    /// What the command registry's availability checks look at.
+    pub(crate) fn ui_state(&self) -> mica_core::commands::UiState {
+        use mica_core::commands::Screen;
+        let route = self.ivars().route.borrow();
+        let screen = match &*route {
+            Route::Home => Screen::Home,
+            Route::Search(_) => Screen::Search,
+            Route::Channel(_) => Screen::Channel,
+            Route::Watch(_) => Screen::Watch,
+            Route::Playlist(_) => Screen::Playlist,
+            Route::Page(i) => match SIDE[*i] {
+                Side::Item("Shorts", ..) => Screen::Shorts,
+                Side::Item("Subscriptions", ..) => Screen::Subscriptions,
+                Side::Item("History", ..) => Screen::History,
+                Side::Item("Playlists", ..) => Screen::Playlists,
+                Side::Item("Watch later", ..) => Screen::WatchLater,
+                Side::Item("Downloads", ..) => Screen::Downloads,
+                Side::Item("Help", ..) => Screen::Help,
+                _ => Screen::Explore,
+            },
+        };
+        mica_core::commands::UiState {
+            screen,
+            has_video: screen == Screen::Watch,
+            playing: false,
+            can_go_back: !self.ivars().back.borrow().is_empty(),
+            can_go_forward: !self.ivars().fwd.borrow().is_empty(),
+        }
+    }
+
+    /// Go to a sidebar destination by name.
+    pub(crate) fn go_named(&self, name: &str) {
+        if let Some(i) = side_index(name) {
+            self.navigate(if i == 0 { Route::Home } else { Route::Page(i) });
+        }
+    }
+
     pub(crate) fn views(&self) -> Rc<Views> {
         self.ivars()
             .v
@@ -825,7 +862,7 @@ impl Delegate {
         self.ivars()
             .collapsed
             .set(state::get::<mica_core::settings::SidebarCollapsed>());
-        app.setMainMenu(Some(&main_menu(mtm)));
+        app.setMainMenu(Some(&crate::menus::main_menu(mtm)));
 
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
@@ -1989,64 +2026,6 @@ fn merge_suggestions(local: Vec<String>, online: Vec<String>, typed: &str) -> Ve
         .collect()
 }
 
-fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
-    let bar = NSMenu::new(mtm);
-    // SAFETY: menu items target the responder chain by selector.
-    let item = |title: &str, action: Option<Sel>, key: &str| unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &NSString::from_str(title),
-            action,
-            &NSString::from_str(key),
-        )
-    };
-    let sub = |title: &str, items: &[(&str, Sel, &str)]| {
-        let m = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
-        for (t, a, k) in items {
-            m.addItem(&item(t, Some(*a), k));
-        }
-        let top = item(title, None, "");
-        top.setSubmenu(Some(&m));
-        bar.addItem(&top);
-    };
-    sub(
-        "Mica",
-        &[
-            ("Hide Mica", sel!(hide:), "h"),
-            ("Quit Mica", sel!(terminate:), "q"),
-        ],
-    );
-    sub(
-        "Edit",
-        &[
-            ("Undo", sel!(undo:), "z"),
-            ("Cut", sel!(cut:), "x"),
-            ("Copy", sel!(copy:), "c"),
-            ("Paste", sel!(paste:), "v"),
-            ("Select all", sel!(selectAll:), "a"),
-            ("Search", sel!(focusSearch:), "f"),
-        ],
-    );
-    sub(
-        "View",
-        &[("Show or hide sidebar", sel!(toggleSidebar:), "s")],
-    );
-    sub(
-        "Go",
-        &[
-            ("Back", sel!(goBack:), "["),
-            ("Forward", sel!(goForward:), "]"),
-        ],
-    );
-    sub(
-        "Window",
-        &[
-            ("Minimize", sel!(performMiniaturize:), "m"),
-            ("Close", sel!(performClose:), "w"),
-        ],
-    );
-    bar
-}
 #[cfg(test)]
 mod tests {
     use super::*;

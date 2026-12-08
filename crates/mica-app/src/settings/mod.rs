@@ -694,7 +694,7 @@ impl Controller {
     }
 }
 
-fn export(mtm: MainThreadMarker) {
+pub(crate) fn export(mtm: MainThreadMarker) {
     let panel = NSSavePanel::savePanel(mtm);
     panel.setNameFieldStringValue(ns_string!("Mica export.json"));
     if panel.runModal() != NSModalResponseOK {

@@ -8,6 +8,7 @@ mod images;
 #[allow(dead_code, unused_imports)] // test hooks are used only by the examples
 mod intro;
 mod launch;
+mod menus;
 mod pages;
 mod settings;
 #[allow(dead_code)] // the in-memory stub is for tests and examples
