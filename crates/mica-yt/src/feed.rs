@@ -244,10 +244,20 @@ fn pick_image(list: &Value, want: u64, wide: bool) -> Option<String> {
 
 /// A 16:9 card thumbnail for a cell `want` px wide. Cells up to 320 px get `mqdefault`
 /// (320×180, always present); larger cells the smallest 16:9 source that covers them,
-/// falling back to `mqdefault` when the list only has 4:3 images.
+/// falling back to `mqdefault` when the list has no 16:9 image at least that wide
+/// (only 4:3 images, or small 168–196 px card crops).
 fn card_thumb(list: &Value, id: &str, want: u64) -> Option<String> {
     let mq = || Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"));
-    if want <= 320 {
+    let wide_enough = list.as_array().is_some_and(|a| {
+        a.iter().any(|t| {
+            let (w, h) = (
+                t["width"].as_u64().unwrap_or(0),
+                t["height"].as_u64().unwrap_or(0),
+            );
+            w >= 320 && (u128::from(w) * 9).abs_diff(u128::from(h) * 16) <= u128::from(w / 2)
+        })
+    });
+    if want <= 320 || !wide_enough {
         return mq();
     }
     pick_image(list, want, true).or_else(mq)
@@ -311,11 +321,16 @@ fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
         a.iter()
             .any(|o| o["thumbnailOverlayTimeStatusRenderer"]["style"] == "LIVE")
     });
-    let byline = ["longBylineText", "ownerText", "shortBylineText"]
-        .iter()
-        .find(|k| r[**k].is_object())
-        .map(|k| &r[*k])
-        .unwrap_or(&Value::Null);
+    let byline = [
+        "longBylineText",
+        "ownerText",
+        "shortBylineText",
+        "bylineText",
+    ]
+    .iter()
+    .find(|k| r[**k].is_object())
+    .map(|k| &r[*k])
+    .unwrap_or(&Value::Null);
     let length = text(&r["lengthText"]).or_else(|| {
         r["thumbnailOverlays"].as_array()?.iter().find_map(|o| {
             let t = &o["thumbnailOverlayTimeStatusRenderer"];
@@ -324,6 +339,11 @@ fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
                 .flatten()
         })
     });
+    // `videoCardRenderer` (topic channels such as Gaming) puts views and age in one line:
+    // "89M views · 1 month ago".
+    let meta: Vec<String> = text(&r["metadataText"])
+        .map(|m| m.split(" · ").map(|p| p.trim().to_owned()).collect())
+        .unwrap_or_default();
     let short = r["navigationEndpoint"]["reelWatchEndpoint"].is_object()
         || r["thumbnailOverlays"].as_array().is_some_and(|a| {
             a.iter()
@@ -342,8 +362,10 @@ fn video_renderer(r: &Value, id: &str, want: u64) -> VideoItem {
         )
         .or_else(|| pick_image(&r["channelThumbnail"]["thumbnails"], CARD_AVATAR_W, false)),
         length: if live || short { None } else { length },
-        views: text(&r["shortViewCountText"]).or_else(|| text(&r["viewCountText"])),
-        published: text(&r["publishedTimeText"]),
+        views: text(&r["shortViewCountText"])
+            .or_else(|| text(&r["viewCountText"]))
+            .or_else(|| meta.iter().find(|p| is_views(p)).cloned()),
+        published: text(&r["publishedTimeText"]).or_else(|| meta.iter().find(|p| is_age(p)).cloned()),
         thumbnail: if short {
             pick_image(&r["thumbnail"]["thumbnails"], SHORT_THUMB_W, false)
         } else {
@@ -497,7 +519,31 @@ pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
 pub fn parse_feed_bytes(body: &[u8]) -> Result<Feed, crate::YtError> {
     stream_feed(body)
         .map(|(f, _)| f)
-        .map_err(|e| crate::YtError::Parse(format!("feed: {}", crate::innertube::category(&e))))
+        .map_err(|e| feed_error(&e))
+}
+
+/// Deepest nesting the tree-free parsers accept. Real WEB responses nested 36-41 levels
+/// (browse, next, search on 2026-12-08). An unoptimised build fits 56 levels in the
+/// runtime's 256 KiB stacks and serde_json's own limit is 128, so 48 leaves room on both
+/// sides.
+pub const MAX_DEPTH: usize = 48;
+const TOO_DEEP: &str = "nested too deeply";
+
+fn too_deep<E: serde::de::Error>(depth: usize) -> Result<(), E> {
+    if depth >= MAX_DEPTH {
+        Err(E::custom(TOO_DEEP))
+    } else {
+        Ok(())
+    }
+}
+
+/// `TooDeep` for the depth cap, else the error category (serde messages can quote input).
+pub(crate) fn feed_error(e: &serde_json::Error) -> crate::YtError {
+    if e.is_data() && e.to_string().starts_with(TOO_DEEP) {
+        crate::YtError::TooDeep
+    } else {
+        crate::YtError::Parse(format!("feed: {}", crate::innertube::category(e)))
+    }
 }
 
 /// The feed and `responseContext.visitorData` of a body. Keys are visited in document
@@ -513,6 +559,7 @@ pub(crate) fn stream_feed(body: &[u8]) -> Result<(Feed, Option<String>), serde_j
         Node {
             st: &mut st,
             top: true,
+            depth: 0,
         },
         &mut de,
     )?;
@@ -540,12 +587,16 @@ const UNREAD_KEYS: [&str; 11] = [
 /// allocations to scatter freed pages over (review O-4) for the parsers that need a tree.
 pub fn parse_pruned(body: &[u8]) -> Result<Value, serde_json::Error> {
     let mut de = serde_json::Deserializer::from_slice(body);
-    let v = serde::de::DeserializeSeed::deserialize(Pruned, &mut de)?;
+    let v = serde::de::DeserializeSeed::deserialize(Pruned { depth: 0 }, &mut de)?;
     de.end()?;
     Ok(v)
 }
 
-struct Pruned;
+/// A `Value` without [`UNREAD_KEYS`], refused past [`MAX_DEPTH`] levels from the body's
+/// root (`depth` is this value's level).
+struct Pruned {
+    depth: usize,
+}
 
 impl<'de> serde::de::DeserializeSeed<'de> for Pruned {
     type Value = Value;
@@ -562,20 +613,27 @@ impl<'de> serde::de::Visitor<'de> for Pruned {
     }
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Value, A::Error> {
+        too_deep(self.depth)?;
+        let child = Pruned {
+            depth: self.depth + 1,
+        };
         let mut out = serde_json::Map::new();
         while let Some(k) = m.next_key::<String>()? {
             if UNREAD_KEYS.contains(&k.as_str()) {
                 m.next_value::<serde::de::IgnoredAny>()?;
             } else {
-                out.insert(k, m.next_value_seed(Pruned)?);
+                out.insert(k, m.next_value_seed(Pruned { ..child })?);
             }
         }
         Ok(Value::Object(out))
     }
 
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Value, A::Error> {
+        too_deep(self.depth)?;
         let mut out = Vec::with_capacity(s.size_hint().unwrap_or(0));
-        while let Some(v) = s.next_element_seed(Pruned)? {
+        while let Some(v) = s.next_element_seed(Pruned {
+            depth: self.depth + 1,
+        })? {
             out.push(v);
         }
         Ok(Value::Array(out))
@@ -615,6 +673,7 @@ struct Node<'s> {
     st: &'s mut Stream,
     /// The document root: only its `responseContext` carries the visitor id.
     top: bool,
+    depth: usize,
 }
 
 /// The keys [`collect`] treats specially, read without allocating.
@@ -649,7 +708,8 @@ impl serde::de::Visitor<'_> for KeySeed {
             "videoRenderer"
             | "compactVideoRenderer"
             | "gridVideoRenderer"
-            | "playlistVideoRenderer" => Key::Video,
+            | "playlistVideoRenderer"
+            | "videoCardRenderer" => Key::Video,
             "lockupViewModel" => Key::Lockup,
             "shortsLockupViewModel" => Key::ShortLockup,
             "reelItemRenderer" => Key::Reel,
@@ -682,11 +742,15 @@ impl<'de> serde::de::Visitor<'de> for Node<'_> {
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
         use serde::de::IgnoredAny;
+        too_deep(self.depth)?;
+        let item = Pruned {
+            depth: self.depth + 1,
+        };
         let mut token = None;
         while let Some(k) = m.next_key_seed(KeySeed)? {
             match k {
                 Key::Video => {
-                    let x: Value = m.next_value()?;
+                    let x = m.next_value_seed(Pruned { ..item })?;
                     if let Some(id) = x["videoId"].as_str().and_then(video_id) {
                         let item = video_renderer(&x, id, GRID_THUMB_W);
                         if item.short {
@@ -700,17 +764,25 @@ impl<'de> serde::de::Visitor<'de> for Node<'_> {
                     .st
                     .feed
                     .videos
-                    .extend(lockup(&m.next_value()?, GRID_THUMB_W)),
-                Key::ShortLockup => self.st.feed.shorts.extend(short_lockup(&m.next_value()?)),
-                Key::Reel => self.st.feed.shorts.extend(reel_item(&m.next_value()?)),
+                    .extend(lockup(&m.next_value_seed(Pruned { ..item })?, GRID_THUMB_W)),
+                Key::ShortLockup => self
+                    .st
+                    .feed
+                    .shorts
+                    .extend(short_lockup(&m.next_value_seed(Pruned { ..item })?)),
+                Key::Reel => self
+                    .st
+                    .feed
+                    .shorts
+                    .extend(reel_item(&m.next_value_seed(Pruned { ..item })?)),
                 Key::Channel => self
                     .st
                     .feed
                     .channels
-                    .extend(channel_renderer(&m.next_value()?)),
-                Key::Continuation => token = token_of(&m.next_value()?),
+                    .extend(channel_renderer(&m.next_value_seed(Pruned { ..item })?)),
+                Key::Continuation => token = token_of(&m.next_value_seed(Pruned { ..item })?),
                 Key::ResponseContext if self.top => {
-                    let rc: Value = m.next_value()?;
+                    let rc = m.next_value_seed(Pruned { ..item })?;
                     if let Some(vd) = rc["visitorData"].as_str() {
                         self.st.visitor = Some(vd.into());
                     }
@@ -722,6 +794,7 @@ impl<'de> serde::de::Visitor<'de> for Node<'_> {
                     m.next_value_seed(Node {
                         st: &mut *self.st,
                         top: false,
+                        depth: self.depth + 1,
                     })?;
                 }
             }
@@ -732,10 +805,12 @@ impl<'de> serde::de::Visitor<'de> for Node<'_> {
     /// As [`list_continuation`]: only the last item's token is the list's next page, and
     /// it replaces any token from a nested list.
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> {
+        too_deep(self.depth)?;
         let mut last = None;
         while let Some(t) = s.next_element_seed(Node {
             st: &mut *self.st,
             top: false,
+            depth: self.depth + 1,
         })? {
             last = t;
         }
@@ -788,7 +863,8 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                     "videoRenderer"
                     | "compactVideoRenderer"
                     | "gridVideoRenderer"
-                    | "playlistVideoRenderer" => {
+                    | "playlistVideoRenderer"
+                    | "videoCardRenderer" => {
                         if let Some(id) = x["videoId"].as_str().and_then(video_id) {
                             let item = video_renderer(x, id, want);
                             if item.short {
@@ -1374,6 +1450,16 @@ mod tests {
                 720,
             ),
         ]);
+        // Only small card crops (videoCardRenderer): mqdefault's 320 px beats them.
+        let crops = src(&[
+            ("https://i.ytimg.com/vi/abcdefghijk/c168.jpg", 168, 94),
+            ("https://i.ytimg.com/vi/abcdefghijk/c196.jpg", 196, 110),
+        ]);
+        assert!(
+            card_thumb(&crops, "abcdefghijk", GRID_THUMB_W)
+                .unwrap()
+                .ends_with("/mqdefault.jpg")
+        );
         let t = |w| card_thumb(&l, "abcdefghijk", w).unwrap();
         // Small cells: the always-present 320×180 image, never a 4:3 one.
         assert!(t(300).ends_with("/mqdefault.jpg"));

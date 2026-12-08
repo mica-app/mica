@@ -1050,7 +1050,10 @@ impl Innertube {
                 };
                 YtError::Parse(format!("{ep} response: parser task {what}"))
             })?
-            .map_err(|e| YtError::Parse(format!("{ep} response: {}", category(&e))))
+            .map_err(|e| match crate::feed::feed_error(&e) {
+                YtError::TooDeep => YtError::TooDeep,
+                _ => YtError::Parse(format!("{ep} response: {}", category(&e))),
+            })
     }
 
     /// Search through the plain WEB client (no PO token needed, verified 2026-12-06; the

@@ -54,6 +54,10 @@ pub enum YtError {
     InvalidInput(&'static str),
     #[error("parse: {0}")]
     Parse(String),
+    /// A response nested deeper than `feed::MAX_DEPTH`: refused before it can exhaust a
+    /// small thread stack.
+    #[error("response nested too deeply")]
+    TooDeep,
     #[error("not implemented: {0}")]
     Unimplemented(&'static str),
 }

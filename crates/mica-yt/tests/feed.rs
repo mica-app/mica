@@ -1,8 +1,9 @@
 //! Feed parsers against WEB responses recorded on 2026-12-06 and scrubbed with
 //! `fixtures/yt/scrub.py` (no visitor ids, tracking data, signed URLs or real tokens).
 
+use mica_yt::YtError;
 use mica_yt::feed::{
-    Feed, parse_channel, parse_comments, parse_feed, parse_feed_bytes, parse_watch,
+    Feed, MAX_DEPTH, parse_channel, parse_comments, parse_feed, parse_feed_bytes, parse_watch,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -271,6 +272,7 @@ fn bytes(name: &str) -> Vec<u8> {
 fn streamed_feed_matches_the_tree_parser() {
     for name in [
         "browse_topic_news.json",
+        "browse_topic_gaming.json",
         "browse_channel_videos.json",
         "search_web.json",
         "search_web_full.json",
@@ -298,33 +300,90 @@ fn streamed_feed_matches_the_tree_parser() {
 #[test]
 fn streamed_feed_rejects_bad_json_and_deep_nesting() {
     let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
-    assert_eq!(parse_feed_bytes(nest(127).as_bytes()), Ok(Feed::default()));
-    assert!(parse_feed_bytes(nest(129).as_bytes()).is_err());
+    assert_eq!(
+        parse_feed_bytes(nest(MAX_DEPTH).as_bytes()),
+        Ok(Feed::default())
+    );
+    assert_eq!(
+        parse_feed_bytes(nest(MAX_DEPTH + 1).as_bytes()),
+        Err(YtError::TooDeep)
+    );
+    assert_eq!(
+        parse_feed_bytes(nest(127).as_bytes()),
+        Err(YtError::TooDeep)
+    );
+    // Inside an item renderer too, where the item is built as a tree.
+    let deep_item = format!(
+        r#"{{"videoRenderer": {{"videoId": "aaaaaaaaaaa", "x": {}1{}}}}}"#,
+        "[".repeat(100),
+        "]".repeat(100)
+    );
+    assert_eq!(
+        parse_feed_bytes(deep_item.as_bytes()),
+        Err(YtError::TooDeep)
+    );
     assert!(parse_feed_bytes(b"{\"contents\": [").is_err());
     assert!(parse_feed_bytes(b"").is_err());
 }
 
-/// The app parses on tokio blocking threads with 256 KiB stacks (plan §3).
-/// shortcut: optimised builds only; unoptimised frames overflow 256 KiB at this depth on
-/// the old `Value` path too (open bug: debug builds of the app need bigger stacks). Run with
-/// `cargo test --release` or `--profile measure`.
+/// The app parses on tokio blocking threads with 256 KiB stacks (plan §3), in debug
+/// builds too: the deepest accepted body fits, and deeper ones are refused, not overflowed.
 #[test]
-#[cfg_attr(debug_assertions, ignore)]
 fn streamed_feed_handles_the_deepest_body_on_a_small_stack() {
-    let deep = |open: &str, close: &str| format!("{}{}", open.repeat(127), close.repeat(127));
+    let deep = |n: usize| format!("{}1{}", "{\"a\":".repeat(n), "}".repeat(n));
+    let item = |n: usize| {
+        format!(
+            r#"{{"videoRenderer": {{"videoId": "aaaaaaaaaaa", "x": {}1{}}}}}"#,
+            "[".repeat(n),
+            "]".repeat(n)
+        )
+    };
     std::thread::Builder::new()
         .stack_size(256 * 1024)
         .spawn(move || {
+            assert!(parse_feed_bytes(deep(MAX_DEPTH).as_bytes()).is_ok());
+            assert!(parse_feed_bytes(item(MAX_DEPTH - 2).as_bytes()).is_ok());
             for body in [
-                deep("[", "]"),
-                format!("{}1{}", "{\"a\":".repeat(127), "}".repeat(127)),
+                deep(127),
+                format!("{}{}", "[".repeat(127), "]".repeat(127)),
+                item(120),
             ] {
-                assert_eq!(parse_feed_bytes(body.as_bytes()), Ok(Feed::default()));
+                assert_eq!(parse_feed_bytes(body.as_bytes()), Err(YtError::TooDeep));
             }
         })
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Topic channels such as Gaming list `videoCardRenderer` cards: views and age share one
+/// "89M views · 1 month ago" line, and the thumbnails are small crops.
+#[test]
+fn gaming_topic_video_cards() {
+    let f = parse_feed(&json("browse_topic_gaming.json"));
+    assert!(f.videos.len() >= 8, "{}", f.videos.len());
+    for v in &f.videos {
+        assert_eq!(v.id.len(), 11, "{v:?}");
+        assert!(!v.title.is_empty() && !v.channel.is_empty(), "{v:?}");
+        assert!(
+            v.channel_id.as_deref().is_some_and(|c| c.starts_with("UC")),
+            "{v:?}"
+        );
+        assert!(
+            v.views.as_deref().is_some_and(|s| s.ends_with(" views")),
+            "{v:?}"
+        );
+        assert!(
+            v.published.as_deref().is_some_and(|s| s.ends_with(" ago")),
+            "{v:?}"
+        );
+        let t = v.thumbnail.as_deref().unwrap_or("");
+        assert!(
+            t.starts_with(&format!("https://i.ytimg.com/vi/{}/", v.id)),
+            "{t}"
+        );
+    }
+    assert!(f.videos.iter().any(|v| v.length.is_some()));
 }
 
 /// Raw bodies are not key-sorted: the next-page token is that of the list read last in
