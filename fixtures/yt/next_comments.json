@@ -3,60 +3,6 @@
   "entityBatchUpdate": {
    "mutations": [
     {
-     "entityKey": "EhpVZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZyAoKAE%3D",
-     "payload": {
-      "commentEntityPayload": {
-       "author": {
-        "avatarThumbnailUrl": "https://yt3.ggpht.com/ghenbV7T5VMOA3iqp3PThC82exqcu7iVng_iWNx1Ujak72Ti4oZZ_XzSVzIrfk9arP1XrFtnZA=s88-c-k-c0x00ffffff-no-rj",
-        "channelCommand": {
-         "innertubeCommand": {
-          "browseEndpoint": {
-           "browseId": "UCWf34D_s8K_m2vwBISIDWtg",
-           "canonicalBaseUrl": "/@Oatman69"
-          }
-         }
-        },
-        "channelId": "UCWf34D_s8K_m2vwBISIDWtg",
-        "displayName": "@Oatman69",
-        "isArtist": false,
-        "isCreator": false,
-        "isCurrentUser": false,
-        "isVerified": false
-       },
-       "key": "EhpVZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZyAoKAE%3D",
-       "properties": {
-        "authorButtonA11y": "@Oatman69",
-        "commentId": "UgyEnXfdC-umwvTt8JF4AaABAg",
-        "content": {
-         "content": "Gonna flag this for nudity so I can rick roll the YouTube staff"
-        },
-        "publishedTime": "7 years ago",
-        "replyLevel": 0,
-        "toolbarStateKey": "EhpVZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZyAsKAE%3D",
-        "translateButtonEntityKey": "EhpVZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZyD_ASgB"
-       },
-       "readMoreLogging": {},
-       "toolbar": {
-        "dislikeActiveTooltip": "Remove dislike",
-        "dislikeInactiveTooltip": "Dislike",
-        "engagementToolbarStyle": {
-         "value": "ENGAGEMENT_TOOLBAR_STYLE_VALUE_DEFAULT"
-        },
-        "heartActiveTooltip": "❤ by @RickAstleyYT",
-        "likeActiveTooltip": "Unlike",
-        "likeButtonA11y": "Like this comment along with 572K other people",
-        "likeCountA11y": "572K likes",
-        "likeCountLiked": "572K",
-        "likeCountNotliked": "572K",
-        "likeInactiveTooltip": "Like",
-        "replyCount": "745",
-        "replyCountA11y": "745 replies"
-       }
-      }
-     },
-     "type": "ENTITY_MUTATION_TYPE_REPLACE"
-    },
-    {
      "entityKey": "EhpVZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZyAoKAE%3D",
      "payload": {
       "commentEntityPayload": {
@@ -103,45 +49,45 @@
         "likeCountLiked": "74K",
         "likeCountNotliked": "74K",
         "likeInactiveTooltip": "Like",
-        "replyCount": "746",
-        "replyCountA11y": "746 replies"
+        "replyCount": "751",
+        "replyCountA11y": "751 replies"
        }
       }
      },
      "type": "ENTITY_MUTATION_TYPE_REPLACE"
     },
     {
-     "entityKey": "EhpVZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZyAoKAE%3D",
+     "entityKey": "EhpVZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZyAoKAE%3D",
      "payload": {
       "commentEntityPayload": {
        "author": {
-        "avatarThumbnailUrl": "https://yt3.ggpht.com/ytc/AIdro_kDD-FhIbth2qcBbI9VGxR41dJa0kE3kN9iVlGzNgRU_g=s88-c-k-c0x00ffffff-no-rj",
+        "avatarThumbnailUrl": "https://yt3.ggpht.com/lboToYupbZN53Fp67jmYmRi_45Ba_eM-elF_1KudWrbUCedBUrzhRPfQCXoEFX8WQIKa0d5cSps=s88-c-k-c0x00ffffff-no-rj",
         "channelCommand": {
          "innertubeCommand": {
           "browseEndpoint": {
-           "browseId": "UCKrzgYonJnMd0Dk7zQXjYXw",
-           "canonicalBaseUrl": "/@grustache4569"
+           "browseId": "UCaOU_kQGERe4WLHIOwAcuQg",
+           "canonicalBaseUrl": "/@Ionacyt"
           }
          }
         },
-        "channelId": "UCKrzgYonJnMd0Dk7zQXjYXw",
-        "displayName": "@grustache4569",
+        "channelId": "UCaOU_kQGERe4WLHIOwAcuQg",
+        "displayName": "@Ionacyt",
         "isArtist": false,
         "isCreator": false,
         "isCurrentUser": false,
         "isVerified": false
        },
-       "key": "EhpVZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZyAoKAE%3D",
+       "key": "EhpVZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZyAoKAE%3D",
        "properties": {
-        "authorButtonA11y": "@grustache4569",
-        "commentId": "UgzKYksqeQ5gA3t0g0F4AaABAg",
+        "authorButtonA11y": "@Ionacyt",
+        "commentId": "Ugz-GS9WJLW5jITACI54AaABAg",
         "content": {
-         "content": "I Rick rolled my entire French class because we had to study a city in France and make a quiz about it as well as a presentation, I decided to make a Kahoot quiz because it’s very easy. I put a link in to this saying it’s the kahoot link. The teacher needless to say got very very mad. As well as my classmates asking who rick rolls in 2019"
+         "content": "Keep rickrolling people till we get 1 billion views."
         },
-        "publishedTime": "7 years ago (edited)",
+        "publishedTime": "7 years ago",
         "replyLevel": 0,
-        "toolbarStateKey": "EhpVZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZyAsKAE%3D",
-        "translateButtonEntityKey": "EhpVZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZyD_ASgB"
+        "toolbarStateKey": "EhpVZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZyAsKAE%3D",
+        "translateButtonEntityKey": "EhpVZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZyD_ASgB"
        },
        "readMoreLogging": {},
        "toolbar": {
@@ -152,50 +98,50 @@
         },
         "heartActiveTooltip": "❤ by @RickAstleyYT",
         "likeActiveTooltip": "Unlike",
-        "likeButtonA11y": "Like this comment along with 110K other people",
-        "likeCountA11y": "110K likes",
-        "likeCountLiked": "110K",
-        "likeCountNotliked": "110K",
+        "likeButtonA11y": "Like this comment along with 229K other people",
+        "likeCountA11y": "229K likes",
+        "likeCountLiked": "229K",
+        "likeCountNotliked": "229K",
         "likeInactiveTooltip": "Like",
-        "replyCount": "760",
-        "replyCountA11y": "760 replies"
+        "replyCount": "724",
+        "replyCountA11y": "724 replies"
        }
       }
      },
      "type": "ENTITY_MUTATION_TYPE_REPLACE"
     },
     {
-     "entityKey": "EhpVZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZyAoKAE%3D",
+     "entityKey": "EhpVZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZyAoKAE%3D",
      "payload": {
       "commentEntityPayload": {
        "author": {
-        "avatarThumbnailUrl": "https://yt3.ggpht.com/zb5OYevXwqSjN7gFSImxxywkAknuUFC9ywcI5YTLQ8GpckAHGQOtTUfB5j7K7FxXuPsZn2M2=s88-c-k-c0x00ffffff-no-rj",
+        "avatarThumbnailUrl": "https://yt3.ggpht.com/ytc/AIdro_mEO82VrM8XtyGrBUkJgbAYgpAmDpUZixd1QvK9kyA=s88-c-k-c0x00ffffff-no-rj",
         "channelCommand": {
          "innertubeCommand": {
           "browseEndpoint": {
-           "browseId": "UC_Pb4WPwtxlFhDhoRbrINPw",
-           "canonicalBaseUrl": "/@Prongssxx"
+           "browseId": "UCNLgzvqrGzFi5SEAbVkFchg",
+           "canonicalBaseUrl": "/@candycake9531"
           }
          }
         },
-        "channelId": "UC_Pb4WPwtxlFhDhoRbrINPw",
-        "displayName": "@Prongssxx",
+        "channelId": "UCNLgzvqrGzFi5SEAbVkFchg",
+        "displayName": "@candycake9531",
         "isArtist": false,
         "isCreator": false,
         "isCurrentUser": false,
         "isVerified": false
        },
-       "key": "EhpVZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZyAoKAE%3D",
+       "key": "EhpVZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZyAoKAE%3D",
        "properties": {
-        "authorButtonA11y": "@Prongssxx",
-        "commentId": "UgwNw_b_TqOv9_U1eK94AaABAg",
+        "authorButtonA11y": "@candycake9531",
+        "commentId": "Ugxzbv_ZeZXNRcfwsSF4AaABAg",
         "content": {
-         "content": "I just got rickrolled by arthur hill in 2026"
+         "content": "Is everyone going to ignore the fact that Rick Astley looks like a twelve year old boy but has a uniquely deep voice?"
         },
-        "publishedTime": "3 days ago",
+        "publishedTime": "7 years ago",
         "replyLevel": 0,
-        "toolbarStateKey": "EhpVZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZyAsKAE%3D",
-        "translateButtonEntityKey": "EhpVZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZyD_ASgB"
+        "toolbarStateKey": "EhpVZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZyAsKAE%3D",
+        "translateButtonEntityKey": "EhpVZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZyD_ASgB"
        },
        "readMoreLogging": {},
        "toolbar": {
@@ -206,13 +152,13 @@
         },
         "heartActiveTooltip": "❤ by @RickAstleyYT",
         "likeActiveTooltip": "Unlike",
-        "likeButtonA11y": "Like this comment along with 328 other people",
-        "likeCountA11y": "328 likes",
-        "likeCountLiked": "329",
-        "likeCountNotliked": "328",
+        "likeButtonA11y": "Like this comment along with 295K other people",
+        "likeCountA11y": "295K likes",
+        "likeCountLiked": "295K",
+        "likeCountNotliked": "295K",
         "likeInactiveTooltip": "Like",
-        "replyCount": "18",
-        "replyCountA11y": "18 replies"
+        "replyCount": "749",
+        "replyCountA11y": "749 replies"
        }
       }
      },
@@ -273,37 +219,37 @@
      "type": "ENTITY_MUTATION_TYPE_REPLACE"
     },
     {
-     "entityKey": "EhpVZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZyAoKAE%3D",
+     "entityKey": "EhpVZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZyAoKAE%3D",
      "payload": {
       "commentEntityPayload": {
        "author": {
-        "avatarThumbnailUrl": "https://yt3.ggpht.com/N2fVkwHDXMh3cTFmTROnSKyVKlofY3SDaX74aWglH4Kp7FKJKs3_qCF86EG3yMFB0mm2pyCZvQ=s88-c-k-c0x00ffffff-no-rj",
+        "avatarThumbnailUrl": "https://yt3.ggpht.com/ytc/AIdro_k_WKFD1F6z_H6YlautVVgtKxZmIkauFY01Sx0_o_pAwTo=s88-c-k-c0x00ffffff-no-rj",
         "channelCommand": {
          "innertubeCommand": {
           "browseEndpoint": {
-           "browseId": "UCoy2vOg3H7b3xBJ4ApgqiNw",
-           "canonicalBaseUrl": "/@cal3819"
+           "browseId": "UC9ERYGv2pe1rZfS3msT1hyg",
+           "canonicalBaseUrl": "/@tylerwilson447"
           }
          }
         },
-        "channelId": "UCoy2vOg3H7b3xBJ4ApgqiNw",
-        "displayName": "@cal3819",
+        "channelId": "UC9ERYGv2pe1rZfS3msT1hyg",
+        "displayName": "@tylerwilson447",
         "isArtist": false,
         "isCreator": false,
         "isCurrentUser": false,
         "isVerified": false
        },
-       "key": "EhpVZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZyAoKAE%3D",
+       "key": "EhpVZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZyAoKAE%3D",
        "properties": {
-        "authorButtonA11y": "@cal3819",
-        "commentId": "UgwW_cL1iucaVqoLCZV4AaABAg",
+        "authorButtonA11y": "@tylerwilson447",
+        "commentId": "UgyKfK-LUe3_s7IEGwl4AaABAg",
         "content": {
-         "content": "When they put ads so you can't rickroll anymore"
+         "content": "Wait, this isn’t the link to  finding out Obama’s last name"
         },
-        "publishedTime": "7 years ago",
+        "publishedTime": "6 years ago",
         "replyLevel": 0,
-        "toolbarStateKey": "EhpVZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZyAsKAE%3D",
-        "translateButtonEntityKey": "EhpVZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZyD_ASgB"
+        "toolbarStateKey": "EhpVZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZyAsKAE%3D",
+        "translateButtonEntityKey": "EhpVZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZyD_ASgB"
        },
        "readMoreLogging": {},
        "toolbar": {
@@ -314,13 +260,67 @@
         },
         "heartActiveTooltip": "❤ by @RickAstleyYT",
         "likeActiveTooltip": "Unlike",
-        "likeButtonA11y": "Like this comment along with 129K other people",
-        "likeCountA11y": "129K likes",
-        "likeCountLiked": "129K",
-        "likeCountNotliked": "129K",
+        "likeButtonA11y": "Like this comment along with 230K other people",
+        "likeCountA11y": "230K likes",
+        "likeCountLiked": "230K",
+        "likeCountNotliked": "230K",
         "likeInactiveTooltip": "Like",
-        "replyCount": "707",
-        "replyCountA11y": "707 replies"
+        "replyCount": "854",
+        "replyCountA11y": "854 replies"
+       }
+      }
+     },
+     "type": "ENTITY_MUTATION_TYPE_REPLACE"
+    },
+    {
+     "entityKey": "EhpVZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZyAoKAE%3D",
+     "payload": {
+      "commentEntityPayload": {
+       "author": {
+        "avatarThumbnailUrl": "https://yt3.ggpht.com/ytc/AIdro_nyhrpC59MDbvwlTlkeHmG6xvzXfJQdI4SBR7r8a5XLhJg=s88-c-k-c0x00ffffff-no-rj",
+        "channelCommand": {
+         "innertubeCommand": {
+          "browseEndpoint": {
+           "browseId": "UCNRtoaGfHCLksAz2ofEAfgA",
+           "canonicalBaseUrl": "/@JetpackGamer456"
+          }
+         }
+        },
+        "channelId": "UCNRtoaGfHCLksAz2ofEAfgA",
+        "displayName": "@JetpackGamer456",
+        "isArtist": false,
+        "isCreator": false,
+        "isCurrentUser": false,
+        "isVerified": false
+       },
+       "key": "EhpVZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZyAoKAE%3D",
+       "properties": {
+        "authorButtonA11y": "@JetpackGamer456",
+        "commentId": "UgyyEqaBXOKgoi4cf7l4AaABAg",
+        "content": {
+         "content": "Ok let’s be honest here\nRick rolling is the one meme that will never die"
+        },
+        "publishedTime": "7 years ago (edited)",
+        "replyLevel": 0,
+        "toolbarStateKey": "EhpVZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZyAsKAE%3D",
+        "translateButtonEntityKey": "EhpVZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZyD_ASgB"
+       },
+       "readMoreLogging": {},
+       "toolbar": {
+        "dislikeActiveTooltip": "Remove dislike",
+        "dislikeInactiveTooltip": "Dislike",
+        "engagementToolbarStyle": {
+         "value": "ENGAGEMENT_TOOLBAR_STYLE_VALUE_DEFAULT"
+        },
+        "heartActiveTooltip": "❤ by @RickAstleyYT",
+        "likeActiveTooltip": "Unlike",
+        "likeButtonA11y": "Like this comment along with 430K other people",
+        "likeCountA11y": "430K likes",
+        "likeCountLiked": "430K",
+        "likeCountNotliked": "430K",
+        "likeInactiveTooltip": "Like",
+        "replyCount": "814",
+        "replyCountA11y": "814 replies"
        }
       }
      },
@@ -345,7 +345,7 @@
        "countText": {
         "runs": [
          {
-          "text": "2,463,137"
+          "text": "2,463,183"
          },
          {
           "text": " Comments"
@@ -631,147 +631,147 @@
        },
        "customEmojis": [
         {
-         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/YvgfY-LIBpjChgHKyYCQBg",
+         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/EvkfY6uNC5OykQOewoCQAQ",
          "image": {
           "thumbnails": [
            {
             "height": 24,
-            "url": "https://yt3.ggpht.com/y8ppa6GcJoRUdw7GwmjDmTAnSkeIkUptZMVQuFmFaTlF_CVIL7YP7hH7hd0TJbd8p9w67IM=w24-h24-c-k-nd",
+            "url": "https://yt3.ggpht.com/-sC8wj6pThd7FNdslEoJlG4nB9SIbrJG3CRGh7-bNV0RVfcrJuwiWHoUZ6UmcVs7sQjxTg4=w24-h24-c-k-nd",
             "width": 24
            },
            {
             "height": 48,
-            "url": "https://yt3.ggpht.com/y8ppa6GcJoRUdw7GwmjDmTAnSkeIkUptZMVQuFmFaTlF_CVIL7YP7hH7hd0TJbd8p9w67IM=w48-h48-c-k-nd",
+            "url": "https://yt3.ggpht.com/-sC8wj6pThd7FNdslEoJlG4nB9SIbrJG3CRGh7-bNV0RVfcrJuwiWHoUZ6UmcVs7sQjxTg4=w48-h48-c-k-nd",
             "width": 48
            }
           ]
          },
          "isCustomEmoji": true,
          "searchTerms": [
-          "hand-orange-covering-eyes"
+          "hand-purple-blue-peace"
          ],
          "shortcuts": [
-          ":hand-orange-covering-eyes:"
+          ":hand-purple-blue-peace:"
          ]
         },
         {
-         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/person-purple-stage-event",
+         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/octopus-red-waving",
          "image": {
           "thumbnails": [
            {
             "height": 24,
-            "url": "https://yt3.ggpht.com/YeVVscOyRcDJAhKo2bMwMz_B6127_7lojqafTZECTR9NSEunYO5zEi7R7RqxBD7LYLxfNnXe=w24-h24-c-k-nd",
+            "url": "https://yt3.ggpht.com/L9Wo5tLT_lRQX36iZO_fJqLJR4U74J77tJ6Dg-QmPmSC_zhVQ-NodMRc9T0ozwvRXRaT43o=w24-h24-c-k-nd",
             "width": 24
            },
            {
             "height": 48,
-            "url": "https://yt3.ggpht.com/YeVVscOyRcDJAhKo2bMwMz_B6127_7lojqafTZECTR9NSEunYO5zEi7R7RqxBD7LYLxfNnXe=w48-h48-c-k-nd",
+            "url": "https://yt3.ggpht.com/L9Wo5tLT_lRQX36iZO_fJqLJR4U74J77tJ6Dg-QmPmSC_zhVQ-NodMRc9T0ozwvRXRaT43o=w48-h48-c-k-nd",
             "width": 48
            }
           ]
          },
          "isCustomEmoji": true,
          "searchTerms": [
-          "person-purple-stage-event"
+          "octopus-red-waving"
          ],
          "shortcuts": [
-          ":person-purple-stage-event:"
+          ":octopus-red-waving:"
          ]
         },
         {
-         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/ssIfY7OFG5OykQOpn4CQCw",
+         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/DfgfY9LaNdmMq7IPuI2AaA",
          "image": {
           "thumbnails": [
            {
             "height": 24,
-            "url": "https://yt3.ggpht.com/uNSzQ2M106OC1L3VGzrOsGNjopboOv-m1bnZKFGuh0DxcceSpYHhYbuyggcgnYyaF3o-AQ=w24-h24-c-k-nd",
+            "url": "https://yt3.ggpht.com/5RDrtjmzRQKuVYE_FKPUHiGh7TNtX5eSNe6XzcSytMsHirXYKunxpyAsVacTFMg0jmUGhQ=w24-h24-c-k-nd",
             "width": 24
            },
            {
             "height": 48,
-            "url": "https://yt3.ggpht.com/uNSzQ2M106OC1L3VGzrOsGNjopboOv-m1bnZKFGuh0DxcceSpYHhYbuyggcgnYyaF3o-AQ=w48-h48-c-k-nd",
+            "url": "https://yt3.ggpht.com/5RDrtjmzRQKuVYE_FKPUHiGh7TNtX5eSNe6XzcSytMsHirXYKunxpyAsVacTFMg0jmUGhQ=w48-h48-c-k-nd",
             "width": 48
            }
           ]
          },
          "isCustomEmoji": true,
          "searchTerms": [
-          "person-turqouise-waving"
+          "face-purple-wide-eyes"
          ],
          "shortcuts": [
-          ":person-turqouise-waving:"
+          ":face-purple-wide-eyes:"
          ]
         },
         {
-         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/clock-turquoise-looking-up",
+         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/Z8MfY8mzLbnovwK5roC4Bg",
          "image": {
           "thumbnails": [
            {
             "height": 24,
-            "url": "https://yt3.ggpht.com/tDnDkDZykkJTrsWEJPlRF30rmbek2wcDcAIymruOvSLTsUFIZHoAiYTRe9OtO-80lDfFGvo=w24-h24-c-k-nd",
+            "url": "https://yt3.ggpht.com/JbCfmOgYI-mO17LPw8e_ycqbBGESL8AVP6i7ZsBOVLd3PEpgrfEuJ9rEGpP_unDcqgWSCg=w24-h24-c-k-nd",
             "width": 24
            },
            {
             "height": 48,
-            "url": "https://yt3.ggpht.com/tDnDkDZykkJTrsWEJPlRF30rmbek2wcDcAIymruOvSLTsUFIZHoAiYTRe9OtO-80lDfFGvo=w48-h48-c-k-nd",
+            "url": "https://yt3.ggpht.com/JbCfmOgYI-mO17LPw8e_ycqbBGESL8AVP6i7ZsBOVLd3PEpgrfEuJ9rEGpP_unDcqgWSCg=w48-h48-c-k-nd",
             "width": 48
            }
           ]
          },
          "isCustomEmoji": true,
          "searchTerms": [
-          "clock-turquoise-looking-up"
+          "face-orange-raised-eyebrow"
          ],
          "shortcuts": [
-          ":clock-turquoise-looking-up:"
+          ":face-orange-raised-eyebrow:"
          ]
         },
         {
-         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/Iv90XouTLuOR8gSxxrToBA",
+         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/text-yellow-goal",
          "image": {
           "thumbnails": [
            {
             "height": 24,
-            "url": "https://yt3.ggpht.com/2CvFOwgKpL29mW_C51XvaWa7Eixtv-3tD1XvZa1_WemaDDL2AqevKbTZ1rdV0OWcnOZRag=w24-h24-c-k-nd",
+            "url": "https://yt3.ggpht.com/tnHp8rHjXecGbGrWNcs7xss_aVReaYE6H-QWRCXYg_aaYszHXnbP_pVADnibUiimspLvgX0L=w24-h24-c-k-nd",
             "width": 24
            },
            {
             "height": 48,
-            "url": "https://yt3.ggpht.com/2CvFOwgKpL29mW_C51XvaWa7Eixtv-3tD1XvZa1_WemaDDL2AqevKbTZ1rdV0OWcnOZRag=w48-h48-c-k-nd",
+            "url": "https://yt3.ggpht.com/tnHp8rHjXecGbGrWNcs7xss_aVReaYE6H-QWRCXYg_aaYszHXnbP_pVADnibUiimspLvgX0L=w48-h48-c-k-nd",
             "width": 48
            }
           ]
          },
          "isCustomEmoji": true,
          "searchTerms": [
-          "goodvibes"
+          "text-yellow-goal"
          ],
          "shortcuts": [
-          ":goodvibes:"
+          ":text-yellow-goal:"
          ]
         },
         {
-         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/tPgfY7mSO4XovQKzmYCgCw",
+         "emojiId": "UCkszU2WH9gy1mb0dV-11UJg/8gF1Xp_zK8jk8gSDrI2wCw",
          "image": {
           "thumbnails": [
            {
             "height": 24,
-            "url": "https://yt3.ggpht.com/qZfJrWDEmR03FIak7PMNRNpMjNsCnOzD9PqK8mOpAp4Kacn_uXRNJNb99tE_1uyEbvgJReF2=w24-h24-c-k-nd",
+            "url": "https://yt3.ggpht.com/DTR9bZd1HOqpRJyz9TKiLb0cqe5Hb84Yi_79A6LWlN1tY-5kXqLDXRmtYVKE9rcqzEghmw=w24-h24-c-k-nd",
             "width": 24
            },
            {
             "height": 48,
-            "url": "https://yt3.ggpht.com/qZfJrWDEmR03FIak7PMNRNpMjNsCnOzD9PqK8mOpAp4Kacn_uXRNJNb99tE_1uyEbvgJReF2=w48-h48-c-k-nd",
+            "url": "https://yt3.ggpht.com/DTR9bZd1HOqpRJyz9TKiLb0cqe5Hb84Yi_79A6LWlN1tY-5kXqLDXRmtYVKE9rcqzEghmw=w48-h48-c-k-nd",
             "width": 48
            }
           ]
          },
          "isCustomEmoji": true,
          "searchTerms": [
-          "hand-green-crystal-ball"
+          "elbowcough"
          ],
          "shortcuts": [
-          ":hand-green-crystal-ball:"
+          ":elbowcough:"
          ]
         }
        ],
@@ -841,14 +841,14 @@
       "commentThreadRenderer": {
        "commentViewModel": {
         "commentViewModel": {
-         "commentId": "UgyEnXfdC-umwvTt8JF4AaABAg",
-         "commentKey": "EhpVZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZyAoKAE%3D",
-         "commentSurfaceKey": "Eh1VZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZy8xMiBPKAE%3D",
+         "commentId": "UgwPwTibxdgqCHZxktd4AaABAg",
+         "commentKey": "EhpVZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZyAoKAE%3D",
+         "commentSurfaceKey": "Eh1VZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZy8xMiBPKAE%3D",
          "inlineRepliesKey": "empty_inline_replies",
          "sharedKey": "EgAgKygB",
          "sharedSurfaceKey": "EhVWSUVXSU5HX0NPTlRFWFRfV0FUQ0gg9AIoAQ%3D%3D",
-         "toolbarStateKey": "EhpVZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZyAsKAE%3D",
-         "toolbarSurfaceKey": "Eh1VZ3lFblhmZEMtdW13dlR0OEpGNEFhQUJBZy8xMiBGKAE%3D"
+         "toolbarStateKey": "EhpVZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZyAsKAE%3D",
+         "toolbarSurfaceKey": "Eh1VZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZy8xMiBGKAE%3D"
         }
        },
        "isModeratedElqComment": false,
@@ -877,13 +877,13 @@
            "text": {
             "runs": [
              {
-              "text": "745 replies"
+              "text": "751 replies"
              }
             ]
            }
           }
          },
-         "targetId": "comment-replies-item-UgyEnXfdC-umwvTt8JF4AaABAg",
+         "targetId": "comment-replies-item-UgwPwTibxdgqCHZxktd4AaABAg",
          "viewReplies": {
           "buttonRenderer": {
            "icon": {
@@ -893,7 +893,7 @@
            "text": {
             "runs": [
              {
-              "text": "745 replies"
+              "text": "751 replies"
              }
             ]
            }
@@ -907,14 +907,14 @@
       "commentThreadRenderer": {
        "commentViewModel": {
         "commentViewModel": {
-         "commentId": "UgwPwTibxdgqCHZxktd4AaABAg",
-         "commentKey": "EhpVZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZyAoKAE%3D",
-         "commentSurfaceKey": "Eh1VZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZy8xMiBPKAE%3D",
+         "commentId": "Ugz-GS9WJLW5jITACI54AaABAg",
+         "commentKey": "EhpVZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZyAoKAE%3D",
+         "commentSurfaceKey": "Eh1VZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZy8xMiBPKAE%3D",
          "inlineRepliesKey": "empty_inline_replies",
          "sharedKey": "EgAgKygB",
          "sharedSurfaceKey": "EhVWSUVXSU5HX0NPTlRFWFRfV0FUQ0gg9AIoAQ%3D%3D",
-         "toolbarStateKey": "EhpVZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZyAsKAE%3D",
-         "toolbarSurfaceKey": "Eh1VZ3dQd1RpYnhkZ3FDSFp4a3RkNEFhQUJBZy8xMiBGKAE%3D"
+         "toolbarStateKey": "EhpVZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZyAsKAE%3D",
+         "toolbarSurfaceKey": "Eh1VZ3otR1M5V0pMVzVqSVRBQ0k1NEFhQUJBZy8xMiBGKAE%3D"
         }
        },
        "isModeratedElqComment": false,
@@ -943,13 +943,13 @@
            "text": {
             "runs": [
              {
-              "text": "746 replies"
+              "text": "724 replies"
              }
             ]
            }
           }
          },
-         "targetId": "comment-replies-item-UgwPwTibxdgqCHZxktd4AaABAg",
+         "targetId": "comment-replies-item-Ugz-GS9WJLW5jITACI54AaABAg",
          "viewReplies": {
           "buttonRenderer": {
            "icon": {
@@ -959,7 +959,7 @@
            "text": {
             "runs": [
              {
-              "text": "746 replies"
+              "text": "724 replies"
              }
             ]
            }
@@ -973,14 +973,14 @@
       "commentThreadRenderer": {
        "commentViewModel": {
         "commentViewModel": {
-         "commentId": "UgzKYksqeQ5gA3t0g0F4AaABAg",
-         "commentKey": "EhpVZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZyAoKAE%3D",
-         "commentSurfaceKey": "Eh1VZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZy8xMiBPKAE%3D",
+         "commentId": "Ugxzbv_ZeZXNRcfwsSF4AaABAg",
+         "commentKey": "EhpVZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZyAoKAE%3D",
+         "commentSurfaceKey": "Eh1VZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZy8xMiBPKAE%3D",
          "inlineRepliesKey": "empty_inline_replies",
          "sharedKey": "EgAgKygB",
          "sharedSurfaceKey": "EhVWSUVXSU5HX0NPTlRFWFRfV0FUQ0gg9AIoAQ%3D%3D",
-         "toolbarStateKey": "EhpVZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZyAsKAE%3D",
-         "toolbarSurfaceKey": "Eh1VZ3pLWWtzcWVRNWdBM3QwZzBGNEFhQUJBZy8xMiBGKAE%3D"
+         "toolbarStateKey": "EhpVZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZyAsKAE%3D",
+         "toolbarSurfaceKey": "Eh1VZ3h6YnZfWmVaWE5SY2Z3c1NGNEFhQUJBZy8xMiBGKAE%3D"
         }
        },
        "isModeratedElqComment": false,
@@ -1009,13 +1009,13 @@
            "text": {
             "runs": [
              {
-              "text": "760 replies"
+              "text": "749 replies"
              }
             ]
            }
           }
          },
-         "targetId": "comment-replies-item-UgzKYksqeQ5gA3t0g0F4AaABAg",
+         "targetId": "comment-replies-item-Ugxzbv_ZeZXNRcfwsSF4AaABAg",
          "viewReplies": {
           "buttonRenderer": {
            "icon": {
@@ -1025,73 +1025,7 @@
            "text": {
             "runs": [
              {
-              "text": "760 replies"
-             }
-            ]
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     {
-      "commentThreadRenderer": {
-       "commentViewModel": {
-        "commentViewModel": {
-         "commentId": "UgwNw_b_TqOv9_U1eK94AaABAg",
-         "commentKey": "EhpVZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZyAoKAE%3D",
-         "commentSurfaceKey": "Eh1VZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZy8xMiBPKAE%3D",
-         "inlineRepliesKey": "empty_inline_replies",
-         "sharedKey": "EgAgKygB",
-         "sharedSurfaceKey": "EhVWSUVXSU5HX0NPTlRFWFRfV0FUQ0gg9AIoAQ%3D%3D",
-         "toolbarStateKey": "EhpVZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZyAsKAE%3D",
-         "toolbarSurfaceKey": "Eh1VZ3dOd19iX1RxT3Y5X1UxZUs5NEFhQUJBZy8xMiBGKAE%3D"
-        }
-       },
-       "isModeratedElqComment": false,
-       "renderingPriority": "RENDERING_PRIORITY_UNKNOWN",
-       "replies": {
-        "commentRepliesRenderer": {
-         "contents": [
-          {
-           "continuationItemRenderer": {
-            "continuationEndpoint": {
-             "continuationCommand": {
-              "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT",
-              "token": "TOKEN_6"
-             }
-            },
-            "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN"
-           }
-          }
-         ],
-         "hideReplies": {
-          "buttonRenderer": {
-           "icon": {
-            "iconType": "COLLAPSE"
-           },
-           "iconPosition": "BUTTON_ICON_POSITION_TYPE_LEFT_OF_TEXT",
-           "text": {
-            "runs": [
-             {
-              "text": "18 replies"
-             }
-            ]
-           }
-          }
-         },
-         "targetId": "comment-replies-item-UgwNw_b_TqOv9_U1eK94AaABAg",
-         "viewReplies": {
-          "buttonRenderer": {
-           "icon": {
-            "iconType": "EXPAND"
-           },
-           "iconPosition": "BUTTON_ICON_POSITION_TYPE_LEFT_OF_TEXT",
-           "text": {
-            "runs": [
-             {
-              "text": "18 replies"
+              "text": "749 replies"
              }
             ]
            }
@@ -1125,7 +1059,7 @@
             "continuationEndpoint": {
              "continuationCommand": {
               "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT",
-              "token": "TOKEN_7"
+              "token": "TOKEN_6"
              }
             },
             "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN"
@@ -1171,14 +1105,80 @@
       "commentThreadRenderer": {
        "commentViewModel": {
         "commentViewModel": {
-         "commentId": "UgwW_cL1iucaVqoLCZV4AaABAg",
-         "commentKey": "EhpVZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZyAoKAE%3D",
-         "commentSurfaceKey": "Eh1VZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZy8xMiBPKAE%3D",
+         "commentId": "UgyKfK-LUe3_s7IEGwl4AaABAg",
+         "commentKey": "EhpVZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZyAoKAE%3D",
+         "commentSurfaceKey": "Eh1VZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZy8xMiBPKAE%3D",
          "inlineRepliesKey": "empty_inline_replies",
          "sharedKey": "EgAgKygB",
          "sharedSurfaceKey": "EhVWSUVXSU5HX0NPTlRFWFRfV0FUQ0gg9AIoAQ%3D%3D",
-         "toolbarStateKey": "EhpVZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZyAsKAE%3D",
-         "toolbarSurfaceKey": "Eh1VZ3dXX2NMMWl1Y2FWcW9MQ1pWNEFhQUJBZy8xMiBGKAE%3D"
+         "toolbarStateKey": "EhpVZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZyAsKAE%3D",
+         "toolbarSurfaceKey": "Eh1VZ3lLZkstTFVlM19zN0lFR3dsNEFhQUJBZy8xMiBGKAE%3D"
+        }
+       },
+       "isModeratedElqComment": false,
+       "renderingPriority": "RENDERING_PRIORITY_UNKNOWN",
+       "replies": {
+        "commentRepliesRenderer": {
+         "contents": [
+          {
+           "continuationItemRenderer": {
+            "continuationEndpoint": {
+             "continuationCommand": {
+              "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT",
+              "token": "TOKEN_7"
+             }
+            },
+            "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN"
+           }
+          }
+         ],
+         "hideReplies": {
+          "buttonRenderer": {
+           "icon": {
+            "iconType": "COLLAPSE"
+           },
+           "iconPosition": "BUTTON_ICON_POSITION_TYPE_LEFT_OF_TEXT",
+           "text": {
+            "runs": [
+             {
+              "text": "854 replies"
+             }
+            ]
+           }
+          }
+         },
+         "targetId": "comment-replies-item-UgyKfK-LUe3_s7IEGwl4AaABAg",
+         "viewReplies": {
+          "buttonRenderer": {
+           "icon": {
+            "iconType": "EXPAND"
+           },
+           "iconPosition": "BUTTON_ICON_POSITION_TYPE_LEFT_OF_TEXT",
+           "text": {
+            "runs": [
+             {
+              "text": "854 replies"
+             }
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "commentThreadRenderer": {
+       "commentViewModel": {
+        "commentViewModel": {
+         "commentId": "UgyyEqaBXOKgoi4cf7l4AaABAg",
+         "commentKey": "EhpVZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZyAoKAE%3D",
+         "commentSurfaceKey": "Eh1VZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZy8xMiBPKAE%3D",
+         "inlineRepliesKey": "empty_inline_replies",
+         "sharedKey": "EgAgKygB",
+         "sharedSurfaceKey": "EhVWSUVXSU5HX0NPTlRFWFRfV0FUQ0gg9AIoAQ%3D%3D",
+         "toolbarStateKey": "EhpVZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZyAsKAE%3D",
+         "toolbarSurfaceKey": "Eh1VZ3l5RXFhQlhPS2dvaTRjZjdsNEFhQUJBZy8xMiBGKAE%3D"
         }
        },
        "isModeratedElqComment": false,
@@ -1207,13 +1207,13 @@
            "text": {
             "runs": [
              {
-              "text": "707 replies"
+              "text": "814 replies"
              }
             ]
            }
           }
          },
-         "targetId": "comment-replies-item-UgwW_cL1iucaVqoLCZV4AaABAg",
+         "targetId": "comment-replies-item-UgyyEqaBXOKgoi4cf7l4AaABAg",
          "viewReplies": {
           "buttonRenderer": {
            "icon": {
@@ -1223,7 +1223,7 @@
            "text": {
             "runs": [
              {
-              "text": "707 replies"
+              "text": "814 replies"
              }
             ]
            }
@@ -1231,6 +1231,17 @@
          }
         }
        }
+      }
+     },
+     {
+      "continuationItemRenderer": {
+       "continuationEndpoint": {
+        "continuationCommand": {
+         "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT",
+         "token": "TOKEN_9"
+        }
+       },
+       "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN"
       }
      }
     ],

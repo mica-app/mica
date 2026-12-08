@@ -101,13 +101,20 @@ fn watch_page_from_next() {
         assert_eq!(v.id.len(), 11);
         assert!(!v.title.is_empty() && !v.channel.is_empty(), "{v:?}");
         assert!(v.views.is_some() || v.live, "{v:?}");
+        // Compact cards give a bare "1.6B"; the parser names it from the a11y label.
+        assert!(
+            v.views
+                .as_deref()
+                .is_none_or(|s| s.contains("view") || s.contains("watching")),
+            "{v:?}"
+        );
     }
     assert!(w.related.iter().any(|v| v.length.is_some()));
 }
 
 #[test]
 fn shorts_lockups_are_parsed() {
-    let f = parse_feed(&json("next_watch.json"));
+    let f = parse_feed(&json("search_shorts.json"));
     assert!(!f.shorts.is_empty());
     for s in &f.shorts {
         assert_eq!(s.id.len(), 11, "{s:?}");

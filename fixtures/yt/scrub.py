@@ -53,7 +53,11 @@ def walk(o, k=None, limit=8):
             out[key] = walk(v, key, limit)
         return out
     if isinstance(o, list):
-        return [walk(x, k, limit) for x in o[:limit]]
+        keep = o[:limit]
+        # A list's last item is often its next-page continuation: keep it when truncating.
+        if len(o) > limit and isinstance(o[-1], dict) and 'continuationItemRenderer' in o[-1]:
+            keep = keep + [o[-1]]
+        return [walk(x, k, limit) for x in keep]
     if isinstance(o, str):
         return scrub_str(k, o)
     return o

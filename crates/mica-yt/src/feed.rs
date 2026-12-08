@@ -243,7 +243,21 @@ fn lockup(l: &Value) -> Option<VideoItem> {
         .into_iter()
         .flatten()
         .flat_map(|r| r["metadataParts"].as_array().into_iter().flatten())
-        .filter_map(|p| text(&p["text"]))
+        .filter_map(|p| {
+            let t = text(&p["text"])?;
+            // Compact cards (2026-12) show "1.6B" with an eye icon; only the accessibility
+            // label ("1.6 billion views") says what the number counts.
+            let label = p["accessibilityLabel"].as_str().unwrap_or("");
+            Some(if is_views(&t) {
+                t
+            } else if label.contains("watching") {
+                format!("{t} watching")
+            } else if label.contains("view") {
+                format!("{t} views")
+            } else {
+                t
+            })
+        })
         .collect();
     let badge = find(&l["contentImage"], "thumbnailBadgeViewModel")
         .and_then(|b| b["text"].as_str())
