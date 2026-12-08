@@ -115,6 +115,20 @@ pub struct ChannelPage {
     pub feed: Feed,
 }
 
+/// A YouTube video id: exactly 11 characters of `[A-Za-z0-9_-]`. Ids end up in URLs.
+fn video_id(s: &str) -> Option<&str> {
+    (s.len() == 11 && s.bytes().all(is_id_byte)).then_some(s)
+}
+
+/// A channel id: `UC` plus 22 id characters.
+fn channel_id(s: &str) -> Option<&str> {
+    (s.len() == 24 && s.starts_with("UC") && s.bytes().all(is_id_byte)).then_some(s)
+}
+
+fn is_id_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
 /// `simpleText`, `runs` or view-model `content` text.
 fn text(p: &Value) -> Option<String> {
     if let Some(s) = p["simpleText"].as_str().or_else(|| p["content"].as_str()) {
@@ -193,7 +207,7 @@ fn channel_id_in(v: &Value) -> Option<String> {
         Value::Object(m) => m
             .get("browseEndpoint")
             .and_then(|b| b["browseId"].as_str())
-            .filter(|id| id.starts_with("UC"))
+            .and_then(channel_id)
             .map(Into::into)
             .or_else(|| m.values().find_map(channel_id_in)),
         Value::Array(a) => a.iter().find_map(channel_id_in),
@@ -264,7 +278,7 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
     if l["contentType"] != "LOCKUP_CONTENT_TYPE_VIDEO" {
         return None;
     }
-    let id = l["contentId"].as_str()?;
+    let id = video_id(l["contentId"].as_str()?)?;
     let md = &l["metadata"]["lockupMetadataViewModel"];
     let parts: Vec<String> = md["metadata"]["contentMetadataViewModel"]["metadataRows"]
         .as_array()
@@ -320,6 +334,7 @@ fn short_lockup(s: &Value) -> Option<VideoItem> {
     let id = find(s, "reelWatchEndpoint")
         .and_then(|r| r["videoId"].as_str())
         .or_else(|| s["entityId"].as_str()?.rsplit('-').next())?;
+    let id = video_id(id)?;
     Some(VideoItem {
         id: id.into(),
         title: text(&s["overlayMetadata"]["primaryText"]).unwrap_or_default(),
@@ -338,7 +353,7 @@ fn short_lockup(s: &Value) -> Option<VideoItem> {
 
 fn reel_item(r: &Value) -> Option<VideoItem> {
     Some(VideoItem {
-        id: r["videoId"].as_str()?.into(),
+        id: video_id(r["videoId"].as_str()?)?.into(),
         title: text(&r["headline"]).unwrap_or_default(),
         views: text(&r["viewCountText"]),
         thumbnail: pick_image(&r["thumbnail"]["thumbnails"], SHORT_THUMB_W, false),
@@ -357,7 +372,7 @@ fn channel_renderer(r: &Value) -> Option<ChannelItem> {
         (s, _) => (None, s),
     };
     Some(ChannelItem {
-        id: r["channelId"].as_str()?.into(),
+        id: channel_id(r["channelId"].as_str()?)?.into(),
         title: text(&r["title"]).unwrap_or_default(),
         avatar: pick_image(&r["thumbnail"]["thumbnails"], BIG_AVATAR_W, false),
         handle,
@@ -398,7 +413,7 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                     | "compactVideoRenderer"
                     | "gridVideoRenderer"
                     | "playlistVideoRenderer" => {
-                        if let Some(id) = x["videoId"].as_str() {
+                        if let Some(id) = x["videoId"].as_str().and_then(video_id) {
                             let item = video_renderer(x, id, want);
                             if item.short {
                                 f.shorts.push(item);
@@ -679,6 +694,34 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_are_validated() {
+        assert_eq!(video_id("abc-_12345A"), Some("abc-_12345A"));
+        assert_eq!(video_id("abcdefghij"), None);
+        assert_eq!(video_id("x/../y?z"), None);
+        assert_eq!(video_id("abcdefghi\u{e9}k"), None);
+        assert!(channel_id("UCuAXFkgsw1L7xaCfnd5JJOw").is_some());
+        assert_eq!(channel_id("UCshort"), None);
+        assert_eq!(channel_id("XXuAXFkgsw1L7xaCfnd5JJOw"), None);
+    }
+
+    #[test]
+    fn items_with_invalid_ids_are_dropped() {
+        let bad = "x/../y?z";
+        let v = serde_json::json!([
+            {"videoRenderer": {"videoId": bad, "title": {"simpleText": "t"}}},
+            {"videoRenderer": {"videoId": "ab-_cdefgh1", "title": {"simpleText": "ok"}}},
+            {"lockupViewModel": {"contentType": "LOCKUP_CONTENT_TYPE_VIDEO", "contentId": "short"}},
+            {"shortsLockupViewModel": {"entityId": format!("shorts-shelf-item-{bad}")}},
+            {"reelItemRenderer": {"videoId": bad}},
+            {"channelRenderer": {"channelId": "UC/x"}},
+        ]);
+        let f = parse_feed(&v);
+        assert_eq!(f.videos.len(), 1);
+        assert_eq!(f.videos[0].id, "ab-_cdefgh1");
+        assert!(f.shorts.is_empty() && f.channels.is_empty());
+    }
 
     #[test]
     fn time_parsing() {
