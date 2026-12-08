@@ -303,3 +303,40 @@ fn streamed_feed_rejects_bad_json_and_deep_nesting() {
     assert!(parse_feed_bytes(b"{\"contents\": [").is_err());
     assert!(parse_feed_bytes(b"").is_err());
 }
+
+/// The app parses on tokio blocking threads with 256 KiB stacks (plan §3).
+/// shortcut: optimised builds only; unoptimised frames overflow 256 KiB at this depth on
+/// the old `Value` path too (open bug: debug builds of the app need bigger stacks). Run with
+/// `cargo test --release` or `--profile measure`.
+#[test]
+#[cfg_attr(debug_assertions, ignore)]
+fn streamed_feed_handles_the_deepest_body_on_a_small_stack() {
+    let deep = |open: &str, close: &str| format!("{}{}", open.repeat(127), close.repeat(127));
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            for body in [
+                deep("[", "]"),
+                format!("{}1{}", "{\"a\":".repeat(127), "}".repeat(127)),
+            ] {
+                assert_eq!(parse_feed_bytes(body.as_bytes()), Ok(Feed::default()));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Raw bodies are not key-sorted: the next-page token is that of the list read last in
+/// the document, and items keep document order.
+#[test]
+fn streamed_feed_follows_document_order() {
+    let body = br#"{"z": [{"videoRenderer": {"videoId": "zzzzzzzzzzz"}},
+        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "TOKEN_z"}}}}],
+      "a": [{"videoRenderer": {"videoId": "aaaaaaaaaaa"}},
+        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "TOKEN_a"}}}}]}"#;
+    let f = parse_feed_bytes(body).unwrap();
+    let ids: Vec<&str> = f.videos.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(ids, ["zzzzzzzzzzz", "aaaaaaaaaaa"]);
+    assert_eq!(f.continuation.as_deref(), Some("TOKEN_a"));
+}

@@ -520,8 +520,8 @@ pub(crate) fn stream_feed(body: &[u8]) -> Result<(Feed, Option<String>), serde_j
     Ok((dedupe(st.feed), st.visitor))
 }
 
-/// Keys no parser here reads: tracking, logging and screen-reader data and the top bar,
-/// about a quarter of the nodes of a WEB response. None of them holds an item, a token or an id.
+/// Keys no parser here reads: tracking, logging, screen-reader (`accessibility`, not the
+/// `accessibilityLabel` that `lockup` reads) and top-bar data. None of them holds an item, a token or an id.
 const UNREAD_KEYS: [&str; 11] = [
     "trackingParams",
     "clickTrackingParams",
@@ -613,6 +613,7 @@ struct Stream {
 /// holding a `continuationItemRenderer`, so an array can keep its last item's token.
 struct Node<'s> {
     st: &'s mut Stream,
+    /// The document root: only its `responseContext` carries the visitor id.
     top: bool,
 }
 
@@ -710,7 +711,9 @@ impl<'de> serde::de::Visitor<'de> for Node<'_> {
                 Key::Continuation => token = token_of(&m.next_value()?),
                 Key::ResponseContext if self.top => {
                     let rc: Value = m.next_value()?;
-                    self.st.visitor = rc["visitorData"].as_str().map(Into::into);
+                    if let Some(vd) = rc["visitorData"].as_str() {
+                        self.st.visitor = Some(vd.into());
+                    }
                 }
                 Key::Skip => {
                     m.next_value::<IgnoredAny>()?;

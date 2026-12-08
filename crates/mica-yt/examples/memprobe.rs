@@ -1,10 +1,11 @@
-//! `cargo run -p mica-yt --example memprobe -- <empty|search|home> [--tree] [saved dir]`
+//! `cargo run -p mica-yt --example memprobe -- <empty|search|home|check> [--tree] [saved dir]`
 //! The app's feed data path without the window, for memory measurement: the same tokio
 //! runtime shape as mica-app, the five Home topic channels fetched one after another (or
 //! one search), only the items kept, then `malloc_zone_pressure_relief` after 2 s like the
 //! app. It prints its pid and idles, so `footprint`, `heap -s` and `vmmap -summary` can be
-//! taken at 60 s. `--tree` uses the old path (`web_json` and a `Value` tree) for
-//! comparison. With a saved dir (`dump` output: `t1..t5/browse.json`, `s/search.json`) the
+//! taken at 60 s. `--tree` parses a `Value` tree and runs `parse_feed` on it (pruned when
+//! fetched through `web_json`, full when read from disk) instead of streaming. `check`
+//! compares the parsers on saved live responses. With a saved dir (`dump` output: `t1..t5/browse.json`, `s/search.json`) the
 //! bodies are read from disk instead of the network, so runs are repeatable.
 
 use mica_yt::feed::{
@@ -87,8 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             saved = Some(PathBuf::from(a));
         }
     }
-    // `check <saved dir>`: on live responses (the fixtures are scrubbed of the pruned keys),
-    // the streamed feed and the pruned tree parse exactly like the full tree.
+    // Needs live responses: the committed fixtures are scrubbed of the pruned keys.
     if mode == "check" {
         let dir = saved.ok_or("check needs a saved dir")?;
         for f in ["t1", "t2", "t3", "t4", "t5"]
@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
-    // mica-app's runtime (plan §3).
+    // Same runtime shape as mica-app, so the numbers match the app's.
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(2)
@@ -124,11 +124,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     println!("pid {}", std::process::id());
-    let src: &'static Source = Box::leak(Box::new(Source {
+    let src = &Source {
         yt: Innertube::new()?,
         saved,
         tree,
-    }));
+    };
     let items: Vec<VideoItem> = rt.block_on(async {
         match mode.as_str() {
             "empty" => Ok(vec![]),
@@ -169,7 +169,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .await;
     });
+    // `items` stays alive while the process is measured.
     std::thread::sleep(Duration::from_secs(3600));
-    drop(items);
     Ok(())
 }
