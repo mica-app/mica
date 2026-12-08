@@ -487,9 +487,17 @@ pub fn parse_feed(v: &Value) -> Feed {
 pub fn parse_feed_for(v: &Value, thumb_w: u64) -> Feed {
     let mut f = Feed::default();
     collect(v, &mut f, thumb_w);
+    // First occurrence wins, across videos then shorts; ids are looked up, not cloned.
     let mut seen = HashSet::new();
-    f.videos.retain(|x| seen.insert(x.id.clone()));
-    f.shorts.retain(|x| seen.insert(x.id.clone()));
+    let keep: Vec<bool> = f
+        .videos
+        .iter()
+        .chain(&f.shorts)
+        .map(|x| seen.insert(x.id.as_str()))
+        .collect();
+    let mut keep = keep.into_iter();
+    f.videos.retain(|_| keep.next().unwrap_or(true));
+    f.shorts.retain(|_| keep.next().unwrap_or(true));
     f
 }
 
@@ -763,10 +771,12 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
         .filter_map(|p| text(&p["text"]))
         .collect();
     let c4 = &v["header"]["c4TabbedHeaderRenderer"];
-    let tabs = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
+    let tab_list = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let tabs = tab_list
+        .iter()
         .filter_map(|t| {
             let r = &t["tabRenderer"];
             Some(ChannelTab {
@@ -776,15 +786,14 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
         })
         .collect();
     // Only the selected tab's content: other tabs are empty placeholders.
-    let selected = v["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]
-        .as_array()
-        .and_then(|a| a.iter().find(|t| t["tabRenderer"]["selected"] == true))
-        .unwrap_or(&Value::Null);
-    let mut feed = parse_feed(selected);
-    // Continuation pages arrive as `onResponseReceivedActions`.
-    if selected.is_null() {
-        feed = parse_feed(&v["onResponseReceivedActions"]);
-    }
+    let feed = match tab_list
+        .iter()
+        .find(|t| t["tabRenderer"]["selected"] == true)
+    {
+        Some(selected) => parse_feed(selected),
+        // Continuation pages arrive as `onResponseReceivedActions`.
+        None => parse_feed(&v["onResponseReceivedActions"]),
+    };
     ChannelPage {
         id: meta["externalId"]
             .as_str()
@@ -1023,6 +1032,18 @@ mod tests {
         assert_eq!(p.comments[0].author, "@ab");
         assert!(p.comments[0].text.starts_with("hi\ny"));
         assert_eq!(p.comments[0].text.chars().count(), COMMENT_MAX);
+    }
+
+    #[test]
+    fn duplicate_ids_keep_the_first_item() {
+        let item = |id: &str, t: &str| serde_json::json!({"videoRenderer": {"videoId": id, "title": {"simpleText": t}}});
+        let v = serde_json::json!([item("aaaaaaaaaaa", "one"), item("bbbbbbbbbbb", "two"), item("aaaaaaaaaaa", "again"),
+            {"reelItemRenderer": {"videoId": "bbbbbbbbbbb"}}, {"reelItemRenderer": {"videoId": "ccccccccccc"}}]);
+        let f = parse_feed(&v);
+        let ids: Vec<&str> = f.videos.iter().map(|x| x.title.as_str()).collect();
+        assert_eq!(ids, ["one", "two"]);
+        assert_eq!(f.shorts.len(), 1);
+        assert_eq!(f.shorts[0].id, "ccccccccccc");
     }
 
     #[test]
