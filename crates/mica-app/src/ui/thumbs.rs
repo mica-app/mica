@@ -1,0 +1,275 @@
+//! Video cards and the thumbnail pipeline (plan §9, reviews O-3 and G-3).
+
+use super::*;
+
+/// The current page's generation, readable from background tasks so a thumbnail for a
+/// page the user has left is dropped before it is decoded (review G-3).
+pub(crate) static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+impl Delegate {
+    // ---- Cards and thumbnails ----
+
+    pub(crate) fn configure(&self, view: &NSView, v: &VideoItem, index: usize) {
+        let subs = view.subviews();
+        let sub = |k: usize| subs.iter().nth(k);
+        let (Some(thumb), Some(avatar), Some(title), Some(channel), Some(meta), Some(link)) =
+            (sub(0), sub(1), sub(2), sub(3), sub(4), sub(5))
+        else {
+            return;
+        };
+        let img = self.ivars().cache.borrow_mut().get(&v.id);
+        set_image(&thumb, img.as_deref());
+        if img.is_none()
+            && let Some(url) = images::thumb_url(&v.id)
+        {
+            let w = view.frame().size.width.max(320.0);
+            self.load_thumb(&v.id, url, (w * 1.5) as i32);
+        }
+        if let Some(badge) = thumb
+            .subviews()
+            .iter()
+            .next()
+            .and_then(|b| b.downcast::<NSTextField>().ok())
+        {
+            let text = if v.live {
+                Some("Live")
+            } else {
+                v.length.as_deref()
+            };
+            badge.setHidden(text.is_none());
+            badge.setStringValue(&NSString::from_str(text.unwrap_or("")));
+        }
+        if let Some(l) = avatar.layer() {
+            l.setBackgroundColor(Some(&color(avatar_hue(&v.channel)).CGColor()));
+        }
+        let meta_text = join([v.views.as_deref(), v.published.as_deref()], " · ");
+        for (field, text) in [
+            (title, v.title.as_str()),
+            (channel, v.channel.as_str()),
+            (meta, meta_text.as_str()),
+        ] {
+            if let Ok(f) = field.downcast::<NSTextField>() {
+                f.setStringValue(&NSString::from_str(text));
+            }
+        }
+        if let Ok(b) = link.downcast::<NSButton>() {
+            b.setTag(index as NSInteger);
+            b.setHidden(v.channel_id.is_none());
+            b.setAccessibilityLabel(Some(&NSString::from_str(&format!("Open {}", v.channel))));
+        }
+        let length = v.length.as_deref().or(v.live.then_some("live"));
+        let a11y = join(
+            [
+                Some(v.title.as_str()),
+                Some(v.channel.as_str()),
+                length,
+                Some(&meta_text),
+            ],
+            ", ",
+        );
+        view.setAccessibilityLabel(Some(&NSString::from_str(&a11y)));
+        // VoiceOver reads "row 2, column 3" (plan §4 Accessibility).
+        let cols = cols_for(self.views().grid.frame().size.width);
+        view.setAccessibilityRowIndexRange(NSRange::new(index / cols, 1));
+        view.setAccessibilityColumnIndexRange(NSRange::new(index % cols, 1));
+        layout_card(view);
+    }
+
+    /// Show the image at `url` (cached under `key`) in `view`, outside the grid.
+    pub(crate) fn thumb_into(&self, view: &NSView, key: &str, url: &str, max_px: i32) {
+        if let Some(img) = self.ivars().cache.borrow_mut().get(key) {
+            set_image(view, Some(&img));
+            return;
+        }
+        self.ivars()
+            .waiting
+            .borrow_mut()
+            .entry(key.to_owned())
+            .or_default()
+            .push(view.retain());
+        self.load_thumb(key, url.to_owned(), max_px);
+    }
+
+    /// Fetch and decode one thumbnail with at most 6 in flight; a page the user has left
+    /// is dropped before its bytes are decoded (review G-3).
+    fn load_thumb(&self, id: &str, url: String, max_px: i32) {
+        if !self.ivars().inflight.borrow_mut().insert(id.to_owned()) {
+            return;
+        }
+        let Some(yt) = crate::yt() else { return };
+        let (id, generation) = (id.to_owned(), self.ivars().generation.get());
+        let current = move || GENERATION.load(Ordering::Acquire) == generation;
+        crate::runtime().spawn(async move {
+            let img = async {
+                let _permit = crate::thumb_permits().acquire().await.ok()?;
+                if !current() {
+                    return None;
+                }
+                let bytes = yt
+                    .yt
+                    .get_image(&url)
+                    .await
+                    .inspect_err(|e| eprintln!("mica: thumbnail {id}: {e}"))
+                    .ok()?;
+                if !current() {
+                    return None;
+                }
+                tokio::task::spawn_blocking(move || images::decode(&bytes, max_px))
+                    .await
+                    .ok()?
+            }
+            .await;
+            crate::on_main(move |d| d.on_thumb(generation, id, img));
+        });
+    }
+
+    fn on_thumb(&self, generation: u64, id: String, img: Option<Surface>) {
+        if generation != self.ivars().generation.get() {
+            if let Some(img) = img {
+                img.purge();
+            }
+            return;
+        }
+        let settled = {
+            let mut f = self.ivars().inflight.borrow_mut();
+            f.remove(&id);
+            f.is_empty()
+        };
+        if settled {
+            crate::release_free_memory_soon();
+        }
+        let Some(img) = img else { return };
+        let img = Rc::new(img);
+        let cost = img.bytes();
+        let evicted = self
+            .ivars()
+            .cache
+            .borrow_mut()
+            .put(id.clone(), img.clone(), cost);
+        for old in evicted {
+            if Rc::strong_count(&old) == 1 {
+                old.purge();
+            }
+        }
+        if let Some(views) = self.ivars().waiting.borrow_mut().remove(&id) {
+            for v in views {
+                set_image(&v, Some(&img));
+            }
+        }
+        let grid = &self.views().grid;
+        let items = self.ivars().items.borrow();
+        for (i, v) in items.iter().enumerate() {
+            if v.id != id {
+                continue;
+            }
+            let path = NSIndexPath::indexPathForItem_inSection(i as NSInteger, 0);
+            if let Some(t) = grid
+                .itemAtIndexPath(&path)
+                .and_then(|item| thumb(&item.view()))
+            {
+                set_image(&t, Some(&img));
+            }
+        }
+    }
+}
+
+pub(crate) const TITLE_2_LINES: f64 = 38.0;
+
+/// Columns for a grid `grid_w` points wide: 3 from 860, 2 from 520, else 1 (plan §4,
+/// the prototype's rule).
+pub(crate) fn cols_for(grid_w: f64) -> usize {
+    if grid_w >= 860.0 {
+        3
+    } else if grid_w >= 520.0 {
+        2
+    } else {
+        1
+    }
+}
+
+pub(crate) fn col_width(grid_w: f64) -> f64 {
+    let n = cols_for(grid_w) as f64;
+    ((grid_w - 2.0 * PAD - (n - 1.0) * GAP_X) / n)
+        .floor()
+        .max(160.0)
+}
+
+/// Position a card's subviews for its current width (see `CardItem` for the order).
+pub(crate) fn layout_card(view: &NSView) {
+    let w = view.frame().size.width;
+    let th = (w * 9.0 / 16.0).round();
+    let subs = view.subviews();
+    let sub = |k: usize| subs.iter().nth(k);
+    let (Some(thumb), Some(avatar), Some(title), Some(channel), Some(meta), Some(link)) =
+        (sub(0), sub(1), sub(2), sub(3), sub(4), sub(5))
+    else {
+        return;
+    };
+    thumb.setFrame(rect(0.0, 0.0, w, th));
+    if let Some(badge) = thumb
+        .subviews()
+        .iter()
+        .next()
+        .and_then(|b| b.downcast::<NSTextField>().ok())
+    {
+        badge.sizeToFit();
+        let bw = badge.frame().size.width + 10.0;
+        badge.setFrame(rect(w - 8.0 - bw, th - 8.0 - 20.0, bw, 20.0));
+    }
+    avatar.setFrame(rect(0.0, th + 12.0, 36.0, 36.0));
+    let tw = w - 48.0 - 8.0;
+    let mut y = th + 12.0;
+    let h = text_height(&title, tw).min(TITLE_2_LINES);
+    title.setFrame(rect(48.0, y, tw, h));
+    y += h + 4.0;
+    // On a channel's own page the cards carry no channel name: the meta line moves up.
+    let named = channel
+        .downcast_ref::<NSTextField>()
+        .map(|c| c.attributedStringValue().size().width.ceil().min(tw))
+        .filter(|w| *w > 0.0);
+    channel.setFrame(rect(48.0, y, tw, 18.0));
+    link.setFrame(rect(48.0, y, named.unwrap_or(0.0), 18.0));
+    meta.setFrame(rect(
+        48.0,
+        if named.is_some() { y + 18.0 } else { y },
+        tw,
+        18.0,
+    ));
+}
+
+pub(crate) fn card_height(w: f64) -> f64 {
+    (w * 9.0 / 16.0).round() + 12.0 + TITLE_2_LINES + 4.0 + 36.0
+}
+
+pub(crate) fn thumb(card: &NSView) -> Option<Retained<NSView>> {
+    card.subviews().iter().next()
+}
+
+pub(crate) fn set_image(view: &NSView, img: Option<&Surface>) {
+    if let Some(l) = view.layer() {
+        // SAFETY: an IOSurface is a valid `contents` object for CALayer.
+        unsafe { l.setContents(img.map(Surface::as_contents)) };
+    }
+}
+
+pub(crate) fn build_card(mtm: MainThreadMarker) -> Retained<NSView> {
+    let card: Retained<CardView> = unsafe { msg_send![CardView::alloc(mtm), init] };
+    card.setAccessibilityElement(true);
+    card.setAccessibilityRole(Some(unsafe { NSAccessibilityCellRole }));
+    let th = flip(mtm, Some(SOFT), CARD_RADIUS);
+    if let Some(l) = th.layer() {
+        l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
+        l.setBorderColor(Some(&color(ACC).CGColor()));
+    }
+    th.addSubview(&badge(mtm));
+    let avatar = flip(mtm, Some(SOFT), 18.0);
+    let title = wrapping(mtm, "", 14.0, true, INK, 2);
+    let channel = label(mtm, "", 13.0, false, MUTE);
+    let meta = label(mtm, "", 13.0, false, MUTE);
+    let link = text_button(mtm, "", None, sel!(openChannelOfCard:));
+    link.setTransparent(true);
+    for v in [&*th as &NSView, &avatar, &title, &channel, &meta, &link] {
+        card.addSubview(v);
+    }
+    Retained::into_super(card)
+}
