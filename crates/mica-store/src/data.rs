@@ -140,8 +140,8 @@ fn video_from(r: &rusqlite::Row, i: usize) -> rusqlite::Result<VideoRow> {
 const VIDEO_COLS: &str = "v.id, v.title, v.channel_id, v.channel_title, v.duration_s, v.views, \
                           v.published_at, v.is_short, v.thumb_url";
 
-/// Largest page a list query returns.
-pub const MAX_PAGE: i64 = 1000;
+/// Largest page a list query returns; limits are clamped to `0..=MAX_PAGE`.
+const MAX_PAGE: i64 = 1000;
 
 fn page(limit: i64) -> i64 {
     limit.clamp(0, MAX_PAGE)

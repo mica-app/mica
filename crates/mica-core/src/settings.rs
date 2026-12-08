@@ -243,9 +243,7 @@ settings! {
     SponsorSkip: bool = "addon_sponsorblock", true;
     DislikeCounts: bool = "addon_dislikes", false;
     ClickbaitFilter: bool = "addon_dearrow", false;
-    /// Settings → Privacy: "Suggest searches as you type. Sends what you type to YouTube."
-    /// Off by default: nothing typed leaves the Mac unless the user opts in. Suggestions
-    /// from local search history always work.
+    /// Off by default: nothing typed leaves the Mac unless the user opts in.
     SearchSuggestionsOnline: bool = "search_suggestions_online", false;
 }
 

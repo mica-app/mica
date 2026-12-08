@@ -2,9 +2,8 @@
 //! schema versioned by `user_version`, migrations embedded from `migrations/*.sql`.
 //! Writes go through one writer thread fed by a bounded channel; reads use their own
 //! read-only connection. Blocking `Store` methods belong on the runtime's blocking pool,
-//! never the main thread; `StoreSettings` queues its saves without waiting. That pool is
-//! small and shared (see `mica_core::runtime`; image decoding uses it too), so keep each
-//! call to one short query or transaction.
+//! never the main thread; `StoreSettings` queues its saves without waiting. The blocking
+//! pool is small and shared, so keep each call to one short query or transaction.
 
 mod data;
 pub mod export;
@@ -44,8 +43,7 @@ pub enum StoreError {
     Import(String),
 }
 
-/// What kind of SQLite failure, so callers can retry `Busy`, explain `Full` and offer a
-/// backup for `Corrupt` without parsing messages.
+/// Coarse SQLite failure class, so callers need not parse messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlKind {
     Busy,

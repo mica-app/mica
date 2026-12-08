@@ -38,8 +38,8 @@ mod tests {
         let rt = build().unwrap();
         assert_eq!(rt.metrics().num_workers(), 2);
 
-        // Two blocking tasks run together (they meet at a barrier), and a third waits
-        // until one of them finishes.
+        // Two blocking tasks run together (they meet at a barrier); a third must not start
+        // while both are held.
         let meet = Arc::new(Barrier::new(2));
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let release_rx = Arc::new(std::sync::Mutex::new(release_rx));

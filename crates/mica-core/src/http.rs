@@ -74,7 +74,7 @@ impl Body {
     }
 }
 
-/// Hosts that are reachable only while the user has turned the feature on.
+/// Features the user must switch on before their host is reachable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptIn {
     SponsorBlock,
@@ -124,8 +124,8 @@ impl Policy {
         self.flag(a).load(Ordering::Relaxed)
     }
 
-    /// Take every opt-in from the user's settings. Call at launch and on every settings
-    /// change, so the settings stay the one place this state lives.
+    /// Call at launch and on every settings change: settings are the one place this
+    /// state lives.
     pub fn follow(&self, s: &crate::Settings) {
         use crate::settings::{
             ClickbaitFilter, DislikeCounts, SearchSuggestionsOnline, SponsorSkip,
@@ -480,7 +480,6 @@ mod tests {
             .get(&format!("http://127.0.0.1:{port}/0"), Body::Json)
             .await;
         assert_eq!(r, Err(HttpError::Untrusted));
-        // The request plus three redirects reached the server; the fourth was refused.
         assert_eq!(hits.load(Ordering::SeqCst), 4);
     }
 }

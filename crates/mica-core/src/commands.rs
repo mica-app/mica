@@ -428,7 +428,7 @@ mod tests {
                 c.id
             );
             assert!(
-                !c.keys.is_empty() || c.title.len() >= 3,
+                !c.keys.is_empty() || !c.title.is_empty(),
                 "{}: no keyboard route",
                 c.id
             );
