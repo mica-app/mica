@@ -66,7 +66,10 @@ pub fn with_store<R: Send + 'static>(
                 eprintln!("mica: database: {}", store_kind(&e));
                 None
             }
-            Err(_) => None,
+            Err(_) => {
+                eprintln!("mica: database task failed");
+                None
+            }
         };
         crate::on_main(move |d| done(d, r));
     });
@@ -82,5 +85,6 @@ pub fn write(f: impl FnOnce(&Store) -> Result<(), StoreError> + Send + 'static) 
 /// connection and do not wait for queued writes.
 pub fn read_now<R>(f: impl FnOnce(&Store) -> Result<R, StoreError>) -> Option<R> {
     let s = crate::startup::store()?;
-    f(s).ok()
+    f(s).inspect_err(|e| eprintln!("mica: database: {}", store_kind(e)))
+        .ok()
 }

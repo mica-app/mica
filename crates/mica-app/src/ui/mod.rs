@@ -495,8 +495,12 @@ define_class!(
         #[unsafe(method(toggleSubscribe:))]
         fn toggle_subscribe(&self, sender: Option<&NSButton>) {
             guard(|| {
-                let Some(row) = self.ivars().channel_row.borrow().clone() else { return };
-                let Some(b) = sender.map(|b| b.retain()) else { return };
+                let (Some(row), Some(b)) =
+                    (self.ivars().channel_row.borrow().clone(), sender.map(|b| b.retain()))
+                else {
+                    self.toast("Couldn't save that. Try again.");
+                    return;
+                };
                 let now = b.tag() == 1; // tag 1 = subscribed
                 let b = dispatch2::MainThreadBound::new(b, self.mtm());
                 let id = row.id.clone();
@@ -519,7 +523,10 @@ define_class!(
         #[unsafe(method(saveWatchLater:))]
         fn save_watch_later(&self, _s: Option<&AnyObject>) {
             guard(|| {
-                let Some(row) = self.watch_video_row() else { return };
+                let Some(row) = self.watch_video_row() else {
+                    self.toast("Couldn't save that. Try again.");
+                    return;
+                };
                 state::with_store(
                     move |s| s.add_to_playlist(mica_store::WATCH_LATER, &row),
                     |d, r| d.toast(if r.is_some() { "Saved to Watch later" } else { "Couldn't save that. Try again." }),
@@ -537,8 +544,10 @@ define_class!(
         fn open_in_browser(&self, _s: Option<&AnyObject>) {
             guard(|| {
                 let url = web_url(&self.ivars().route.borrow());
-                if let Some(u) = NSURL::URLWithString(&NSString::from_str(&url)) {
-                    NSWorkspace::sharedWorkspace().openURL(&u);
+                let opened = NSURL::URLWithString(&NSString::from_str(&url))
+                    .is_some_and(|u| NSWorkspace::sharedWorkspace().openURL(&u));
+                if !opened {
+                    self.toast("Couldn't open the browser.");
                 }
             })
         }
@@ -844,6 +853,7 @@ impl Delegate {
         window.setBackgroundColor(Some(&color(pal().bg)));
         window.setContentView(Some(&v.root));
         *self.ivars().v.borrow_mut() = Some(v);
+        // Flip the remembered rail state so the next layout restyles the new nav rows.
         self.ivars().rail_shown.set(!self.ivars().rail_shown.get());
         self.style_chips();
         self.style_filters();
@@ -1618,7 +1628,10 @@ impl Delegate {
             for src in &sources {
                 match data::home_videos(src).await {
                     Ok(v) => feeds.push(v),
-                    Err(e) => last_err = Some(e),
+                    Err(e) => {
+                        eprintln!("mica: Home source: {}", data::err_kind(&e));
+                        last_err = Some(e);
+                    }
                 }
             }
             match (feeds.is_empty(), last_err) {

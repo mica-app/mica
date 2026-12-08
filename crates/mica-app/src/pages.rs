@@ -257,7 +257,10 @@ impl Delegate {
                 if generation != d.ivars().generation.get() {
                     return;
                 }
-                let lists = r.unwrap_or_default();
+                let Some(lists) = r else {
+                    d.show_status("Couldn't read your library. Try again.", true);
+                    return;
+                };
                 *d.ivars().playlist_ids.borrow_mut() =
                     lists.iter().map(|(p, _)| p.id.clone()).collect();
                 d.ivars().grid_kind.set(GridKind::Playlists);
@@ -289,7 +292,10 @@ impl Delegate {
                 if generation != d.ivars().generation.get() {
                     return;
                 }
-                let subs = subs.unwrap_or_default();
+                let Some(subs) = subs else {
+                    d.show_status("Couldn't read your subscriptions. Try again.", true);
+                    return;
+                };
                 if subs.is_empty() {
                     d.show_status("Subscribe to channels to see their new videos here.", false);
                     return;
@@ -355,7 +361,6 @@ impl Delegate {
             sel!(replayIntro:),
             false,
         );
-        replay.setFrame(rect(0.0, 0.0, 180.0, 36.0));
         add(&replay, 36.0, 28.0);
         replay.setFrameSize(objc2_foundation::NSSize::new(180.0, 36.0));
         add(
