@@ -428,7 +428,9 @@ pub(crate) fn build_card(mtm: MainThreadMarker) -> Retained<NSView> {
         l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
         l.setBorderColor(Some(&color(pal().acc).CGColor()));
     }
-    th.addSubview(&badge(mtm));
+    let badge = badge(mtm);
+    badge.setTranslatesAutoresizingMaskIntoConstraints(false);
+    th.addSubview(&badge);
     let avatar = flip(mtm, Some(pal().soft), 18.0);
     let title = wrapping(mtm, "", 14.0, true, pal().ink, 2);
     let channel = label(mtm, "", 13.0, false, pal().mute);
@@ -436,6 +438,8 @@ pub(crate) fn build_card(mtm: MainThreadMarker) -> Retained<NSView> {
     let link = text_button(mtm, "", None, sel!(openChannelOfCard:));
     link.setTransparent(true);
     for v in [&*th as &NSView, &avatar, &title, &channel, &meta, &link] {
+        // Frames are set by `layout_card`; autoresizing constraints would only cost memory.
+        v.setTranslatesAutoresizingMaskIntoConstraints(false);
         card.addSubview(v);
     }
     Retained::into_super(card)
