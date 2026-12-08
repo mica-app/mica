@@ -1,6 +1,265 @@
-//! Developer commands: bundle, dmg, sign, appcast, gate ram|size|start|contrast (docs/technical-plan.md §2, §12).
+//! Developer commands (technical plan §2, §12), std only.
+//!
+//! - `cargo xtask bundle`: release build of `mica-app`, assembled into `target/Mica.app`,
+//!   ad-hoc signed with the hardened runtime and verified.
+//! - `cargo xtask run`: `bundle`, then open the app in the background (`open -g -j`), so it
+//!   never takes focus.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const BUNDLE_ID: &str = "app.mica.Mica";
+const MIN_MACOS: &str = "14.0";
+/// The app icon master (DESIGN.md §7).
+const ICON_SVG: &str = "design/icons/mica-reel-less.svg";
+
+type Result<T = ()> = std::result::Result<T, String>;
+
 fn main() {
-    let cmd = std::env::args().nth(1).unwrap_or_default();
-    eprintln!("xtask: '{cmd}' not implemented yet");
-    std::process::exit(2);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let r = match args.first().map(String::as_str) {
+        Some("bundle") => bundle().map(|app| println!("{}", app.display())),
+        Some("run") => {
+            bundle().and_then(|app| run("/usr/bin/open", &["-g", "-j", path_str(&app)?]))
+        }
+        _ => Err("usage: cargo xtask bundle | run".into()),
+    };
+    if let Err(e) = r {
+        eprintln!("xtask: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn root() -> PathBuf {
+    // xtask/ sits at the workspace root.
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives inside the workspace")
+        .to_path_buf()
+}
+
+fn path_str(p: &Path) -> Result<&str> {
+    p.to_str()
+        .ok_or_else(|| format!("non-UTF-8 path {}", p.display()))
+}
+
+fn run(cmd: &str, args: &[&str]) -> Result {
+    // Tools report problems on stderr; their stdout (sips, qlmanage) is noise here.
+    let st = Command::new(cmd)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("{cmd}: {e}"))?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("{cmd} {} failed ({st})", args.join(" ")))
+    }
+}
+
+fn io<T>(what: &str, r: std::io::Result<T>) -> Result<T> {
+    r.map_err(|e| format!("{what}: {e}"))
+}
+
+fn bundle() -> Result<PathBuf> {
+    let root = root();
+    // Two jobs by default keep the machine responsive during a build.
+    let jobs = std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "2".into());
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    run(
+        &cargo,
+        &["build", "--release", "-p", "mica-app", "-j", &jobs],
+    )?;
+
+    let target = root.join("target");
+    let app = target.join("Mica.app");
+    let contents = app.join("Contents");
+    if app.exists() {
+        io("remove old bundle", fs::remove_dir_all(&app))?;
+    }
+    let (macos, res) = (contents.join("MacOS"), contents.join("Resources"));
+    io("create bundle", fs::create_dir_all(&macos))?;
+    io("create bundle", fs::create_dir_all(&res))?;
+    io(
+        "copy binary",
+        fs::copy(target.join("release/mica"), macos.join("mica")),
+    )?;
+
+    // Optional resources: fonts, icon PNGs and the intro, once their tracks land.
+    let extra = root.join("crates/mica-app/resources");
+    if extra.is_dir() {
+        copy_dir(&extra, &res)?;
+    }
+    let icon = match app_icon(&root, &target) {
+        Ok(icns) => {
+            io("copy icon", fs::copy(&icns, res.join("AppIcon.icns")))?;
+            true
+        }
+        Err(e) => {
+            eprintln!("xtask: warning: no app icon ({e})");
+            false
+        }
+    };
+    io(
+        "write Info.plist",
+        fs::write(contents.join("Info.plist"), info_plist(icon)),
+    )?;
+
+    // Ad-hoc signature with the hardened runtime; the permanent self-signed identity and
+    // the sandbox entitlements (crates/mica-app/Mica.entitlements) come with releases.
+    // Never --deep: it signs nested code with the wrong options.
+    let a = path_str(&app)?;
+    run(
+        "/usr/bin/codesign",
+        &[
+            "--force",
+            "--options",
+            "runtime",
+            "--timestamp=none",
+            "-s",
+            "-",
+            a,
+        ],
+    )?;
+    run(
+        "/usr/bin/codesign",
+        &["--verify", "--strict", "--verbose=2", a],
+    )?;
+    Ok(app)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result {
+    for e in io("read resources", fs::read_dir(from))? {
+        let e = io("read resources", e)?;
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        let kind = io("read resources", e.file_type())?;
+        if kind.is_symlink() {
+            // A link could pull files from outside the resources folder into the app.
+            eprintln!("xtask: warning: skipping symlink {}", src.display());
+        } else if kind.is_dir() {
+            io("create resources", fs::create_dir_all(&dst))?;
+            copy_dir(&src, &dst)?;
+        } else {
+            io("copy resource", fs::copy(&src, &dst))?;
+        }
+    }
+    Ok(())
+}
+
+/// `AppIcon.icns` rendered from the SVG master with the system tools (Quick Look renders
+/// SVG, `sips` resizes, `iconutil` packs), cached in `target/` until the SVG changes.
+fn app_icon(root: &Path, target: &Path) -> Result<PathBuf> {
+    let svg = root.join(ICON_SVG);
+    let out = target.join("icon");
+    let icns = out.join("AppIcon.icns");
+    let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    if modified(&icns).is_some() && modified(&icns) >= modified(&svg) {
+        return Ok(icns);
+    }
+    let set = out.join("AppIcon.iconset");
+    if set.exists() {
+        io("clear iconset", fs::remove_dir_all(&set))?;
+    }
+    io("create iconset", fs::create_dir_all(&set))?;
+    let (s, o) = (path_str(&svg)?, path_str(&out)?);
+    run("/usr/bin/qlmanage", &["-t", "-s", "1024", "-o", o, s])?;
+    let master = out.join(format!(
+        "{}.png",
+        svg.file_name().and_then(|n| n.to_str()).unwrap_or("")
+    ));
+    if !master.exists() {
+        return Err("Quick Look did not render the icon".into());
+    }
+    for (name, px) in [
+        ("16x16", 16),
+        ("16x16@2x", 32),
+        ("32x32", 32),
+        ("32x32@2x", 64),
+        ("128x128", 128),
+        ("128x128@2x", 256),
+        ("256x256", 256),
+        ("256x256@2x", 512),
+        ("512x512", 512),
+        ("512x512@2x", 1024),
+    ] {
+        let dst = set.join(format!("icon_{name}.png"));
+        let px = px.to_string();
+        run(
+            "/usr/bin/sips",
+            &["-z", &px, &px, path_str(&master)?, "--out", path_str(&dst)?],
+        )?;
+    }
+    run(
+        "/usr/bin/iconutil",
+        &["-c", "icns", path_str(&set)?, "-o", path_str(&icns)?],
+    )?;
+    Ok(icns)
+}
+
+fn info_plist(icon: bool) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let icon = if icon {
+        "\t<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>\n"
+    } else {
+        ""
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Mica</string>
+	<key>CFBundleExecutable</key>
+	<string>mica</string>
+{icon}	<key>CFBundleIdentifier</key>
+	<string>{BUNDLE_ID}</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Mica</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>{version}</string>
+	<key>CFBundleVersion</key>
+	<string>{version}</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.entertainment</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>{MIN_MACOS}</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plist_is_well_formed_and_complete() {
+        for icon in [true, false] {
+            let p = info_plist(icon);
+            for k in [
+                "CFBundleIdentifier</key>\n\t<string>app.mica.Mica",
+                "LSMinimumSystemVersion</key>\n\t<string>14.0",
+                "NSPrincipalClass</key>\n\t<string>NSApplication",
+                "NSHighResolutionCapable</key>\n\t<true/>",
+                "CFBundleExecutable</key>\n\t<string>mica",
+            ] {
+                assert!(p.contains(k), "{k}");
+            }
+            assert_eq!(p.contains("CFBundleIconFile"), icon);
+            assert_eq!(p.matches("<key>").count(), p.matches("</key>").count());
+        }
+    }
 }

@@ -1,0 +1,409 @@
+//! The one HTTP client (technical plan §3, §11). Every request and every redirect goes
+//! through [`Policy::allows`]: https only, default port, no userinfo, host on the list.
+//! Add-on hosts are allowed only while that add-on is on. Redirects: at most 3 hops, each
+//! to an allowed URL. Bodies are capped after decompression.
+
+use reqwest::Url;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HttpError {
+    /// The URL (or a redirect target) is not on the allowlist. No connection was made.
+    #[error("untrusted url")]
+    Untrusted,
+    #[error("response too large")]
+    TooLarge,
+    #[error("rate limited (HTTP 429)")]
+    RateLimited,
+    #[error("http status {0}")]
+    Status(u16),
+    #[error("timeout")]
+    Timeout,
+    #[error("offline")]
+    Offline,
+    /// Never contains the URL: stream URLs carry signed parameters.
+    #[error("network: {0}")]
+    Network(String),
+}
+
+impl HttpError {
+    fn from_reqwest(e: reqwest::Error) -> HttpError {
+        let e = e.without_url();
+        if e.is_redirect() {
+            HttpError::Untrusted
+        } else if e.is_timeout() {
+            HttpError::Timeout
+        } else if e.is_connect() {
+            HttpError::Offline
+        } else {
+            HttpError::Network(e.to_string())
+        }
+    }
+}
+
+/// Body size caps (§11), counted after decompression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Body {
+    /// Innertube player and search JSON.
+    Json,
+    /// WEB browse / next responses (watch pages reach 2.5 MB).
+    Feed,
+    /// HLS playlists.
+    Playlist,
+    /// Signed rules files.
+    Rules,
+    /// Thumbnails and avatars.
+    Image,
+    /// Add-on JSON (SponsorBlock, RYD, DeArrow).
+    Addon,
+}
+
+impl Body {
+    pub const fn cap(self) -> usize {
+        const MB: usize = 1024 * 1024;
+        match self {
+            Body::Json => 2 * MB,
+            Body::Feed => 4 * MB,
+            Body::Playlist => MB,
+            Body::Rules => 256 * 1024,
+            Body::Image => 2 * MB,
+            Body::Addon => 256 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Addon {
+    SponsorBlock,
+    Dislikes,
+    DeArrow,
+}
+
+/// Hosts always allowed (§11 network destinations).
+const HOSTS: &[&str] = &[
+    "www.youtube.com",
+    "youtubei.googleapis.com",
+    "i.ytimg.com",
+    "yt3.ggpht.com",
+    // Channel avatars in WEB responses come from here as well.
+    "yt3.googleusercontent.com",
+    "github.com",
+    "objects.githubusercontent.com",
+];
+
+#[derive(Debug, Default)]
+pub struct Policy {
+    sponsorblock: AtomicBool,
+    dislikes: AtomicBool,
+    dearrow: AtomicBool,
+    #[cfg(test)]
+    loopback_ports: Vec<u16>,
+}
+
+impl Policy {
+    fn flag(&self, a: Addon) -> &AtomicBool {
+        match a {
+            Addon::SponsorBlock => &self.sponsorblock,
+            Addon::Dislikes => &self.dislikes,
+            Addon::DeArrow => &self.dearrow,
+        }
+    }
+
+    pub fn set_addon(&self, a: Addon, on: bool) {
+        self.flag(a).store(on, Ordering::Relaxed);
+    }
+
+    pub fn addon(&self, a: Addon) -> bool {
+        self.flag(a).load(Ordering::Relaxed)
+    }
+
+    fn host_ok(&self, h: &str) -> bool {
+        HOSTS.contains(&h)
+            || h.strip_suffix(".googlevideo.com")
+                .is_some_and(|s| !s.is_empty() && s.split('.').all(|l| !l.is_empty()))
+            || (h == "sponsor.ajay.app"
+                && (self.addon(Addon::SponsorBlock) || self.addon(Addon::DeArrow)))
+            || (h == "returnyoutubedislikeapi.com" && self.addon(Addon::Dislikes))
+    }
+
+    pub fn allows(&self, u: &Url) -> bool {
+        if !u.username().is_empty() || u.password().is_some() {
+            return false;
+        }
+        #[cfg(test)]
+        if u.scheme() == "http" {
+            return u.host_str() == Some("127.0.0.1")
+                && u.port().is_some_and(|p| self.loopback_ports.contains(&p));
+        }
+        u.scheme() == "https" && u.port().is_none() && u.host_str().is_some_and(|h| self.host_ok(h))
+    }
+}
+
+/// Whether `u` passes the allowlist with every add-on off (for URLs read from files).
+pub fn url_allowed(u: &str) -> bool {
+    Url::parse(u).is_ok_and(|u| Policy::default().allows(&u))
+}
+
+/// The system proxy (System Settings → Network) is honoured on purpose: people on school
+/// or work networks need it, and the allowlist is checked before any connection anyway.
+pub struct Http {
+    client: reqwest::Client,
+    policy: Arc<Policy>,
+}
+
+impl Http {
+    pub fn new() -> Result<Http, HttpError> {
+        Self::with_policy(Policy::default())
+    }
+
+    fn with_policy(policy: Policy) -> Result<Http, HttpError> {
+        let policy = Arc::new(policy);
+        let p = policy.clone();
+        let redirects = reqwest::redirect::Policy::custom(move |a| {
+            if a.previous().len() > 3 {
+                a.error("too many redirects")
+            } else if p.allows(a.url()) {
+                a.follow()
+            } else {
+                a.error("redirect to an untrusted url")
+            }
+        });
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(redirects)
+            .pool_max_idle_per_host(1)
+            .pool_idle_timeout(Duration::from_secs(30))
+            .build()
+            .map_err(HttpError::from_reqwest)?;
+        Ok(Http { client, policy })
+    }
+
+    /// Also allow plain http to 127.0.0.1 on these ports. Test builds only, so release
+    /// builds cannot reach plain http at all.
+    #[cfg(test)]
+    fn for_loopback_tests(ports: &[u16]) -> Http {
+        Self::with_policy(Policy {
+            loopback_ports: ports.to_vec(),
+            ..Policy::default()
+        })
+        .expect("client builds with static settings")
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    fn check(&self, url: &str) -> Result<Url, HttpError> {
+        let u = Url::parse(url).map_err(|_| HttpError::Untrusted)?;
+        if self.policy.allows(&u) {
+            Ok(u)
+        } else {
+            Err(HttpError::Untrusted)
+        }
+    }
+
+    pub async fn get(&self, url: &str, body: Body) -> Result<Vec<u8>, HttpError> {
+        let u = self.check(url)?;
+        self.send(self.client.get(u), body).await
+    }
+
+    pub async fn post_json(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        json: &serde_json::Value,
+        body: Body,
+    ) -> Result<Vec<u8>, HttpError> {
+        let u = self.check(url)?;
+        let mut req = self
+            .client
+            .post(u)
+            .header("Content-Type", "application/json")
+            .body(json.to_string());
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        self.send(req, body).await
+    }
+
+    async fn send(&self, req: reqwest::RequestBuilder, body: Body) -> Result<Vec<u8>, HttpError> {
+        let mut resp = req.send().await.map_err(HttpError::from_reqwest)?;
+        match resp.status().as_u16() {
+            200..=299 => {}
+            429 => return Err(HttpError::RateLimited),
+            s => return Err(HttpError::Status(s)),
+        }
+        let cap = body.cap();
+        if resp.content_length().is_some_and(|n| n > cap as u64) {
+            return Err(HttpError::TooLarge);
+        }
+        let mut out = Vec::new();
+        while let Some(c) = resp.chunk().await.map_err(HttpError::from_reqwest)? {
+            if out.len() + c.len() > cap {
+                return Err(HttpError::TooLarge);
+            }
+            out.extend_from_slice(&c);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::TcpListener;
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn youtube_policy() {
+        let p = Policy::default();
+        assert!(p.allows(&url("https://www.youtube.com/youtubei/v1/player")));
+        assert!(p.allows(&url("https://youtubei.googleapis.com/x")));
+        assert!(!p.allows(&url("http://www.youtube.com/")));
+        assert!(!p.allows(&url("https://youtube.com/")));
+        assert!(!p.allows(&url("https://www.youtube.com:444/")));
+        assert!(!p.allows(&url("https://user@www.youtube.com/")));
+        assert!(!p.allows(&url("https://www.youtube.com.evil.example/")));
+    }
+
+    #[test]
+    fn media_policy() {
+        let p = Policy::default();
+        assert!(p.allows(&url("https://rr1---sn-abc.googlevideo.com/videoplayback")));
+        assert!(p.allows(&url("https://manifest.googlevideo.com/api/manifest")));
+        assert!(!p.allows(&url("https://googlevideo.com/")));
+        assert!(!p.allows(&url("https://.googlevideo.com/")));
+        assert!(!p.allows(&url("https://x.googlevideo.com.evil.example/")));
+    }
+
+    #[test]
+    fn image_and_update_policy() {
+        let p = Policy::default();
+        for u in [
+            "https://i.ytimg.com/vi/x/mqdefault.jpg",
+            "https://yt3.ggpht.com/a=s88",
+            "https://yt3.googleusercontent.com/a=s88",
+            "https://github.com/mica-app/mica/releases",
+            "https://objects.githubusercontent.com/x",
+        ] {
+            assert!(p.allows(&url(u)), "{u}");
+        }
+        assert!(!p.allows(&url("https://i9.ytimg.com/x")));
+        assert!(!p.allows(&url("https://raw.githubusercontent.com/x")));
+    }
+
+    #[test]
+    fn addon_hosts_only_while_enabled() {
+        let p = Policy::default();
+        let sb = url("https://sponsor.ajay.app/api/skipSegments/abcd");
+        let ryd = url("https://returnyoutubedislikeapi.com/votes?videoId=x");
+        assert!(!p.allows(&sb) && !p.allows(&ryd));
+        p.set_addon(Addon::SponsorBlock, true);
+        assert!(p.allows(&sb) && !p.allows(&ryd));
+        p.set_addon(Addon::SponsorBlock, false);
+        p.set_addon(Addon::DeArrow, true);
+        assert!(p.allows(&sb));
+        p.set_addon(Addon::Dislikes, true);
+        assert!(p.allows(&ryd));
+        p.set_addon(Addon::Dislikes, false);
+        assert!(!p.allows(&ryd));
+    }
+
+    /// A one-shot HTTP server; returns its port and a handle yielding the request head.
+    fn serve(response: String) -> (u16, std::thread::JoinHandle<String>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap();
+            // The client may hang up early (body over the cap).
+            let _ = s.write_all(response.as_bytes());
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        (port, h)
+    }
+
+    /// A listener that must never see a connection.
+    fn trap() -> (TcpListener, u16) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        (l, port)
+    }
+
+    fn untouched(l: &TcpListener) -> bool {
+        matches!(l.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock)
+    }
+
+    #[tokio::test]
+    async fn non_allowlisted_url_fails_without_connecting() {
+        let (l, port) = trap();
+        // Loopback is allowed only on listed ports; this one is not listed.
+        let http = Http::for_loopback_tests(&[]);
+        let r = http
+            .get(&format!("http://127.0.0.1:{port}/"), Body::Json)
+            .await;
+        assert_eq!(r, Err(HttpError::Untrusted));
+        let r = http
+            .post_json(
+                &format!("http://127.0.0.1:{port}/"),
+                &[],
+                &serde_json::json!({}),
+                Body::Json,
+            )
+            .await;
+        assert_eq!(r, Err(HttpError::Untrusted));
+        // Add-on host while the add-on is off: refused before any DNS lookup.
+        let r = http
+            .get("https://sponsor.ajay.app/api/x", Body::Addon)
+            .await;
+        assert_eq!(r, Err(HttpError::Untrusted));
+        assert!(untouched(&l));
+    }
+
+    #[tokio::test]
+    async fn redirect_to_non_allowlisted_url_fails_without_connecting() {
+        let (l, bad) = trap();
+        let (port, srv) = serve(format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{bad}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ));
+        let http = Http::for_loopback_tests(&[port]);
+        let r = http
+            .get(&format!("http://127.0.0.1:{port}/"), Body::Json)
+            .await;
+        assert_eq!(r, Err(HttpError::Untrusted));
+        srv.join().unwrap();
+        assert!(untouched(&l));
+    }
+
+    #[tokio::test]
+    async fn body_cap_is_enforced() {
+        let big = "x".repeat(Body::Addon.cap() + 1);
+        let (port, srv) = serve(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{big}",
+            big.len()
+        ));
+        let http = Http::for_loopback_tests(&[port]);
+        let r = http
+            .get(&format!("http://127.0.0.1:{port}/"), Body::Addon)
+            .await;
+        assert_eq!(r, Err(HttpError::TooLarge));
+        srv.join().unwrap();
+
+        let (port, srv) =
+            serve("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into());
+        let http = Http::for_loopback_tests(&[port]);
+        let r = http
+            .get(&format!("http://127.0.0.1:{port}/"), Body::Addon)
+            .await;
+        assert_eq!(r.as_deref(), Ok(&b"ok"[..]));
+        srv.join().unwrap();
+    }
+}

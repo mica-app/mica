@@ -1,0 +1,353 @@
+//! Typed settings (technical plan §10): one JSON value per key in the `setting` table,
+//! cached in memory, change events through a `tokio::sync::watch` channel.
+//!
+//! ```
+//! use mica_core::settings::{Settings, MemoryBackend, Theme};
+//! let s = Settings::new(MemoryBackend::default());
+//! let mut changes = s.subscribe();
+//! s.set::<Theme>(mica_core::settings::ThemeName::Paper);
+//! assert_eq!(s.get::<Theme>(), mica_core::settings::ThemeName::Paper);
+//! assert_eq!(changes.borrow_and_update().key, "theme");
+//! ```
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Mutex, RwLock};
+use tokio::sync::watch;
+
+/// Where settings persist. `mica-store` implements it over the `setting` table; the UI
+/// can use [`MemoryBackend`] until the store is wired in.
+pub trait SettingsBackend: Send + Sync {
+    /// `None` when storage could not be read (settings then keep what they have).
+    fn load(&self) -> Option<Vec<(String, String)>>;
+    /// Persist one key. Errors are the backend's to log; the cache keeps the new value.
+    fn save(&self, key: &str, json: &str);
+}
+
+#[derive(Default)]
+pub struct MemoryBackend(Mutex<HashMap<String, String>>);
+
+impl SettingsBackend for MemoryBackend {
+    fn load(&self) -> Option<Vec<(String, String)>> {
+        let m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        Some(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+    }
+    fn save(&self, key: &str, json: &str) {
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        m.insert(key.into(), json.into());
+    }
+}
+
+/// One setting: its storage key, value type and default.
+pub trait Setting {
+    const KEY: &'static str;
+    type Value: Serialize + DeserializeOwned + Clone + PartialEq;
+    fn default() -> Self::Value;
+}
+
+/// The last change: which key ([`RELOADED`] after a reload that changed several), and a
+/// counter that increases with every change.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Change {
+    pub key: &'static str,
+    pub version: u64,
+}
+
+/// `Change::key` when several settings changed at once (an import): re-read them all.
+pub const RELOADED: &str = "*";
+
+fn parse_rows(rows: Vec<(String, String)>) -> HashMap<String, Value> {
+    rows.into_iter()
+        .filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?)))
+        .collect()
+}
+
+pub struct Settings {
+    cache: RwLock<HashMap<String, Value>>,
+    backend: Box<dyn SettingsBackend>,
+    tx: watch::Sender<Change>,
+}
+
+impl Settings {
+    /// Unparseable stored JSON reads as the default; the stored row is left as it is until
+    /// that setting is changed.
+    pub fn new(backend: impl SettingsBackend + 'static) -> Settings {
+        let cache = parse_rows(backend.load().unwrap_or_default());
+        Settings {
+            cache: RwLock::new(cache),
+            backend: Box::new(backend),
+            tx: watch::channel(Change::default()).0,
+        }
+    }
+
+    /// The stored value, or the default when it is missing or of the wrong shape.
+    pub fn get<S: Setting>(&self) -> S::Value {
+        let c = self.cache.read().unwrap_or_else(|p| p.into_inner());
+        c.get(S::KEY)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(S::default)
+    }
+
+    /// Store a value; persists and notifies only when it changed.
+    pub fn set<S: Setting>(&self, v: S::Value) {
+        if self.get::<S>() == v {
+            return;
+        }
+        // Infallible: every setting value is a plain enum, number, bool or string.
+        let json = serde_json::to_value(&v).expect("setting values serialize");
+        // Holding the cache lock across the save keeps cache and storage in the same order
+        // when two threads set the same key.
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        self.backend.save(S::KEY, &json.to_string());
+        cache.insert(S::KEY.into(), json);
+        drop(cache);
+        self.tx.send_modify(|c| {
+            c.key = S::KEY;
+            c.version += 1;
+        });
+    }
+
+    /// Re-read the backend after something else wrote it (an import) and send one change:
+    /// the key if only one changed, else [`RELOADED`].
+    pub fn reload(&self) {
+        let Some(rows) = self.backend.load() else {
+            return;
+        };
+        let fresh = parse_rows(rows);
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        let changed: Vec<&'static str> = ALL_KEYS
+            .iter()
+            .copied()
+            .filter(|k| cache.get(*k) != fresh.get(*k))
+            .collect();
+        *cache = fresh;
+        drop(cache);
+        let key = match changed[..] {
+            [] => return,
+            [one] => one,
+            _ => RELOADED,
+        };
+        self.tx.send_modify(|c| {
+            c.key = key;
+            c.version += 1;
+        });
+    }
+
+    /// The receiver sees only the latest change, so a fast producer cannot flood it.
+    pub fn subscribe(&self) -> watch::Receiver<Change> {
+        self.tx.subscribe()
+    }
+}
+
+macro_rules! settings {
+    ($( $(#[$m:meta])* $name:ident: $ty:ty = $key:literal, $default:expr; )*) => {
+        $(
+            $(#[$m])*
+            pub struct $name;
+            impl Setting for $name {
+                const KEY: &'static str = $key;
+                type Value = $ty;
+                fn default() -> $ty { $default }
+            }
+        )*
+        /// Every setting key (reload compares these).
+        pub const ALL_KEYS: &[&str] = &[$($key),*];
+
+        /// Whether `v` is a valid value for the setting stored under `key`; unknown keys
+        /// are invalid. Imports write only what passes.
+        pub fn valid_value(key: &str, v: &Value) -> bool {
+            match key {
+                $($key => serde_json::from_value::<$ty>(v.clone()).is_ok(),)*
+                _ => false,
+            }
+        }
+    };
+}
+
+macro_rules! choice {
+    ($(#[$m:meta])* $name:ident { $($v:ident),* $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($v),* }
+    };
+}
+
+choice!(ThemeName {
+    Cinema,
+    Paper,
+    Classic
+});
+choice!(AppearanceMode {
+    Dark,
+    Light,
+    System
+});
+choice!(AccentName {
+    Amber,
+    Highlighter,
+    Blue,
+    Teal,
+    Green,
+    Yellow
+});
+choice!(FontName {
+    Inter,
+    System,
+    Atkinson
+});
+choice!(DensityName {
+    Compact,
+    Regular,
+    Roomy
+});
+choice!(ShortsMode { Show, Fewer, Hide });
+choice!(LaunchStyle {
+    Off,
+    Quick,
+    Cinematic
+});
+choice!(StartScreen {
+    Home,
+    Subscriptions,
+    WatchLater,
+    Last
+});
+
+settings! {
+    Theme: ThemeName = "theme", ThemeName::Cinema;
+    Appearance: AppearanceMode = "appearance", AppearanceMode::Dark;
+    Accent: AccentName = "accent", AccentName::Amber;
+    Font: FontName = "font", FontName::Inter;
+    /// Base text size in points, 12–18.
+    TextSize: u8 = "text_size", 14;
+    Density: DensityName = "density", DensityName::Regular;
+    /// 3, 4 or 5.
+    VideosPerRow: u8 = "videos_per_row", 3;
+    ShortsOnHome: ShortsMode = "shorts_on_home", ShortsMode::Show;
+    LaunchAnimation: LaunchStyle = "launch_animation", LaunchStyle::Quick;
+    OpenOn: StartScreen = "open_on", StartScreen::Home;
+    MemoryMeter: bool = "memory_meter", true;
+    SidebarCollapsed: bool = "sidebar_collapsed", false;
+    FocusMode: bool = "focus_mode", false;
+    HistoryPaused: bool = "history_paused", false;
+    SearchHistoryPaused: bool = "search_history_paused", false;
+    IntroDone: bool = "intro_done", false;
+    SponsorSkip: bool = "addon_sponsorblock", true;
+    DislikeCounts: bool = "addon_dislikes", false;
+    ClickbaitFilter: bool = "addon_dearrow", false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[derive(Default, Clone)]
+    struct Shared(Arc<MemoryBackend>);
+    impl SettingsBackend for Shared {
+        fn load(&self) -> Option<Vec<(String, String)>> {
+            self.0.load()
+        }
+        fn save(&self, k: &str, v: &str) {
+            self.0.save(k, v)
+        }
+    }
+
+    #[test]
+    fn defaults_set_persist_and_notify() {
+        let b = Shared::default();
+        let s = Settings::new(b.clone());
+        assert_eq!(s.get::<Theme>(), ThemeName::Cinema);
+        assert_eq!(s.get::<TextSize>(), 14);
+        let mut rx = s.subscribe();
+        s.set::<Accent>(AccentName::Teal);
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(
+            rx.borrow_and_update().clone(),
+            Change {
+                key: "accent",
+                version: 1
+            }
+        );
+        // Same value: no write, no event.
+        s.set::<Accent>(AccentName::Teal);
+        assert!(!rx.has_changed().unwrap());
+        assert_eq!(b.load(), Some(vec![("accent".into(), "\"teal\"".into())]));
+        // A new Settings over the same storage reads it back.
+        assert_eq!(Settings::new(b).get::<Accent>(), AccentName::Teal);
+    }
+
+    #[test]
+    fn bad_stored_values_read_as_default() {
+        let b = MemoryBackend::default();
+        b.save("theme", "\"neon\"");
+        b.save("text_size", "not json");
+        let s = Settings::new(b);
+        assert_eq!(s.get::<Theme>(), ThemeName::Cinema);
+        assert_eq!(s.get::<TextSize>(), 14);
+    }
+
+    #[test]
+    fn keys_are_unique() {
+        let mut k = ALL_KEYS.to_vec();
+        k.sort();
+        k.dedup();
+        assert_eq!(k.len(), ALL_KEYS.len());
+    }
+
+    #[test]
+    fn values_are_checked_against_the_setting_type() {
+        use serde_json::json;
+        assert!(valid_value("theme", &json!("paper")));
+        assert!(!valid_value("theme", &json!("neon")));
+        assert!(valid_value("text_size", &json!(16)));
+        assert!(!valid_value("text_size", &json!(999)), "out of u8 range");
+        assert!(!valid_value("text_size", &json!("16")));
+        assert!(!valid_value("visitor_data", &json!("x")), "not a setting");
+        assert!(!valid_value("made_up", &json!(true)));
+    }
+
+    #[test]
+    fn reload_picks_up_outside_writes_and_notifies() {
+        let b = Shared::default();
+        let s = Settings::new(b.clone());
+        let mut rx = s.subscribe();
+        s.reload();
+        assert!(!rx.has_changed().unwrap(), "nothing changed, no event");
+        b.save("accent", "\"green\"");
+        s.reload();
+        assert_eq!(s.get::<Accent>(), AccentName::Green);
+        assert_eq!(rx.borrow_and_update().key, "accent");
+        b.save("accent", "\"teal\"");
+        b.save("theme", "\"paper\"");
+        s.reload();
+        assert_eq!(
+            rx.borrow_and_update().clone(),
+            Change {
+                key: RELOADED,
+                version: 2
+            }
+        );
+        assert_eq!(s.get::<Theme>(), ThemeName::Paper);
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_current_settings() {
+        struct Flaky(Mutex<bool>);
+        impl SettingsBackend for Flaky {
+            fn load(&self) -> Option<Vec<(String, String)>> {
+                let first = std::mem::replace(&mut *self.0.lock().unwrap(), false);
+                first.then(|| vec![("theme".into(), "\"paper\"".into())])
+            }
+            fn save(&self, _: &str, _: &str) {}
+        }
+        let s = Settings::new(Flaky(Mutex::new(true)));
+        let rx = s.subscribe();
+        s.reload();
+        assert_eq!(s.get::<Theme>(), ThemeName::Paper);
+        assert!(!rx.has_changed().unwrap());
+    }
+}
