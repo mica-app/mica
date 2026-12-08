@@ -52,6 +52,11 @@ impl Delegate {
         if let Some(l) = avatar.layer() {
             l.setBackgroundColor(Some(&color(avatar_hue(&v.channel)).CGColor()));
         }
+        avatar.setIdentifier(None);
+        set_image(&avatar, None);
+        if let Some(url) = &v.avatar {
+            self.image_into(&avatar, url, url, 108);
+        }
         let meta_text = join([v.views.as_deref(), v.published.as_deref()], " · ");
         for (field, text) in [
             (title, v.title.as_str()),
@@ -85,8 +90,13 @@ impl Delegate {
         layout_card(view);
     }
 
-    /// Show the image at `url` (cached under `key`) in `view`, outside the grid.
-    pub(crate) fn thumb_into(&self, view: &NSView, key: &str, url: &str, max_px: i32) {
+    /// Show the image at `url` (cached under `key`) in `view`, outside the grid. The
+    /// view is tagged with the key, so a reused view never gets a stale image.
+    pub(crate) fn image_into(&self, view: &NSView, key: &str, url: &str, max_px: i32) {
+        view.setIdentifier(Some(&NSString::from_str(key)));
+        if let Some(l) = view.layer() {
+            l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
+        }
         if let Some(img) = self.ivars().cache.borrow_mut().get(key) {
             set_image(view, Some(&img));
             return;
@@ -168,7 +178,9 @@ impl Delegate {
             );
         }
         for v in waiting.into_iter().flatten() {
-            set_image(&v, Some(&img));
+            if v.identifier().is_some_and(|k| k.to_string() == id) {
+                set_image(&v, Some(&img));
+            }
         }
         let grid = &self.views().grid;
         let items = self.ivars().items.borrow();
@@ -189,9 +201,9 @@ impl Delegate {
 
 pub(crate) const TITLE_2_LINES: f64 = 38.0;
 
-/// Cache keys with a size prefix (`hq720/<id>`) are the watch page's large image.
+/// The watch page's large image and channel banners: one per page, kept out of the LRU.
 pub(crate) fn is_hero(key: &str) -> bool {
-    key.contains('/')
+    key.starts_with("hq720/") || key.starts_with("banner/")
 }
 
 /// Columns for a grid `grid_w` points wide: 3 from 860, 2 from 520, else 1 (plan §4,

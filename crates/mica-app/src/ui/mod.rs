@@ -33,6 +33,29 @@ pub(crate) use widgets::*;
 
 const CARD_ID: &str = "card";
 const CHIP_BAR_H: f64 = 56.0;
+
+/// Search filters (plan §4 `SearchVC`): name, YouTube's filter code, or the line saying
+/// when it arrives.
+pub(crate) const SEARCH_FILTERS: [(&str, Result<Option<&str>, &str>); 9] = [
+    ("All", Ok(None)),
+    ("Videos", Ok(Some("EgIQAQ=="))),
+    (
+        "Channels",
+        Err("Channel results arrive later in this build"),
+    ),
+    (
+        "Playlists",
+        Err("Playlist results arrive later in this build"),
+    ),
+    (
+        "Unwatched",
+        Err("Unwatched needs History, which arrives later in this build"),
+    ),
+    ("Under 4 minutes", Ok(Some("EgIYAQ=="))),
+    ("4–20 minutes", Ok(Some("EgIYAw=="))),
+    ("Over 20 minutes", Ok(Some("EgIYAg=="))),
+    ("This week", Ok(Some("EgIIAw=="))),
+];
 const CHIPS: [&str; 10] = [
     "All",
     "Music",
@@ -108,8 +131,13 @@ pub struct Ivars {
     pub(crate) window: OnceCell<Retained<NSWindow>>,
     v: OnceCell<Views>,
     pub(crate) route: RefCell<Route>,
-    back: RefCell<Vec<Route>>,
-    fwd: RefCell<Vec<Route>>,
+    back: RefCell<Vec<Visit>>,
+    fwd: RefCell<Vec<Visit>>,
+    /// Scroll offset to restore once the screen reached by Back or Forward has loaded.
+    pending_y: Cell<Option<f64>>,
+    filter: Cell<usize>,
+    swipe_x: Cell<f64>,
+    swipe_monitor: OnceCell<Retained<AnyObject>>,
     items: RefCell<Vec<VideoItem>>,
     pub(crate) generation: Cell<u64>,
     cache: RefCell<Lru<Rc<Surface>>>,
@@ -148,6 +176,8 @@ pub(crate) struct Views {
     side: Vec<Retained<FlipView>>,
     chip_bar: Retained<FlipView>,
     chips: Vec<Retained<NSButton>>,
+    filters: Retained<FlipView>,
+    filter_chips: Vec<Retained<NSButton>>,
     pub(crate) head: Retained<FlipView>,
     scroll: Retained<NSScrollView>,
     grid: Retained<GridView>,
@@ -304,6 +334,7 @@ define_class!(
                 let q = v.field.stringValue().to_string().trim().to_owned();
                 if !q.is_empty() {
                     v.suggest.setHidden(true);
+                    self.ivars().filter.set(0);
                     self.navigate(Route::Search(q));
                 }
             })
@@ -338,6 +369,16 @@ define_class!(
                 self.ivars().items.borrow_mut().clear();
                 self.views().grid.reloadData();
                 self.load_home();
+            })
+        }
+
+        #[unsafe(method(filterClicked:))]
+        fn filter_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                let Some(i) = sender.map(|b| b.tag() as usize) else { return };
+                self.ivars().filter.set(i);
+                let r = self.ivars().route.borrow().clone();
+                self.show(r);
             })
         }
 
@@ -442,6 +483,10 @@ impl Delegate {
             route: RefCell::new(Route::Home),
             back: RefCell::new(Vec::new()),
             fwd: RefCell::new(Vec::new()),
+            pending_y: Cell::new(None),
+            filter: Cell::new(0),
+            swipe_x: Cell::new(0.0),
+            swipe_monitor: OnceCell::new(),
             items: RefCell::new(Vec::new()),
             generation: Cell::new(0),
             cache: RefCell::new(Lru::new(CACHE_BYTES)),
@@ -523,6 +568,8 @@ impl Delegate {
         let _ = self.ivars().v.set(v);
         let _ = self.ivars().window.set(window.clone());
         self.style_chips();
+        self.style_filters();
+        self.watch_swipes();
 
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
@@ -624,6 +671,10 @@ impl Delegate {
             let row = flip(mtm, None, 10.0);
             match *entry {
                 Side::Item(text, svg, _) => {
+                    // The fill is still rounded; labels in the rail may overhang it.
+                    if let Some(l) = row.layer() {
+                        l.setMasksToBounds(false);
+                    }
                     row.addSubview(&icons::view(mtm, svg, 20.0, &color(INK).CGColor()));
                     row.addSubview(&label(mtm, text, 14.0, false, INK));
                     let hit = text_button(mtm, "", t, sel!(navClicked:));
@@ -666,7 +717,32 @@ impl Delegate {
             })
             .collect();
 
-        // Channel header (Channel only), filled in `show_channel`.
+        // Search filters (Search only).
+        let filters = flip(mtm, Some(BG), 0.0);
+        filters.setHidden(true);
+        filters.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
+        filters.setAccessibilityLabel(Some(ns_string!("Search filters")));
+        let filter_chips: Vec<_> = SEARCH_FILTERS
+            .iter()
+            .enumerate()
+            .map(|(i, (name, kind))| {
+                let b = text_button(mtm, name, t, sel!(filterClicked:));
+                b.setWantsLayer(true);
+                if let Some(l) = b.layer() {
+                    l.setCornerRadius(8.0);
+                }
+                b.setTag(i as NSInteger);
+                b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
+                b.setAccessibilityLabel(Some(&NSString::from_str(name)));
+                if let Err(when) = kind {
+                    dim(&b, when);
+                }
+                filters.addSubview(&b);
+                b
+            })
+            .collect();
+
+        // Channel header (Channel only), filled in `fill_head`.
         let head = flip(mtm, Some(BG), 0.0);
 
         // Grid.
@@ -721,6 +797,7 @@ impl Delegate {
             &*top as &NSView,
             &side_scroll,
             &chip_bar,
+            &filters,
             &head,
             &scroll,
             &watch_scroll,
@@ -748,6 +825,8 @@ impl Delegate {
             side,
             chip_bar,
             chips,
+            filters,
+            filter_chips,
             head,
             scroll,
             grid,
@@ -814,11 +893,13 @@ impl Delegate {
                     let text = text.downcast::<NSTextField>().ok();
                     let th = text.as_ref().map_or(18.0, |t| t.frame().size.height);
                     if collapsed {
+                        // The label may be wider than the row (it is not clipped, see
+                        // `build_views`): centre it on the whole rail.
                         row.setFrame(rect(2.0, y, RAIL - 4.0, 68.0));
                         icon.setFrame(rect((RAIL - 4.0 - 20.0) / 2.0, 14.0, 20.0, 20.0));
                         if let Some(t) = &text {
                             t.setAlignment(NSTextAlignment::Center);
-                            t.setFrame(rect(0.0, 42.0, RAIL - 4.0, th));
+                            t.setFrame(rect(-2.0, 42.0, RAIL, th));
                         }
                         hit.setFrame(rect(0.0, 0.0, RAIL - 4.0, 68.0));
                         y += 68.0;
@@ -861,16 +942,18 @@ impl Delegate {
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();
         let above = match route {
-            Route::Home => CHIP_BAR_H,
-            Route::Channel(_) => 148.0,
+            Route::Home | Route::Search(_) => CHIP_BAR_H,
+            Route::Channel(_) => crate::channel::head_height(&v.head, cw),
             _ => 0.0,
         };
-        v.chip_bar.setFrame(rect(sw, TOP_BAR, cw, CHIP_BAR_H));
-        let mut x = PAD;
-        for c in &v.chips {
-            let tw = c.attributedTitle().size().width.ceil();
-            c.setFrame(rect(x, 12.0, tw + 24.0, CHIP_H));
-            x += tw + 24.0 + 12.0;
+        for (bar, chips) in [(&v.chip_bar, &v.chips), (&v.filters, &v.filter_chips)] {
+            bar.setFrame(rect(sw, TOP_BAR, cw, CHIP_BAR_H));
+            let mut x = PAD;
+            for c in chips {
+                let tw = c.attributedTitle().size().width.ceil();
+                c.setFrame(rect(x, 12.0, tw + 24.0, CHIP_H));
+                x += tw + 24.0 + 12.0;
+            }
         }
         v.head.setFrame(rect(sw, TOP_BAR, cw, above));
         crate::channel::layout_head(&v.head, cw);
@@ -924,6 +1007,10 @@ impl Delegate {
             {
                 t.setFont(Some(&font(if rail { 10.0 } else { 14.0 }, on)));
                 t.sizeToFit();
+                if rail && t.frame().size.width > RAIL - 2.0 {
+                    t.setFont(Some(&font(9.0, on)));
+                    t.sizeToFit();
+                }
             }
             if let Some(hit) = row.subviews().iter().nth(2) {
                 hit.setAccessibilitySelected(on);
@@ -935,27 +1022,102 @@ impl Delegate {
 
     /// Go to `route`, remembering where we were (back) and clearing forward.
     pub(crate) fn navigate(&self, route: Route) {
+        let y = self.scroll_y();
         let prev = self.ivars().route.replace(route.clone());
         if self.ivars().v.get().is_some() && prev != route {
-            push_capped(&mut self.ivars().back.borrow_mut(), prev);
+            push_capped(
+                &mut self.ivars().back.borrow_mut(),
+                Visit { route: prev, y },
+            );
             self.ivars().fwd.borrow_mut().clear();
         }
+        self.ivars().pending_y.set(None);
         self.show(route);
     }
 
-    /// -1 back, +1 forward.
+    /// -1 back, +1 forward; the screen comes back at the scroll offset it was left at.
     pub(crate) fn go(&self, step: i32) {
         let (from, to) = if step < 0 {
             (&self.ivars().back, &self.ivars().fwd)
         } else {
             (&self.ivars().fwd, &self.ivars().back)
         };
-        let Some(r) = from.borrow_mut().pop() else {
+        let Some(visit) = from.borrow_mut().pop() else {
             return;
         };
-        let cur = self.ivars().route.replace(r.clone());
-        push_capped(&mut to.borrow_mut(), cur);
-        self.show(r);
+        let y = self.scroll_y();
+        let cur = self.ivars().route.replace(visit.route.clone());
+        push_capped(&mut to.borrow_mut(), Visit { route: cur, y });
+        self.ivars().pending_y.set(Some(visit.y));
+        self.show(visit.route);
+    }
+
+    fn active_scroll(&self) -> &NSScrollView {
+        let v = self.views();
+        if v.watch_scroll.isHidden() {
+            &v.scroll
+        } else {
+            &v.watch_scroll
+        }
+    }
+
+    fn scroll_y(&self) -> f64 {
+        match self.ivars().v.get() {
+            Some(_) => self.active_scroll().contentView().bounds().origin.y,
+            None => 0.0,
+        }
+    }
+
+    /// Apply the offset saved for Back or Forward, once the content is there.
+    pub(crate) fn restore_scroll(&self) {
+        let Some(y) = self.ivars().pending_y.take() else {
+            return;
+        };
+        let s = self.active_scroll();
+        if let Some(doc) = s.documentView() {
+            doc.layoutSubtreeIfNeeded();
+        }
+        let clip = s.contentView();
+        clip.scrollToPoint(NSPoint::new(0.0, y));
+        s.reflectScrolledClipView(&clip);
+    }
+
+    /// Two-finger horizontal swipe goes back or forward when the system setting allows
+    /// it, like Safari (plan §4 "Navigation").
+    fn watch_swipes(&self) {
+        let block = block2::RcBlock::new(|e: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit passes a valid event for the monitor's duration.
+            let ev = unsafe { e.as_ref() };
+            guard(|| crate::with_app(|d| d.on_scroll(ev)));
+            e.as_ptr()
+        });
+        // SAFETY: the handler returns the event it was given (never null), as required.
+        let m = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &block)
+        };
+        if let Some(m) = m {
+            let _ = self.ivars().swipe_monitor.set(m);
+        }
+    }
+
+    fn on_scroll(&self, e: &NSEvent) {
+        if !e.hasPreciseScrollingDeltas() || !NSEvent::isSwipeTrackingFromScrollEventsEnabled() {
+            return;
+        }
+        let x = &self.ivars().swipe_x;
+        let phase = e.phase();
+        if phase.contains(NSEventPhase::Began) {
+            x.set(0.0);
+        } else if phase.contains(NSEventPhase::Changed) {
+            if e.scrollingDeltaY().abs() < e.scrollingDeltaX().abs() {
+                x.set(x.get() + e.scrollingDeltaX());
+            }
+        } else if phase.contains(NSEventPhase::Ended) {
+            match swipe_step(x.replace(0.0)) {
+                0 => {}
+                step => self.go(step),
+            }
+        }
     }
 
     /// Build the screen for `route`. The previous screen's data and images go: only the
@@ -969,6 +1131,7 @@ impl Delegate {
         self.close_watch();
         self.purge_images();
         v.chip_bar.setHidden(!matches!(route, Route::Home));
+        v.filters.setHidden(!matches!(route, Route::Search(_)));
         v.head.setHidden(!matches!(route, Route::Channel(_)));
         v.scroll.setHidden(false);
         if !matches!(route, Route::Search(_)) {
@@ -981,7 +1144,11 @@ impl Delegate {
             Route::Search(q) => {
                 v.field.setStringValue(&NSString::from_str(&q));
                 self.remember_search(&q);
-                self.load_grid(async move { data::search(&q).await.map(|f| f.videos) });
+                self.style_filters();
+                let params = SEARCH_FILTERS[self.ivars().filter.get()].1.ok().flatten();
+                self.load_grid(
+                    async move { data::search_with(&q, params).await.map(|f| f.videos) },
+                );
             }
             Route::Channel(id) => self.load_channel(id),
             Route::Watch(id) => {
@@ -1115,6 +1282,7 @@ impl Delegate {
                 *self.ivars().items.borrow_mut() = items;
                 self.views().grid.reloadData();
                 self.show_status(if empty { "No videos here." } else { "" }, empty);
+                self.restore_scroll();
                 crate::release_free_memory_soon();
             }
             Err(e) => self.show_error(&e),
@@ -1137,7 +1305,12 @@ impl Delegate {
         }
         match r {
             Ok(mut page) => {
-                let videos = std::mem::take(&mut page.feed.videos);
+                let mut videos = std::mem::take(&mut page.feed.videos);
+                // The channel's own cards carry no channel name or avatar.
+                for v in videos.iter_mut().filter(|v| v.channel.is_empty()) {
+                    v.channel = page.title.clone();
+                    v.avatar = page.avatar.clone();
+                }
                 crate::channel::fill_head(self, &page);
                 self.relayout();
                 self.on_videos(generation, Ok(videos));
@@ -1163,6 +1336,7 @@ impl Delegate {
             Ok(page) => {
                 self.show_status("", false);
                 self.open_watch(page);
+                self.restore_scroll();
             }
             Err(e) => self.show_error(&e),
         }
@@ -1228,6 +1402,18 @@ impl Delegate {
 
     // ---- Chips, status ----
 
+    fn style_filters(&self) {
+        let on = self.ivars().filter.get();
+        for (i, c) in self.views().filter_chips.iter().enumerate() {
+            let (fg, bg) = if i == on { (BG, INK) } else { (INK, SOFT) };
+            c.setAttributedTitle(&attributed(SEARCH_FILTERS[i].0, 14.0, true, fg));
+            c.setAccessibilitySelected(i == on);
+            if let Some(l) = c.layer() {
+                l.setBackgroundColor(Some(&color(bg).CGColor()));
+            }
+        }
+    }
+
     fn style_chips(&self) {
         let on = self.ivars().chip.get();
         for (i, c) in self.views().chips.iter().enumerate() {
@@ -1278,10 +1464,29 @@ impl Delegate {
     }
 }
 
-/// Back and forward keep at most 100 routes each.
+/// A place in back/forward history and how far down it was scrolled.
+#[derive(Debug, PartialEq)]
+struct Visit {
+    route: Route,
+    y: f64,
+}
+
+/// Back and forward keep at most 100 visits each.
 const HISTORY_CAP: usize = 100;
 
-fn push_capped(list: &mut Vec<Route>, r: Route) {
+/// A finished two-finger swipe of `dx` points: right goes back (-1), left forward (+1).
+fn swipe_step(dx: f64) -> i32 {
+    const MIN: f64 = 120.0;
+    if dx > MIN {
+        -1
+    } else if dx < -MIN {
+        1
+    } else {
+        0
+    }
+}
+
+fn push_capped(list: &mut Vec<Visit>, r: Visit) {
     if list.len() >= HISTORY_CAP {
         list.remove(0);
     }
@@ -1386,11 +1591,35 @@ mod tests {
     fn history_keeps_the_newest_hundred() {
         let mut l = Vec::new();
         for i in 0..150 {
-            push_capped(&mut l, Route::Page(i));
+            push_capped(
+                &mut l,
+                Visit {
+                    route: Route::Page(i),
+                    y: 0.0,
+                },
+            );
         }
         assert_eq!(l.len(), 100);
-        assert_eq!(l[0], Route::Page(50));
-        assert_eq!(l[99], Route::Page(149));
+        assert_eq!(l[0].route, Route::Page(50));
+        assert_eq!(l[99].route, Route::Page(149));
+    }
+
+    #[test]
+    fn swipes_need_a_real_distance() {
+        assert_eq!(swipe_step(200.0), -1);
+        assert_eq!(swipe_step(-200.0), 1);
+        assert_eq!(swipe_step(40.0), 0);
+    }
+
+    #[test]
+    fn filters_without_data_say_when_they_arrive() {
+        for (name, kind) in SEARCH_FILTERS {
+            match kind {
+                Ok(Some(p)) => assert!(p.ends_with("=="), "{name}"),
+                Ok(None) => assert_eq!(name, "All"),
+                Err(when) => assert!(when.contains("arrive"), "{name}"),
+            }
+        }
     }
 
     #[test]

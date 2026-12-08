@@ -52,10 +52,16 @@ pub async fn topic(channel_id: &str) -> Result<Feed, YtError> {
 }
 
 pub async fn search(q: &str) -> Result<Feed, YtError> {
-    let v = client()?
-        .yt
-        .web_json(Endpoint::Search, json!({ "query": q }))
-        .await?;
+    search_with(q, None).await
+}
+
+/// `params` is one of YouTube's search filter codes ([`crate::ui::SEARCH_FILTERS`]).
+pub async fn search_with(q: &str, params: Option<&str>) -> Result<Feed, YtError> {
+    let body = match params {
+        Some(p) => json!({ "query": q, "params": p }),
+        None => json!({ "query": q }),
+    };
+    let v = client()?.yt.web_json(Endpoint::Search, body).await?;
     Ok(parse_feed(&v))
 }
 

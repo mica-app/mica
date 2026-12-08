@@ -23,15 +23,17 @@ thread_local! {
     static READY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// `Mica.app/Contents/Resources/fonts/`, else the crate's resources folder when run
-/// with `cargo run`.
+/// Where `cargo xtask bundle` puts it (`resources/` is copied as is), and in debug
+/// builds the source tree, so `cargo run` finds it. Release binaries do not carry the
+/// builder's path (security review).
 fn candidates() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(exe) = std::env::current_exe()
         && let Some(macos) = exe.parent()
     {
-        v.push(macos.join("../Resources/fonts").join(FILE));
+        v.push(macos.join("../Resources/fonts/inter").join(FILE));
     }
+    #[cfg(debug_assertions)]
     v.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("resources/fonts/inter")

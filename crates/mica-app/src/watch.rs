@@ -74,11 +74,14 @@ impl Delegate {
             page.title
         ))));
         if let Some(url) = crate::images::thumb_url_named(&page.id, "hq720") {
-            self.thumb_into(&player, &format!("hq720/{}", page.id), &url, 1920);
+            self.image_into(&player, &format!("hq720/{}", page.id), &url, 1920);
         }
 
         let title = wrapping(mtm, &page.title, 20.0, true, INK, 0);
         let avatar = flip(mtm, Some(avatar_hue(&page.channel)), 20.0);
+        if let Some(url) = &page.avatar {
+            self.image_into(&avatar, url, url, 120);
+        }
         let channel = text_button(mtm, &page.channel, t, sel!(openWatchTarget:));
         channel.setAttributedTitle(&attributed(&page.channel, 15.0, true, INK));
         if let Some(id) = &page.channel_id {
@@ -242,7 +245,7 @@ impl Delegate {
             thumb.addSubview(&b);
         }
         if let Some(url) = crate::images::thumb_url(&r.id) {
-            self.thumb_into(&thumb, &r.id, &url, (tw * 1.5) as i32);
+            self.image_into(&thumb, &r.id, &url, (tw * 1.5) as i32);
         }
         let title = wrapping(mtm, &r.title, 14.0, true, INK, 2);
         let channel = label(mtm, &r.channel, 12.5, false, MUTE);
@@ -428,6 +431,9 @@ impl Delegate {
         let mtm = self.mtm();
         let row = flip(mtm, None, 0.0);
         let avatar = flip(mtm, Some(avatar_hue(&c.author)), 16.0);
+        if let Some(url) = &c.avatar {
+            self.image_into(&avatar, url, url, 96);
+        }
         let head = label(
             mtm,
             &join([Some(c.author.as_str()), Some(c.published.as_str())], " · "),
