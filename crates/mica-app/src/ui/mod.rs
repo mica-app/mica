@@ -204,6 +204,9 @@ define_class!(
                 self.build();
                 let start = std::env::var("MICA_TEST_ROUTE").ok().and_then(|r| test_route(&r));
                 self.navigate(start.unwrap_or(Route::Home));
+                if let Some(w) = self.ivars().window.get() {
+                    crate::startup::begin(self.mtm(), w);
+                }
             })
         }
 
@@ -1280,6 +1283,7 @@ impl Delegate {
         if generation != self.ivars().generation.get() {
             return;
         }
+        crate::startup::home_ready();
         match r {
             Ok(items) => {
                 let empty = items.is_empty();

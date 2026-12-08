@@ -114,6 +114,44 @@ impl Settings {
         });
     }
 
+    /// The stored value for `key` (or its default) as JSON; `None` for an unknown key. For
+    /// callers that only know keys as strings, such as the first-run intro.
+    pub fn get_raw(&self, key: &str) -> Option<Value> {
+        let c = self.cache.read().unwrap_or_else(|p| p.into_inner());
+        c.get(key)
+            .filter(|v| valid_value(key, v))
+            .cloned()
+            .or_else(|| default_value(key))
+    }
+
+    /// Store `v` under `key` if it is a valid value for that setting; false (and nothing
+    /// stored) for an unknown key or a value of the wrong shape.
+    pub fn set_raw(&self, key: &str, v: Value) -> bool {
+        let Some(&known) = ALL_KEYS.iter().find(|k| **k == key) else {
+            return false;
+        };
+        if !valid_value(known, &v) {
+            return false;
+        }
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        let current = cache
+            .get(known)
+            .filter(|c| valid_value(known, c))
+            .cloned()
+            .or_else(|| default_value(known));
+        if current.as_ref() == Some(&v) {
+            return true;
+        }
+        self.backend.save(known, &v.to_string());
+        cache.insert(known.into(), v);
+        drop(cache);
+        self.tx.send_modify(|c| {
+            c.key = known;
+            c.version += 1;
+        });
+        true
+    }
+
     /// Re-read the backend after something else wrote it (an import) and send one change:
     /// the key if only one changed, else [`RELOADED`].
     pub fn reload(&self) {
@@ -169,6 +207,14 @@ macro_rules! settings {
                 _ => false,
             }
         }
+
+        /// The default of the setting stored under `key`, as JSON.
+        pub fn default_value(key: &str) -> Option<Value> {
+            match key {
+                $($key => serde_json::to_value::<$ty>($default).ok(),)*
+                _ => None,
+            }
+        }
     };
 }
 
@@ -215,6 +261,19 @@ choice!(LaunchStyle {
     Quick,
     Cinematic
 });
+choice!(LayoutPreset {
+    Lean,
+    Browse,
+    Focus
+});
+choice!(AppIconName {
+    ReelLess,
+    Sheet,
+    Frame,
+    Flake,
+    Paper,
+    Mono
+});
 choice!(StartScreen {
     Home,
     Subscriptions,
@@ -240,6 +299,10 @@ settings! {
     HistoryPaused: bool = "history_paused", false;
     SearchHistoryPaused: bool = "search_history_paused", false;
     IntroDone: bool = "intro_done", false;
+    Layout: LayoutPreset = "layout_preset", LayoutPreset::Browse;
+    AppIcon: AppIconName = "app_icon", AppIconName::ReelLess;
+    /// A Takeout or OPML file chosen in the intro, waiting for the importer.
+    ImportPending: String = "import_pending_path", String::new();
     SponsorSkip: bool = "addon_sponsorblock", true;
     DislikeCounts: bool = "addon_dislikes", false;
     ClickbaitFilter: bool = "addon_dearrow", false;
@@ -315,6 +378,27 @@ mod tests {
         assert!(!valid_value("text_size", &json!("16")));
         assert!(!valid_value("visitor_data", &json!("x")), "not a setting");
         assert!(!valid_value("made_up", &json!(true)));
+    }
+
+    #[test]
+    fn raw_access_validates_and_notifies() {
+        use serde_json::json;
+        let b = Shared::default();
+        let s = Settings::new(b.clone());
+        let mut rx = s.subscribe();
+        assert_eq!(s.get_raw("launch_animation"), Some(json!("quick")));
+        assert_eq!(s.get_raw("nope"), None);
+        assert!(s.set_raw("accent", json!("teal")));
+        assert_eq!(s.get::<Accent>(), AccentName::Teal);
+        assert_eq!(rx.borrow_and_update().key, "accent");
+        assert!(!s.set_raw("accent", json!("red")), "invalid value");
+        assert!(!s.set_raw("nope", json!(true)), "unknown key");
+        assert_eq!(s.get::<Accent>(), AccentName::Teal);
+        // Writing the current value, or the default, is a no-op.
+        assert!(s.set_raw("accent", json!("teal")));
+        assert!(s.set_raw("theme", json!("cinema")));
+        assert!(!rx.has_changed().unwrap());
+        assert_eq!(b.load(), Some(vec![("accent".into(), "\"teal\"".into())]));
     }
 
     #[test]
