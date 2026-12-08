@@ -227,6 +227,8 @@ define_class!(
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
+                crate::settings::test_open(self.mtm());
             })
         }
 
@@ -391,6 +393,10 @@ define_class!(
         fn nav_clicked(&self, sender: Option<&NSButton>) {
             guard(|| {
                 let Some(i) = sender.map(|b| b.tag() as usize) else { return };
+                if matches!(SIDE[i], Side::Item("Settings", ..)) {
+                    crate::settings::show(self.mtm(), Some(mica_core::spec::Pane::General), None);
+                    return;
+                }
                 self.navigate(if i == 0 { Route::Home } else { Route::Page(i) });
             })
         }

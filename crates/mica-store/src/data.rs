@@ -607,6 +607,13 @@ impl Store {
         })
     }
 
+    pub fn clear_http_cache(&self) -> Result<()> {
+        self.write(|c| {
+            c.execute("DELETE FROM http_cache", [])?;
+            Ok(())
+        })
+    }
+
     fn url_hash(url: &str) -> String {
         Sha256::digest(url.as_bytes())
             .iter()

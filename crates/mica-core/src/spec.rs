@@ -46,7 +46,10 @@ pub enum Control {
     /// One of several stored string values: `(value, label)`.
     Choice(&'static [(&'static str, &'static str)]),
     Toggle,
-    Stepper { min: u8, max: u8 },
+    Stepper {
+        min: u8,
+        max: u8,
+    },
     /// A button with this label; the row's `id` says what it does.
     Button(&'static str),
     /// The rebindable shortcut list (drawn by the Shortcuts pane).
@@ -541,7 +544,7 @@ mod tests {
                 (Control::Choice(opts), Some(k)) => {
                     let d = default_value(k).expect("default");
                     assert!(
-                        opts.iter().any(|(v, _)| Value::from(*v) == d),
+                        opts.iter().any(|(v, _)| d == *v),
                         "{k}: default not among options"
                     );
                     for (v, _) in opts {
