@@ -20,7 +20,6 @@ use tokio::sync::watch;
 /// Where settings persist. `mica-store` implements it over the `setting` table; the UI
 /// can use [`MemoryBackend`] until the store is wired in.
 pub trait SettingsBackend: Send + Sync {
-    /// Every stored `(key, JSON text)` pair.
     fn load(&self) -> Vec<(String, String)>;
     /// Persist one key. Errors are the backend's to log; the cache keeps the new value.
     fn save(&self, key: &str, json: &str);
@@ -47,11 +46,21 @@ pub trait Setting {
     fn default() -> Self::Value;
 }
 
-/// The last change: which key, and a counter that increases with every change.
+/// The last change: which key ([`RELOADED`] after a reload that changed several), and a
+/// counter that increases with every change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
     pub key: &'static str,
     pub version: u64,
+}
+
+/// `Change::key` when several settings changed at once (an import): re-read them all.
+pub const RELOADED: &str = "*";
+
+fn parse_rows(rows: Vec<(String, String)>) -> HashMap<String, Value> {
+    rows.into_iter()
+        .filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?)))
+        .collect()
 }
 
 pub struct Settings {
@@ -61,14 +70,10 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Load every stored value into the cache. Unparseable JSON is ignored (that key reads
-    /// as its default).
+    /// Unparseable stored JSON reads as the default; the stored row is left as it is until
+    /// that setting is changed.
     pub fn new(backend: impl SettingsBackend + 'static) -> Settings {
-        let cache = backend
-            .load()
-            .into_iter()
-            .filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?)))
-            .collect();
+        let cache = parse_rows(backend.load());
         Settings {
             cache: RwLock::new(cache),
             backend: Box::new(backend),
@@ -91,18 +96,42 @@ impl Settings {
         }
         // Infallible: every setting value is a plain enum, number, bool or string.
         let json = serde_json::to_value(&v).expect("setting values serialize");
+        // Holding the cache lock across the save keeps cache and storage in the same order
+        // when two threads set the same key.
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
         self.backend.save(S::KEY, &json.to_string());
-        self.cache
-            .write()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(S::KEY.into(), json);
+        cache.insert(S::KEY.into(), json);
+        drop(cache);
         self.tx.send_modify(|c| {
             c.key = S::KEY;
             c.version += 1;
         });
     }
 
-    /// Change events; the receiver sees the latest change (a fast producer cannot flood).
+    /// Re-read the backend after something else wrote it (an import) and send one change:
+    /// the key if only one changed, else [`RELOADED`].
+    pub fn reload(&self) {
+        let fresh = parse_rows(self.backend.load());
+        let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
+        let changed: Vec<&'static str> = ALL_KEYS
+            .iter()
+            .copied()
+            .filter(|k| cache.get(*k) != fresh.get(*k))
+            .collect();
+        *cache = fresh;
+        drop(cache);
+        let key = match changed[..] {
+            [] => return,
+            [one] => one,
+            _ => RELOADED,
+        };
+        self.tx.send_modify(|c| {
+            c.key = key;
+            c.version += 1;
+        });
+    }
+
+    /// The receiver sees only the latest change, so a fast producer cannot flood it.
     pub fn subscribe(&self) -> watch::Receiver<Change> {
         self.tx.subscribe()
     }
@@ -119,8 +148,17 @@ macro_rules! settings {
                 fn default() -> $ty { $default }
             }
         )*
-        /// Every setting key, for search and export.
+        /// The import allowlist and the reload diff.
         pub const ALL_KEYS: &[&str] = &[$($key),*];
+
+        /// Whether `v` is a valid value for the setting stored under `key`; unknown keys
+        /// are invalid. Imports write only what passes.
+        pub fn valid_value(key: &str, v: &Value) -> bool {
+            match key {
+                $($key => serde_json::from_value::<$ty>(v.clone()).is_ok(),)*
+                _ => false,
+            }
+        }
     };
 }
 
@@ -192,7 +230,6 @@ settings! {
     FocusMode: bool = "focus_mode", false;
     HistoryPaused: bool = "history_paused", false;
     SearchHistoryPaused: bool = "search_history_paused", false;
-    /// The first-run intro has been completed or skipped.
     IntroDone: bool = "intro_done", false;
     SponsorSkip: bool = "addon_sponsorblock", true;
     DislikeCounts: bool = "addon_dislikes", false;
@@ -255,5 +292,41 @@ mod tests {
         k.sort();
         k.dedup();
         assert_eq!(k.len(), ALL_KEYS.len());
+    }
+
+    #[test]
+    fn values_are_checked_against_the_setting_type() {
+        use serde_json::json;
+        assert!(valid_value("theme", &json!("paper")));
+        assert!(!valid_value("theme", &json!("neon")));
+        assert!(valid_value("text_size", &json!(16)));
+        assert!(!valid_value("text_size", &json!(999)), "out of u8 range");
+        assert!(!valid_value("text_size", &json!("16")));
+        assert!(!valid_value("visitor_data", &json!("x")), "not a setting");
+        assert!(!valid_value("made_up", &json!(true)));
+    }
+
+    #[test]
+    fn reload_picks_up_outside_writes_and_notifies() {
+        let b = Shared::default();
+        let s = Settings::new(b.clone());
+        let mut rx = s.subscribe();
+        s.reload();
+        assert!(!rx.has_changed().unwrap(), "nothing changed, no event");
+        b.save("accent", "\"green\"");
+        s.reload();
+        assert_eq!(s.get::<Accent>(), AccentName::Green);
+        assert_eq!(rx.borrow_and_update().key, "accent");
+        b.save("accent", "\"teal\"");
+        b.save("theme", "\"paper\"");
+        s.reload();
+        assert_eq!(
+            rx.borrow_and_update().clone(),
+            Change {
+                key: RELOADED,
+                version: 2
+            }
+        );
+        assert_eq!(s.get::<Theme>(), ThemeName::Paper);
     }
 }

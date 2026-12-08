@@ -3,12 +3,11 @@
 
 use tokio::runtime::{Builder, Runtime};
 
-pub const WORKER_THREADS: usize = 2;
-pub const MAX_BLOCKING_THREADS: usize = 2;
-pub const THREAD_STACK_SIZE: usize = 256 * 1024;
+const WORKER_THREADS: usize = 2;
+const MAX_BLOCKING_THREADS: usize = 2;
+const THREAD_STACK_SIZE: usize = 256 * 1024;
 
-/// The builder with Mica's shape; [`build`] is what the app calls.
-pub fn builder() -> Builder {
+fn builder() -> Builder {
     let mut b = Builder::new_multi_thread();
     b.worker_threads(WORKER_THREADS)
         .max_blocking_threads(MAX_BLOCKING_THREADS)

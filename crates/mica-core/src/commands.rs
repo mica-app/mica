@@ -29,7 +29,7 @@ pub struct UiState {
     pub screen: Screen,
     /// A video is selected (a focused card) or open (the watch page).
     pub has_video: bool,
-    /// The watch page is playing something (always false in UI build 1).
+    /// The watch page is playing something (false until playback exists).
     pub playing: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -395,7 +395,6 @@ pub fn available(s: &UiState) -> impl Iterator<Item = &'static Command> + '_ {
     COMMANDS.iter().filter(move |c| (c.available)(s))
 }
 
-/// The command bound to a key chord by default.
 pub fn for_keys(keys: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.keys.contains(&keys))
 }

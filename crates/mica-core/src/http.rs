@@ -87,7 +87,7 @@ const HOSTS: &[&str] = &[
     "youtubei.googleapis.com",
     "i.ytimg.com",
     "yt3.ggpht.com",
-    // Channel avatars in WEB responses (2026-12-06) come from here as well.
+    // Channel avatars in WEB responses come from here as well.
     "yt3.googleusercontent.com",
     "github.com",
     "objects.githubusercontent.com",
@@ -98,7 +98,7 @@ pub struct Policy {
     sponsorblock: AtomicBool,
     dislikes: AtomicBool,
     dearrow: AtomicBool,
-    /// Tests only: plain http to 127.0.0.1 on exactly these ports.
+    #[cfg(test)]
     loopback_ports: Vec<u16>,
 }
 
@@ -132,6 +132,7 @@ impl Policy {
         if !u.username().is_empty() || u.password().is_some() {
             return false;
         }
+        #[cfg(test)]
         if u.scheme() == "http" {
             return u.host_str() == Some("127.0.0.1")
                 && u.port().is_some_and(|p| self.loopback_ports.contains(&p));
@@ -140,6 +141,13 @@ impl Policy {
     }
 }
 
+/// Whether `u` passes the allowlist with every add-on off (for URLs read from files).
+pub fn url_allowed(u: &str) -> bool {
+    Url::parse(u).is_ok_and(|u| Policy::default().allows(&u))
+}
+
+/// The system proxy (System Settings → Network) is honoured on purpose: people on school
+/// or work networks need it, and the allowlist is checked before any connection anyway.
 pub struct Http {
     client: reqwest::Client,
     policy: Arc<Policy>,
@@ -172,9 +180,10 @@ impl Http {
         Ok(Http { client, policy })
     }
 
-    /// Tests only: also allow plain http to 127.0.0.1 on these ports.
-    #[doc(hidden)]
-    pub fn for_loopback_tests(ports: &[u16]) -> Http {
+    /// Also allow plain http to 127.0.0.1 on these ports; compiled into tests only, so
+    /// release builds cannot reach plain http at all.
+    #[cfg(test)]
+    fn for_loopback_tests(ports: &[u16]) -> Http {
         Self::with_policy(Policy {
             loopback_ports: ports.to_vec(),
             ..Policy::default()
@@ -195,13 +204,11 @@ impl Http {
         }
     }
 
-    /// GET with a body cap.
     pub async fn get(&self, url: &str, body: Body) -> Result<Vec<u8>, HttpError> {
         let u = self.check(url)?;
         self.send(self.client.get(u), body).await
     }
 
-    /// POST a JSON body with extra headers.
     pub async fn post_json(
         &self,
         url: &str,
