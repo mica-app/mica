@@ -96,6 +96,7 @@ pub fn decode(bytes: &[u8], max_px: i32) -> Option<Surface> {
     let img = unsafe {
         let src = CGImageSource::with_data(&data, None)?;
         if !size_ok(&src) {
+            eprintln!("mica: thumbnail: refused (size)");
             return None;
         }
         let opts = CFDictionary::<CFString, CFType>::from_slices(

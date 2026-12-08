@@ -376,6 +376,9 @@ define_class!(
         fn filter_clicked(&self, sender: Option<&NSButton>) {
             guard(|| {
                 let Some(i) = sender.map(|b| b.tag() as usize) else { return };
+                if SEARCH_FILTERS.get(i).is_none_or(|f| f.1.is_err()) {
+                    return;
+                }
                 self.ivars().filter.set(i);
                 let r = self.ivars().route.borrow().clone();
                 self.show(r);
@@ -1129,6 +1132,7 @@ impl Delegate {
         self.ivars().items.borrow_mut().clear();
         v.grid.reloadData();
         self.close_watch();
+        crate::channel::clear_head(&v.head);
         self.purge_images();
         v.chip_bar.setHidden(!matches!(route, Route::Home));
         v.filters.setHidden(!matches!(route, Route::Search(_)));

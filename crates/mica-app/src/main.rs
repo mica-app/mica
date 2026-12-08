@@ -65,8 +65,7 @@ fn fatal(msg: &str) -> ! {
 }
 
 /// Run an Objective-C callback body. A panic must not unwind into AppKit frames (review
-/// E-7), so it is logged and the process aborts.
-/// Never returns after a panic: the panic hook has logged where it happened.
+/// E-7): it is logged by file and line only, and the process aborts.
 pub fn guard<R>(f: impl FnOnce() -> R) -> R {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| fatal("panic in a callback"))
 }

@@ -7,8 +7,6 @@ use super::*;
 pub(crate) static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 impl Delegate {
-    // ---- Cards and thumbnails ----
-
     /// Free every decoded image: the screen they belonged to is gone (plan §9 (5)).
     pub(crate) fn purge_images(&self) {
         for s in self.ivars().cache.borrow_mut().drain() {
@@ -90,9 +88,12 @@ impl Delegate {
         layout_card(view);
     }
 
-    /// Show the image at `url` (cached under `key`) in `view`, outside the grid. The
-    /// view is tagged with the key, so a reused view never gets a stale image.
+    /// Show the image at `url` (cached under `key`) in `view`. The view is tagged with
+    /// the key, so a reused view never gets a stale image.
     pub(crate) fn image_into(&self, view: &NSView, key: &str, url: &str, max_px: i32) {
+        if crate::yt().is_none() {
+            return;
+        }
         view.setIdentifier(Some(&NSString::from_str(key)));
         if let Some(l) = view.layer() {
             l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
@@ -134,9 +135,13 @@ impl Delegate {
                 if !current() {
                     return None;
                 }
-                tokio::task::spawn_blocking(move || images::decode(&bytes, max_px))
-                    .await
-                    .ok()?
+                match tokio::task::spawn_blocking(move || images::decode(&bytes, max_px)).await {
+                    Ok(img) => img,
+                    Err(_) => {
+                        eprintln!("mica: thumbnail: decode panicked");
+                        None
+                    }
+                }
             }
             .await;
             crate::on_main(move |d| d.on_thumb(generation, id, img));
@@ -167,8 +172,8 @@ impl Delegate {
             // One large image per page; kept out of the LRU so it cannot evict the grid.
             self.ivars().pinned.borrow_mut().push(img.clone());
         } else {
-            // Evicted surfaces are only dropped, not purged: a card on screen may still
-            // show one (review). Everything is purged when the screen changes.
+            // Evicted surfaces are dropped, not purged: a visible card may still show
+            // one. Everything is purged on a screen change.
             let cost = img.bytes();
             drop(
                 self.ivars()
