@@ -410,7 +410,6 @@ impl Controller {
         };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(ns_string!("Settings"));
-        crate::hover::attach(mtm, &window);
         window.setContentMinSize(NSSize::new(720.0, 520.0));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.setContentView(Some(&*self.chrome(mtm)));
@@ -978,6 +977,7 @@ impl Controller {
             "replay_intro" => crate::startup::replay_intro(mtm),
             "export_everything" => export(mtm),
             "export_look" => export_look(mtm),
+            "background_choose" => choose_picture(mtm),
             "import_look" => {
                 import_look(mtm);
                 crate::menus::refresh(mtm);
@@ -1048,6 +1048,34 @@ fn export_look(mtm: MainThreadMarker) {
     if !saved {
         eprintln!("mica: the look could not be saved");
     }
+}
+
+/// Let the user pick a picture for the background; only a readable image is kept.
+fn choose_picture(mtm: MainThreadMarker) {
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(false);
+    #[allow(deprecated)]
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(
+        &["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"].map(NSString::from_str),
+    )));
+    if panel.runModal() != NSModalResponseOK {
+        return;
+    }
+    let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
+        return;
+    };
+    if !mica_core::look::is_readable_image(&path) {
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(ns_string!("Could not use that picture"));
+        alert.setInformativeText(ns_string!(
+            "Choose a PNG, JPEG, HEIC, GIF, TIFF or WebP image."
+        ));
+        alert.runModal();
+        return;
+    }
+    write_setting("background_picture", &Value::from(path));
+    write_setting("background", &Value::from("picture"));
 }
 
 /// Load a look file the user picks; says so if it is not one.

@@ -307,14 +307,19 @@ choice!(CardSize {
     Large
 });
 choice!(FollowSystem { System, Reduced });
-choice!(CursorStyle {
-    System,
-    Mica,
-    MicaLarge,
-    Outline
-});
-choice!(CursorSize { Normal, Large });
 choice!(WindowBackground { Solid, Soft });
+choice!(BackgroundKind {
+    Off,
+    Picture,
+    Builtin
+});
+choice!(BackgroundStyle {
+    Grain,
+    Blend,
+    Dots,
+    Slate
+});
+choice!(BackgroundBlur { Off, Light, Strong });
 choice!(ClickAction { Page, Play, Queue });
 choice!(LinkOpen { Mica, Browser });
 choice!(Retention {
@@ -430,10 +435,15 @@ settings! {
     // Look.
     ContrastBoost: bool = "contrast_boost", false;
     Motion: FollowSystem = "motion", FollowSystem::System;
-    Cursor: CursorStyle = "cursor", CursorStyle::System;
-    CursorScale: CursorSize = "cursor_size", CursorSize::Normal;
     Transparency: FollowSystem = "transparency", FollowSystem::System;
     Backdrop: WindowBackground = "window_background", WindowBackground::Solid;
+    // Background (own block: custom backgrounds behind the content).
+    Background: BackgroundKind = "background", BackgroundKind::Off;
+    BackgroundBuiltin: BackgroundStyle = "background_builtin", BackgroundStyle::Grain;
+    /// Path of the picture chosen with "Choose picture…"; empty for none.
+    BackgroundPicture: String = "background_picture", String::new();
+    BackgroundDim: u8 = "background_dim", 30, 0..=80;
+    BackgroundBlurAmount: BackgroundBlur = "background_blur", BackgroundBlur::Off;
     ToolbarDownloads: bool = "toolbar_downloads", true;
     ToolbarCustomize: bool = "toolbar_customize", true;
     // Behaviour.

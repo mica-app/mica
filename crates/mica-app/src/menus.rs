@@ -18,6 +18,7 @@ const IMPLEMENTED: &[&str] = &[
     "app.settings",
     "view.command_bar",
     "view.customize",
+    "view.theme",
     "file.export",
     "edit.search",
     "view.sidebar",
@@ -71,6 +72,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "file.export" => crate::settings::export(mtm),
         "view.command_bar" => crate::palette::toggle(mtm),
         "view.customize" => crate::customize::toggle(mtm),
+        "view.theme" => crate::settings::show(mtm, Some(Pane::Appearance), Some("theme")),
         "help.intro" => crate::startup::replay_intro(mtm),
         "window.minimize" => {
             if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {

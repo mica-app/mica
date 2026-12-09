@@ -273,7 +273,6 @@ impl Palette {
             ]
         };
         unsafe { panel.setReleasedWhenClosed(false) };
-        crate::hover::attach(mtm, &panel);
         panel.setOpaque(false);
         panel.setBackgroundColor(Some(&NSColor::clearColor()));
         panel.setHasShadow(true);

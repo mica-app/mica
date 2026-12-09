@@ -10,6 +10,34 @@ use crate::spec::{Pane, SPECS};
 pub const FORMAT: &str = "mica-look";
 pub const VERSION: u64 = 1;
 const SHORTCUTS: &str = "shortcut_overrides";
+const PICTURE: &str = "background_picture";
+/// A picture larger than this is not a background (ImageIO would still downsample it, but
+/// a file from a look file should not make Mica read gigabytes).
+const MAX_PICTURE_BYTES: u64 = 100 * 1024 * 1024;
+
+/// Whether `path` is a readable regular file that starts like a PNG, JPEG, GIF, TIFF, HEIC
+/// or WebP image. Used wherever a path comes from outside (a look file).
+pub fn is_readable_image(path: &str) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    match f.metadata() {
+        Ok(m) if m.is_file() && m.len() <= MAX_PICTURE_BYTES => {}
+        _ => return false,
+    }
+    let mut h = [0u8; 12];
+    if f.read_exact(&mut h).is_err() {
+        return false;
+    }
+    h.starts_with(&[0x89, b'P', b'N', b'G'])
+        || h.starts_with(&[0xFF, 0xD8, 0xFF])
+        || h.starts_with(b"GIF8")
+        || h.starts_with(b"II*\0")
+        || h.starts_with(b"MM\0*")
+        || &h[4..8] == b"ftyp"
+        || (&h[..4] == b"RIFF" && &h[8..12] == b"WEBP")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LookError {
@@ -27,7 +55,7 @@ pub fn keys() -> Vec<&'static str> {
         .filter(|s| s.pane == Pane::Appearance)
         .filter_map(|s| s.key)
         .collect();
-    v.extend(["launch_animation", "open_on", SHORTCUTS]);
+    v.extend(["launch_animation", "open_on", SHORTCUTS, PICTURE]);
     v
 }
 
@@ -57,6 +85,12 @@ pub fn import(s: &Settings, file: &Value) -> Result<usize, LookError> {
         let v = if k == SHORTCUTS {
             let Some(raw) = v.as_str() else { continue };
             json!(Keymap::from_json(raw).to_json())
+        } else if k == PICTURE {
+            // Untrusted path: only a readable image file, otherwise ignored.
+            match v.as_str() {
+                Some(p) if is_readable_image(p) => v.clone(),
+                _ => continue,
+            }
         } else {
             v.clone()
         };
@@ -150,6 +184,74 @@ mod tests {
         assert!(nines <= 1, "duplicate key kept once at most");
         let bad = json!({"format":FORMAT,"version":1,"settings":{"shortcut_overrides":42}});
         import(&s, &bad).expect("imports");
+    }
+
+    #[test]
+    fn background_settings_round_trip_and_clamp() {
+        let a = settings();
+        a.set_raw("background", json!("builtin"));
+        a.set_raw("background_builtin", json!("dots"));
+        a.set_raw("background_blur", json!("strong"));
+        a.set_raw("background_dim", json!(55));
+        let b = settings();
+        import(&b, &export(&a)).expect("imports");
+        assert_eq!(b.get_raw("background"), Some(json!("builtin")));
+        assert_eq!(b.get_raw("background_builtin"), Some(json!("dots")));
+        assert_eq!(b.get_raw("background_blur"), Some(json!("strong")));
+        assert_eq!(b.get_raw("background_dim"), Some(json!(55)));
+        let file = json!({"format":FORMAT,"version":1,"settings":{
+            "background_dim": 99, "background": "video", "background_blur": "huge"}});
+        import(&b, &file).expect("imports");
+        assert_eq!(b.get_raw("background_dim"), Some(json!(80)));
+        assert_eq!(
+            b.get_raw("background"),
+            Some(json!("builtin")),
+            "bad value ignored"
+        );
+        assert_eq!(b.get_raw("background_blur"), Some(json!("strong")));
+    }
+
+    #[test]
+    fn picture_path_must_be_a_readable_image() {
+        let dir = std::env::temp_dir().join(format!("mica-look-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let png = dir.join("a.png");
+        std::fs::write(&png, [0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 13]).expect("write");
+        let text = dir.join("b.png");
+        std::fs::write(&text, b"not an image at all").expect("write");
+        let s = settings();
+        let with =
+            |p: &str| json!({"format":FORMAT,"version":1,"settings":{"background_picture":p}});
+        import(&s, &with(text.to_str().unwrap())).expect("imports");
+        assert_eq!(
+            s.get_raw("background_picture"),
+            Some(json!("")),
+            "text file refused"
+        );
+        import(&s, &with("/nonexistent/x.png")).expect("imports");
+        assert_eq!(
+            s.get_raw("background_picture"),
+            Some(json!("")),
+            "missing file refused"
+        );
+        import(&s, &with(dir.to_str().unwrap())).expect("imports");
+        assert_eq!(
+            s.get_raw("background_picture"),
+            Some(json!("")),
+            "folder refused"
+        );
+        import(
+            &s,
+            &json!({"format":FORMAT,"version":1,"settings":{"background_picture":7}}),
+        )
+        .expect("imports");
+        assert_eq!(s.get_raw("background_picture"), Some(json!("")));
+        import(&s, &with(png.to_str().unwrap())).expect("imports");
+        assert_eq!(
+            s.get_raw("background_picture"),
+            Some(json!(png.to_str().unwrap()))
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

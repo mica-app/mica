@@ -285,7 +285,12 @@ define_class!(
     unsafe impl NSWindowDelegate for Delegate {
         #[unsafe(method(windowDidResize:))]
         fn did_resize(&self, _n: &NSNotification) {
-            guard(|| self.relayout())
+            guard(|| {
+                self.relayout();
+                if let Some(v) = self.ivars().v.borrow().as_ref() {
+                    crate::background::resized(&v.root);
+                }
+            })
         }
     }
 
@@ -727,7 +732,7 @@ fn test_settings_later(spec: String) {
                         .map(|x| s.set::<Density>(x))
                         .is_ok(),
                     "videos_per_row" => n.map(|x| s.set::<VideosPerRow>(x)).is_some(),
-                    _ => false,
+                    other => s.set_raw(other, n.map_or(j, serde_json::Value::from)),
                 };
             }
         });
@@ -828,6 +833,20 @@ impl Delegate {
             .unwrap_or_else(|| crate::fatal("views used before the window was built"))
     }
 
+    pub(crate) fn sync_background(&self) {
+        if let Some(v) = self.ivars().v.borrow().as_ref() {
+            crate::background::sync(&v.root);
+        }
+    }
+
+    pub(crate) fn apply_background(
+        &self,
+        key: crate::background::Key,
+        img: Option<objc2_core_foundation::CFRetained<objc2_core_graphics::CGImage>>,
+    ) {
+        crate::background::apply(key, img);
+    }
+
     fn built(&self) -> bool {
         self.ivars().v.borrow().is_some()
     }
@@ -886,7 +905,9 @@ impl Delegate {
         state::follow_settings();
         match key {
             "theme" | "appearance" | "accent" | "text_size" | "font" | "contrast_boost"
-            | "window_background" | "region" | "chips_bar" | "*" => self.rebuild(),
+            | "window_background" | "region" | "chips_bar" | "background"
+            | "background_builtin" | "background_picture" | "background_dim"
+            | "background_blur" | "*" => self.rebuild(),
             "history_retention" => self.prune_history(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
@@ -920,6 +941,7 @@ impl Delegate {
         let v = Rc::new(self.build_views(self.mtm()));
         window.setBackgroundColor(Some(&color(pal().bg)));
         window.setContentView(Some(&v.root));
+        crate::background::sync(&v.root);
         *self.ivars().v.borrow_mut() = Some(v);
         // Flip the remembered rail state so the next layout restyles the new nav rows.
         self.ivars().rail_shown.set(!self.ivars().rail_shown.get());
@@ -984,6 +1006,7 @@ impl Delegate {
 
         let v = self.build_views(mtm);
         window.setContentView(Some(&v.root));
+        crate::background::sync(&v.root);
         // SAFETY: all three views live in this window's view tree.
         unsafe {
             window.setInitialFirstResponder(Some(&v.field));
@@ -995,7 +1018,6 @@ impl Delegate {
         self.style_chips();
         self.style_filters();
         self.watch_swipes();
-        crate::hover::attach(mtm, &window);
         self.watch_settings();
         self.start_memory_meter();
 
@@ -1035,6 +1057,7 @@ impl Delegate {
 
         // Top bar.
         let top = flip(mtm, None, 0.0);
+        crate::background::soften(&top, pal().bg);
         let menu = icon_button(
             mtm,
             icons::MENU,
@@ -1096,6 +1119,7 @@ impl Delegate {
 
         // Sidebar.
         let side_doc = flip(mtm, Some(pal().bg), 0.0);
+        crate::background::soften(&side_doc, pal().bg);
         let mut side = Vec::new();
         for (i, entry) in SIDE.iter().enumerate() {
             let row = flip(mtm, None, 10.0);
@@ -1132,6 +1156,7 @@ impl Delegate {
 
         // Chip bar (Home only).
         let chip_bar = flip(mtm, Some(pal().bg), 0.0);
+        crate::background::soften(&chip_bar, pal().bg);
         // SAFETY: framework constants, only read.
         chip_bar.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
         chip_bar.setAccessibilityLabel(Some(ns_string!("Topics")));
@@ -1154,6 +1179,7 @@ impl Delegate {
 
         // Search filters (Search only).
         let filters = flip(mtm, Some(pal().bg), 0.0);
+        crate::background::soften(&filters, pal().bg);
         filters.setHidden(true);
         // SAFETY: framework constants, only read.
         filters.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
@@ -1181,6 +1207,7 @@ impl Delegate {
 
         // Channel header (Channel only), filled in `fill_head`.
         let head = flip(mtm, Some(pal().bg), 0.0);
+        crate::background::soften(&head, pal().bg);
 
         // Grid.
         let layout = NSCollectionViewFlowLayout::new(mtm);
@@ -1206,12 +1233,15 @@ impl Delegate {
             grid.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
         grid.setSelectable(true);
-        grid.setBackgroundColors(Some(&NSArray::from_retained_slice(&[color(pal().bg)])));
+        grid.setBackgroundColors(Some(&NSArray::from_retained_slice(&[
+            crate::background::panel(pal().bg),
+        ])));
         grid.setAccessibilityLabel(Some(ns_string!("Videos")));
         let scroll = NSScrollView::new(mtm);
         scroll.setDocumentView(Some(&grid));
         scroll.setHasVerticalScroller(true);
         scroll.setBackgroundColor(&color(pal().bg));
+        scroll.setDrawsBackground(!crate::background::active());
 
         let watch_scroll = NSScrollView::new(mtm);
         watch_scroll.setHasVerticalScroller(true);

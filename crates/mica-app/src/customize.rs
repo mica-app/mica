@@ -132,7 +132,6 @@ pub fn toggle(mtm: MainThreadMarker) {
         ]
     };
     unsafe { panel.setReleasedWhenClosed(false) };
-    crate::hover::attach(mtm, &panel);
     panel.setHasShadow(true);
     panel.setAccessibilityLabel(Some(ns_string!("Customize")));
     let _ = d.ivars().panel.set(Retained::into_super(panel.clone()));
