@@ -173,6 +173,8 @@ pub struct Ivars {
     suggest_seq: Cell<u64>,
     /// The channel on screen (channel page or watch page), for Subscribe.
     pub(crate) channel_row: RefCell<Option<mica_store::ChannelRow>>,
+    /// The loaded channel header, kept so a look change can redraw it without a request.
+    head_page: RefCell<Option<ChannelPage>>,
     pub(crate) watch: RefCell<Option<crate::watch::WatchViews>>,
     pub(crate) history: RefCell<Option<crate::history::HistoryViews>>,
     /// The watch page's large image, outside the LRU.
@@ -713,11 +715,13 @@ fn test_settings_later(spec: String) {
     use mica_core::settings::*;
     crate::runtime().spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        crate::on_main(move |_| {
-            let s = state::settings();
-            for kv in spec.split(',') {
+        // One change at a time: the settings channel keeps only the latest key.
+        for kv in spec.split(',').map(str::to_owned).collect::<Vec<_>>() {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            crate::on_main(move |_| {
+                let s = state::settings();
                 let Some((k, v)) = kv.split_once('=') else {
-                    continue;
+                    return;
                 };
                 let j = serde_json::Value::String(v.into());
                 let n = v.parse::<u8>().ok();
@@ -735,8 +739,8 @@ fn test_settings_later(spec: String) {
                     "videos_per_row" => n.map(|x| s.set::<VideosPerRow>(x)).is_some(),
                     other => s.set_raw(other, n.map_or(j, serde_json::Value::from)),
                 };
-            }
-        });
+            });
+        }
     });
 }
 
@@ -775,6 +779,7 @@ impl Delegate {
             chip: Cell::new(0),
             suggest_seq: Cell::new(0),
             channel_row: RefCell::new(None),
+            head_page: RefCell::new(None),
             watch: RefCell::new(None),
             history: RefCell::new(None),
             pinned: RefCell::new(Vec::new()),
@@ -985,6 +990,19 @@ impl Delegate {
         v.chip_bar
             .setHidden(!matches!(r, Route::Home) || !state::get::<mica_core::settings::ChipsBar>());
         v.filters.setHidden(!matches!(r, Route::Search(_)));
+        match &r {
+            Route::Channel(_) => {
+                if let Some(page) = self.ivars().head_page.borrow().as_ref() {
+                    crate::channel::fill_head(self, page);
+                }
+                v.head.setHidden(false);
+            }
+            Route::Page(i) if crate::pages::has_head(*i) => {
+                self.subscriptions_head();
+                v.head.setHidden(false);
+            }
+            _ => v.head.setHidden(true),
+        }
         if let Route::Search(q) = &r {
             v.field.setStringValue(&NSString::from_str(q));
         }
@@ -1001,9 +1019,10 @@ impl Delegate {
     fn keeps_data(&self, r: &Route) -> bool {
         match r {
             Route::Home | Route::Search(_) | Route::Playlist(_) => true,
+            Route::Channel(_) => self.ivars().head_page.borrow().is_some(),
             Route::Page(i) => {
-                !crate::pages::has_head(*i)
-                    && matches!(SIDE[*i], Side::Item(n, ..)
+                crate::pages::has_head(*i)
+                    || matches!(SIDE[*i], Side::Item(n, ..)
                         if n == "Trending" || data::TOPICS.iter().any(|t| t.0 == n))
             }
             _ => false,
@@ -1705,6 +1724,7 @@ impl Delegate {
         v.another.setHidden(true);
         v.show_log.setHidden(true);
         crate::channel::clear_head(&v.head);
+        self.ivars().head_page.take();
         self.purge_images();
         v.chip_bar.setHidden(
             !matches!(route, Route::Home) || !state::get::<mica_core::settings::ChipsBar>(),
@@ -1896,6 +1916,7 @@ impl Delegate {
         let generation = self.ivars().generation.get();
         self.show_status("Loading videos…", false);
         crate::runtime().spawn(async move {
+            slow_net().await;
             let r = fetch.await;
             crate::on_main(move |d| d.on_videos(generation, r));
         });
@@ -1955,6 +1976,7 @@ impl Delegate {
         crate::channel::clear_head(&self.views().head);
         self.show_status("Loading channel…", false);
         crate::runtime().spawn(async move {
+            slow_net().await;
             let r = data::channel(&id).await;
             crate::on_main(move |d| d.on_channel(generation, r));
         });
@@ -1973,6 +1995,7 @@ impl Delegate {
                     v.avatar = page.avatar.clone();
                 }
                 crate::channel::fill_head(self, &page);
+                *self.ivars().head_page.borrow_mut() = Some(page);
                 self.relayout();
                 self.on_videos(generation, Ok(videos));
             }
@@ -2208,6 +2231,18 @@ impl Delegate {
         self.ivars().inflight.borrow_mut().clear();
         self.ivars().waiting.borrow_mut().clear();
         g
+    }
+}
+
+/// `MICA_TEST_SLOW_NET_MS=n` holds every grid and channel load for n ms, so a screenshot can
+/// catch the skeleton. Test builds only.
+async fn slow_net() {
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    if let Some(ms) = std::env::var("MICA_TEST_SLOW_NET_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
     }
 }
 

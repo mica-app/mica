@@ -69,7 +69,6 @@ impl Delegate {
         let root = CALayer::new();
         root.setName(Some(&NSString::from_str(NAME)));
         root.setFrame(rect(0.0, 0.0, size.width, h));
-        root.setGeometryFlipped(true);
         card_shapes(&root, size.width, rows, &color(pal().soft));
         if !crate::startup::reduce_motion() {
             // One band, clipped to the card shapes by a mask built from the same shapes.
@@ -77,7 +76,6 @@ impl Delegate {
             clip.setFrame(rect(0.0, 0.0, size.width, h));
             let mask = CALayer::new();
             mask.setFrame(rect(0.0, 0.0, size.width, h));
-            mask.setGeometryFlipped(true);
             card_shapes(&mask, size.width, rows, &color(0x00_0000));
             // SAFETY: a fresh layer, owned by `clip` from here on.
             unsafe { clip.setMask(Some(&mask)) };
