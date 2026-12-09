@@ -24,6 +24,7 @@ use crate::theme::*;
 use crate::{data, guard, state};
 use mica_core::settings::{HistoryPaused, SearchHistoryPaused, SearchSuggestionsOnline};
 
+pub(crate) mod restyle;
 mod skeleton;
 mod thumbs;
 mod views;
@@ -970,9 +971,10 @@ impl Delegate {
                 let r = self.ivars().route.borrow().clone();
                 self.show(r);
             }
-            "theme" | "appearance" | "accent" | "text_size" | "font" | "contrast_boost"
-            | "window_background" | "chips_bar" | "background" | "background_builtin"
-            | "background_picture" | "background_dim" | "background_blur" | "*" => self.rebuild(),
+            "theme" | "appearance" | "accent" | "text_size" => self.restyle_in_place(),
+            "font" | "contrast_boost" | "window_background" | "chips_bar" | "background"
+            | "background_builtin" | "background_picture" | "background_dim"
+            | "background_blur" | "*" => self.rebuild(),
             "history_retention" => self.prune_history(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
@@ -1000,6 +1002,28 @@ impl Delegate {
             }
             _ => {}
         }
+    }
+
+    /// Recolour and re-font the built views instead of building them again; a missing
+    /// window or an active background picture falls back to `rebuild`.
+    fn restyle_in_place(&self) {
+        let (old, old_scale) = (pal(), crate::fonts::scale());
+        let Some(v) = self.ivars().v.borrow().clone() else {
+            return self.rebuild();
+        };
+        self.apply_theme();
+        if let Some(w) = self.ivars().window.get() {
+            w.setBackgroundColor(Some(&color(pal().bg)));
+        }
+        restyle::restyle(self.mtm(), &[&v.root], old, old_scale);
+        crate::settings::restyle(self.mtm(), old, old_scale);
+        crate::background::sync(&v.root);
+        self.style_nav();
+        self.style_chips();
+        self.style_filters();
+        v.layout.setMinimumLineSpacing(gap_y());
+        self.relayout();
+        v.layout.invalidateLayout();
     }
 
     /// Build every view again in the current palette and show the same screen.

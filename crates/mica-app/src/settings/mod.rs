@@ -199,11 +199,6 @@ define_class!(
             })
         }
 
-        #[unsafe(method(refreshColours:))]
-        fn refresh_colours_sel(&self, _s: Option<&AnyObject>) {
-            guard(|| self.refresh_colours())
-        }
-
         #[unsafe(method(rebindClicked:))]
         fn rebind_clicked(&self, sender: Option<&NSButton>) {
             guard(|| {
@@ -265,6 +260,22 @@ thread_local! {
 }
 
 /// Open the window (or bring it forward), on `pane` and flashing `row` when given.
+/// Recolour the open Settings window in place after a theme, light or dark, accent or
+/// text size change (`old` and `old_scale` are the values before it).
+pub(crate) fn restyle(mtm: MainThreadMarker, old: crate::theme::Palette, old_scale: f64) {
+    CURRENT.with(|c| {
+        let Some(c) = c.borrow().clone() else { return };
+        let Some(w) = c.ivars().window.get() else {
+            return;
+        };
+        w.setBackgroundColor(Some(&color(pal().bg)));
+        if let Some(v) = w.contentView() {
+            crate::ui::restyle::restyle(mtm, &[&v], old, old_scale);
+        }
+        c.restyle_nav();
+    });
+}
+
 pub fn show(mtm: MainThreadMarker, pane: Option<Pane>, row: Option<&'static str>) {
     let ctl = CURRENT.with(|c| {
         let mut c = c.borrow_mut();
@@ -947,28 +958,6 @@ impl Controller {
         if let (Some(l), Some(n)) = (self.ivars().labels.borrow().get(s.id), value.as_u64()) {
             l.setStringValue(&NSString::from_str(&n.to_string()));
         }
-        // The window's own colours follow theme changes.
-        if matches!(key, "theme" | "appearance" | "accent") {
-            // The main window sets the new palette on its own turn; look after it.
-            unsafe {
-                self.performSelector_withObject_afterDelay(sel!(refreshColours:), None, 0.25)
-            };
-        }
-    }
-
-    fn refresh_colours(&self) {
-        let (Some(window), mtm) = (self.ivars().window.get(), self.mtm()) else {
-            return;
-        };
-        let keep = self.ivars().view.borrow().clone();
-        let text = self.ivars().field.get().map(|f| f.stringValue());
-        window.setContentView(Some(&*self.chrome(mtm)));
-        if let (Some(f), Some(t)) = (self.ivars().field.get(), text) {
-            f.setStringValue(&t);
-        }
-        *self.ivars().view.borrow_mut() = keep;
-        self.restyle_nav();
-        self.render();
     }
 
     fn press(&self, id: &str) {
