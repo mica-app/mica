@@ -7,6 +7,7 @@ mod customize;
 mod data;
 mod fonts;
 mod history;
+mod hover;
 mod icons;
 mod images;
 #[allow(dead_code, unused_imports)] // test hooks are used only by the examples

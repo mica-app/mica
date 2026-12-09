@@ -307,6 +307,13 @@ choice!(CardSize {
     Large
 });
 choice!(FollowSystem { System, Reduced });
+choice!(CursorStyle {
+    System,
+    Mica,
+    MicaLarge,
+    Outline
+});
+choice!(CursorSize { Normal, Large });
 choice!(WindowBackground { Solid, Soft });
 choice!(BackgroundKind {
     Off,
@@ -443,6 +450,8 @@ settings! {
     // Look.
     ContrastBoost: bool = "contrast_boost", false;
     Motion: FollowSystem = "motion", FollowSystem::System;
+    Cursor: CursorStyle = "cursor", CursorStyle::System;
+    CursorScale: CursorSize = "cursor_size", CursorSize::Normal;
     Transparency: FollowSystem = "transparency", FollowSystem::System;
     Backdrop: WindowBackground = "window_background", WindowBackground::Solid;
     // Background (own block: custom backgrounds behind the content).

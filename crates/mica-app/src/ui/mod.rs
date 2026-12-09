@@ -234,6 +234,7 @@ pub(crate) struct Views {
     menu: Retained<NSButton>,
     logo: Retained<NSImageView>,
     name: Retained<NSTextField>,
+    home: Retained<NSButton>,
     pill: Retained<FlipView>,
     field: Retained<NSTextField>,
     go: Retained<NSButton>,
@@ -1163,6 +1164,7 @@ impl Delegate {
         self.style_chips();
         self.style_filters();
         self.watch_swipes();
+        crate::hover::attach(mtm, &window);
         self.watch_settings();
         self.start_memory_meter();
 
@@ -1215,6 +1217,11 @@ impl Delegate {
         logo.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
         logo.setAccessibilityLabel(Some(ns_string!("Mica")));
         let name = label(mtm, "Mica", 18.0, true, pal().ink);
+        // Clicking the logo or name goes Home; sidebar index 0 is Home.
+        let home = text_button(mtm, "", t, sel!(navClicked:));
+        home.setTransparent(true);
+        home.setTag(0);
+        home.setAccessibilityLabel(Some(ns_string!("Home")));
         let pill = flip(mtm, Some(pal().bg), 20.0);
         if let Some(l) = pill.layer() {
             l.setBorderWidth(1.0);
@@ -1255,6 +1262,7 @@ impl Delegate {
             &*menu as &NSView,
             &logo,
             &name,
+            &home,
             &pill,
             &downloads,
             &customize,
@@ -1453,6 +1461,7 @@ impl Delegate {
             menu,
             logo,
             name,
+            home,
             pill,
             field,
             go,
@@ -1505,6 +1514,7 @@ impl Delegate {
         let nh = v.name.frame().size.height;
         v.name
             .setFrame(rect(lx + 90.0, (TOP_BAR - nh) / 2.0, 60.0, nh));
+        v.home.setFrame(rect(lx + 52.0, 8.0, 98.0, 40.0));
         v.customize.setFrame(rect(w - 16.0 - 40.0, 8.0, 40.0, 40.0));
         v.downloads.setFrame(rect(w - 16.0 - 84.0, 8.0, 40.0, 40.0));
         let pw = (w - 2.0 * (lx + 170.0)).clamp(200.0, 620.0);
