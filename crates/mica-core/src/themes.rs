@@ -37,6 +37,8 @@ pub struct Theme {
     pub radius: u8,
     pub density: &'static str,
     pub cursor: &'static str,
+    /// The three stops of the window-background gradient (all zero when there is none).
+    pub grad: [u32; 3],
 }
 
 include!(concat!(env!("OUT_DIR"), "/community.rs"));
@@ -88,11 +90,46 @@ const fn t(
         radius,
         density,
         cursor,
+        grad: [0; 3],
     }
 }
 
+/// A theme whose window background is a soft three-stop gradient; `bg` is the middle stop.
+#[allow(clippy::too_many_arguments)]
+const fn g(
+    id: &'static str,
+    name: &'static str,
+    dark: bool,
+    grad: [u32; 3],
+    ink: u32,
+    acc: u32,
+    base: &'static str,
+    accent: &'static str,
+) -> Theme {
+    let mut th = t(
+        id,
+        name,
+        "Gradients",
+        dark,
+        grad[1],
+        ink,
+        acc,
+        dark,
+        base,
+        accent,
+        "gradient",
+        M,
+        12,
+        R,
+        S,
+    );
+    th.dim = 0;
+    th.grad = grad;
+    th
+}
+
 /// Mica's own groups, in gallery order.
-pub const GROUPS: [&str; 8] = [
+pub const GROUPS: [&str; 9] = [
     "Calm",
     "Deep",
     "Warm",
@@ -101,6 +138,7 @@ pub const GROUPS: [&str; 8] = [
     "Paper and ink",
     "Cinema",
     "Retro",
+    "Gradients",
 ];
 
 const S: &str = "system";
@@ -157,6 +195,18 @@ pub static HAND: &[Theme] = &[
     t("mustard", "Mustard", "Retro", false, 0xF2E8C8, 0x2B2508, 0x7A5E00, false, "paper", "yellow", "dots", M, 4, R, S),
     t("arcade", "Arcade", "Retro", true, 0x0A0F1E, 0xE6ECFF, 0x3DDBD9, true, "cinema", "teal", "grid", M, 2, R, "mica"),
     t("floppy", "Floppy", "Retro", false, 0xDAD7CC, 0x1E1E1E, 0x2F5F8F, false, "classic", "blue", "lines", M, 0, R, S),
+    g("g-dusk", "Dusk fade", true, [0x243249, 0x1E3541, 0x1A4046], 0xE6EEF1, 0x7CC4D0, "cinema", "teal"),
+    g("g-deep-sea", "Deep sea", true, [0x0E2038, 0x0E2E40, 0x0F3D49], 0xE0EEF2, 0x4FC3C0, "cinema", "teal"),
+    g("g-fog-bank", "Fog bank", true, [0x2A3138, 0x2C3842, 0x30404B], 0xE6ECF0, 0x8DB4C7, "cinema", "blue"),
+    g("g-amber-hour", "Amber hour", true, [0x3A2A16, 0x32291E, 0x2D2924], 0xF4EBDD, 0xF0A93A, "cinema", "amber"),
+    g("g-forest-floor", "Forest floor", true, [0x10261C, 0x1A2A1A, 0x252B17], 0xE2EEDF, 0x8FCB7A, "cinema", "green"),
+    g("g-graphite", "Graphite fade", true, [0x1A1C1F, 0x24292F, 0x2E3640], 0xE8EBEE, 0x9AB4CC, "cinema", "blue"),
+    g("g-sage-sand", "Sage and sand", false, [0xDCE6D6, 0xE6E9D8, 0xF0EBDC], 0x23291F, 0x4A6E44, "paper", "green"),
+    g("g-glacier", "Glacier ice", false, [0xD4E6F0, 0xE6F1F6, 0xF8FBFC], 0x14262D, 0x246E8D, "classic", "teal"),
+    g("g-honey", "Honey cream", false, [0xF2DFA8, 0xF6E9C2, 0xFBF3DD], 0x2B2512, 0x7A5400, "paper", "yellow"),
+    g("g-ocean-mist", "Ocean mist", false, [0xCFE3E8, 0xDCEBEC, 0xE8F2EE], 0x12292E, 0x0E6E76, "classic", "teal"),
+    g("g-tidepool", "Tidepool", false, [0xBFE3DE, 0xD2EEE4, 0xE4F6EC], 0x0F2A24, 0x0F6F5C, "classic", "green"),
+    g("g-sky-haze", "Sky haze", false, [0xD8E6F4, 0xE4ECF4, 0xEEF2F6], 0x12263A, 0x1A60AA, "classic", "blue"),
 ];
 
 /// Every theme: Mica's own, then the community schemes.
@@ -258,6 +308,16 @@ mod tests {
                     assert!(c >= 4.5, "{who}: {name} on {b} is {c:.2}:1");
                 }
             }
+            for (i, stop) in t.grad.into_iter().enumerate().filter(|(_, c)| *c != 0) {
+                for (fg, name, min) in [
+                    (t.ink, "ink", 4.5),
+                    (t.mute, "mute", 4.5),
+                    (t.acc, "accent", 3.0),
+                ] {
+                    let c = tokens::contrast(fg, stop);
+                    assert!(c >= min, "{who}: {name} on stop {i} is {c:.2}:1");
+                }
+            }
             for (back, b) in [(t.bg, "bg"), (t.soft, "soft")] {
                 let c = tokens::contrast(t.acc, back);
                 assert!(c >= 3.0, "{who}: accent on {b} is {c:.2}:1");
@@ -270,7 +330,10 @@ mod tests {
                 (t.line, "line"),
                 (t.hov, "hov"),
                 (t.acc, "accent"),
-            ] {
+            ]
+            .into_iter()
+            .chain(t.grad.map(|c| (c, "gradient stop")))
+            {
                 assert_eq!(tokens::banned_hue(col), None, "{who}: {name} {col:06X}");
             }
         }
