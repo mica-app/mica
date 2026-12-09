@@ -39,7 +39,7 @@ The only native macOS YouTube client built for near-zero RAM, with no account, n
 ## Capabilities and Constraints
 
 - Version 1.0 scope: the plan doc's feature set plus everything added since (docs/technical-plan.md §20 and docs/review-followups.md).
-- RAM budgets are release gates: about 45 MB idle, 130 MB or less playing 1080p at 24–30 fps and 180 MB or less at 60 fps (the video's own frame rate), 85 MB at 720p30, 40 MB audio-only, and no growth over a long video (raised by the owner, 2026-12-09).
+- RAM budgets are release gates: about 50 MB idle, 130 MB or less playing 1080p at 24–30 fps and 180 MB or less at 60 fps (the video's own frame rate), 85 MB at 720p30, 40 MB audio-only, and no growth over a long video (raised by the owner, 2026-12-09).
 - Default playback is 1080p at the video's own frame rate (60 fps stays 60). 1440p and 4K are a quality-menu choice on large displays where the Mac decodes them in hardware (likely AV1, M3 and later). Optional Sharpen (upscaling) and Smooth motion (frame interpolation) toggles ship in 1.0. Any mix of optional features stays under 500 MB.
 - No account in 1.0. iCloud sync and an optional Connect YouTube account come in 1.1.
 - Customization covers look, layout and behaviour. Automation rules are not a 1.0 goal.
