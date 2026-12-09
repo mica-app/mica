@@ -513,18 +513,19 @@ mod mac {
             muted || silent
         }
 
-        /// Four soft bell notes (E flat major seventh, as in the intro), synthesised once.
+        /// Four soft low notes (E flat major seventh, two octaves below the old chime, owner
+        /// 2026-12-09: "too high pitched, I want subtle"), synthesised once.
         fn synth() -> Vec<f32> {
             let secs = 2.4;
             let mut out = vec![0f32; (RATE * secs) as usize];
-            for (i, hz) in [1244.5, 1568.0, 1864.7, 2349.3].into_iter().enumerate() {
-                let start = (i as f64 * 0.16 * RATE) as usize;
+            for (i, hz) in [311.1, 392.0, 466.2, 587.3].into_iter().enumerate() {
+                let start = (i as f64 * 0.2 * RATE) as usize;
                 for (n, o) in out.iter_mut().enumerate().skip(start) {
                     let t = (n - start) as f64 / RATE;
-                    let env = (-t * 2.6).exp() * (t / 0.012).min(1.0);
+                    let env = (-t * 2.2).exp() * (t / 0.04).min(1.0);
                     let s = (std::f64::consts::TAU * hz * t).sin()
-                        + 0.12 * (std::f64::consts::TAU * hz * 3.01 * t).sin();
-                    *o += (0.07 * env * s) as f32;
+                        + 0.06 * (std::f64::consts::TAU * hz * 2.0 * t).sin();
+                    *o += (0.04 * env * s) as f32;
                 }
             }
             out
