@@ -11,6 +11,7 @@ pub const FORMAT: &str = "mica-look";
 pub const VERSION: u64 = 1;
 const SHORTCUTS: &str = "shortcut_overrides";
 const PICTURE: &str = "background_picture";
+const SIDEBAR_ORDER: &str = "sidebar_order";
 /// A picture larger than this is not a background (ImageIO would still downsample it, but
 /// a file from a look file should not make Mica read gigabytes).
 const MAX_PICTURE_BYTES: u64 = 100 * 1024 * 1024;
@@ -55,7 +56,13 @@ pub fn keys() -> Vec<&'static str> {
         .filter(|s| s.pane == Pane::Appearance)
         .filter_map(|s| s.key)
         .collect();
-    v.extend(["launch_animation", "open_on", SHORTCUTS, PICTURE]);
+    v.extend([
+        "launch_animation",
+        "open_on",
+        SHORTCUTS,
+        PICTURE,
+        SIDEBAR_ORDER,
+    ]);
     v
 }
 
@@ -85,6 +92,9 @@ pub fn import(s: &Settings, file: &Value) -> Result<usize, LookError> {
         let v = if k == SHORTCUTS {
             let Some(raw) = v.as_str() else { continue };
             json!(Keymap::from_json(raw).to_json())
+        } else if k == SIDEBAR_ORDER {
+            let Some(raw) = v.as_str() else { continue };
+            json!(crate::sidebar::sanitize(raw))
         } else if k == PICTURE {
             // Untrusted path: only a readable image file, otherwise ignored.
             match v.as_str() {
@@ -184,6 +194,23 @@ mod tests {
         assert!(nines <= 1, "duplicate key kept once at most");
         let bad = json!({"format":FORMAT,"version":1,"settings":{"shortcut_overrides":42}});
         import(&s, &bad).expect("imports");
+    }
+
+    #[test]
+    fn sidebar_order_and_pins_round_trip_and_hostile_orders_are_cleaned() {
+        let a = settings();
+        a.set_raw("sidebar_order", json!("Downloads,History"));
+        a.set_raw("sidebar_pin_playlists", json!(true));
+        let b = settings();
+        import(&b, &export(&a)).expect("imports");
+        assert_eq!(b.get_raw("sidebar_order"), Some(json!("Downloads,History")));
+        assert_eq!(b.get_raw("sidebar_pin_playlists"), Some(json!(true)));
+        let hostile = json!({"format":FORMAT,"version":1,"settings":{"sidebar_order":"History,Home,../x,History"}});
+        import(&b, &hostile).expect("imports");
+        assert_eq!(b.get_raw("sidebar_order"), Some(json!("History")));
+        let bad = json!({"format":FORMAT,"version":1,"settings":{"sidebar_order":7}});
+        import(&b, &bad).expect("imports");
+        assert_eq!(b.get_raw("sidebar_order"), Some(json!("History")));
     }
 
     #[test]

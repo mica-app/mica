@@ -6,6 +6,7 @@ pub mod http;
 pub mod look;
 pub mod runtime;
 pub mod settings;
+pub mod sidebar;
 pub mod spec;
 
 pub use http::{Body, Http, HttpError};

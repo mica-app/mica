@@ -1242,6 +1242,186 @@ pub const SPECS: &[SettingSpec] = &[
         Now
     ),
     row!(
+        "sidebar_pin_shorts",
+        Appearance,
+        "Sidebar: pin Shorts",
+        "Keep it at the top of its group.",
+        &["sidebar", "pin", "shorts"],
+        Toggle,
+        Some("sidebar_pin_shorts"),
+        Now
+    ),
+    row!(
+        "sidebar_up_shorts",
+        Appearance,
+        "Sidebar: move Shorts up",
+        "One place up in its group.",
+        &["sidebar", "order", "move", "shorts"],
+        Button("Move up"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_down_shorts",
+        Appearance,
+        "Sidebar: move Shorts down",
+        "One place down in its group.",
+        &["sidebar", "order", "move", "shorts"],
+        Button("Move down"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_pin_subscriptions",
+        Appearance,
+        "Sidebar: pin Subscriptions",
+        "Keep it at the top of its group.",
+        &["sidebar", "pin", "subscriptions"],
+        Toggle,
+        Some("sidebar_pin_subscriptions"),
+        Now
+    ),
+    row!(
+        "sidebar_up_subscriptions",
+        Appearance,
+        "Sidebar: move Subscriptions up",
+        "One place up in its group.",
+        &["sidebar", "order", "move", "subscriptions"],
+        Button("Move up"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_down_subscriptions",
+        Appearance,
+        "Sidebar: move Subscriptions down",
+        "One place down in its group.",
+        &["sidebar", "order", "move", "subscriptions"],
+        Button("Move down"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_pin_history",
+        Appearance,
+        "Sidebar: pin History",
+        "Keep it at the top of its group.",
+        &["sidebar", "pin", "history"],
+        Toggle,
+        Some("sidebar_pin_history"),
+        Now
+    ),
+    row!(
+        "sidebar_up_history",
+        Appearance,
+        "Sidebar: move History up",
+        "One place up in its group.",
+        &["sidebar", "order", "move", "history"],
+        Button("Move up"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_down_history",
+        Appearance,
+        "Sidebar: move History down",
+        "One place down in its group.",
+        &["sidebar", "order", "move", "history"],
+        Button("Move down"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_pin_playlists",
+        Appearance,
+        "Sidebar: pin Playlists",
+        "Keep it at the top of its group.",
+        &["sidebar", "pin", "playlists"],
+        Toggle,
+        Some("sidebar_pin_playlists"),
+        Now
+    ),
+    row!(
+        "sidebar_up_playlists",
+        Appearance,
+        "Sidebar: move Playlists up",
+        "One place up in its group.",
+        &["sidebar", "order", "move", "playlists"],
+        Button("Move up"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_down_playlists",
+        Appearance,
+        "Sidebar: move Playlists down",
+        "One place down in its group.",
+        &["sidebar", "order", "move", "playlists"],
+        Button("Move down"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_pin_watch_later",
+        Appearance,
+        "Sidebar: pin Watch later",
+        "Keep it at the top of its group.",
+        &["sidebar", "pin", "watch later"],
+        Toggle,
+        Some("sidebar_pin_watch_later"),
+        Now
+    ),
+    row!(
+        "sidebar_up_watch_later",
+        Appearance,
+        "Sidebar: move Watch later up",
+        "One place up in its group.",
+        &["sidebar", "order", "move", "watch later"],
+        Button("Move up"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_down_watch_later",
+        Appearance,
+        "Sidebar: move Watch later down",
+        "One place down in its group.",
+        &["sidebar", "order", "move", "watch later"],
+        Button("Move down"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_pin_downloads",
+        Appearance,
+        "Sidebar: pin Downloads",
+        "Keep it at the top of its group.",
+        &["sidebar", "pin", "downloads"],
+        Toggle,
+        Some("sidebar_pin_downloads"),
+        Now
+    ),
+    row!(
+        "sidebar_up_downloads",
+        Appearance,
+        "Sidebar: move Downloads up",
+        "One place up in its group.",
+        &["sidebar", "order", "move", "downloads"],
+        Button("Move up"),
+        None,
+        Now
+    ),
+    row!(
+        "sidebar_down_downloads",
+        Appearance,
+        "Sidebar: move Downloads down",
+        "One place down in its group.",
+        &["sidebar", "order", "move", "downloads"],
+        Button("Move down"),
+        None,
+        Now
+    ),
+    row!(
         "contrast_boost",
         Appearance,
         "Increase contrast",
@@ -1458,6 +1638,7 @@ mod tests {
         "import_pending_path",
         "background_picture",
         "shortcut_overrides",
+        "sidebar_order",
     ];
 
     #[test]
