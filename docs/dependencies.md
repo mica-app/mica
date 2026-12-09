@@ -12,3 +12,4 @@ Why each direct dependency is here (technical plan §11). Add a line with every 
 | rusqlite (bundled) | mica-store | SQLite with FTS5; `bundled` pins the SQLite version for now (§5) |
 | sha2 | mica-store | `http_cache` keys (SHA-256 of the URL) |
 | uuid (v7) | mica-store | Playlist ids are UUIDv7 text (§5) |
+| base16 schemes (tinted-theming/schemes, MIT) | mica-core (data) | Community colour themes in the theme gallery, vendored in `third_party/base16-schemes/` and filtered at build time |

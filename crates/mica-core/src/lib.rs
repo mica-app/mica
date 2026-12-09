@@ -8,6 +8,7 @@ pub mod runtime;
 pub mod settings;
 pub mod sidebar;
 pub mod spec;
+pub mod themes;
 
 pub use http::{Body, Http, HttpError};
 pub use settings::{Setting, Settings, SettingsBackend};

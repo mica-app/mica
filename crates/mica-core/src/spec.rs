@@ -54,6 +54,8 @@ pub enum Control {
     Button(&'static str),
     /// The rebindable shortcut list (drawn by the Shortcuts pane).
     Shortcuts,
+    /// The theme gallery (drawn by Appearance and the Customize drawer).
+    Themes,
 }
 
 /// Whether the control can act in this build (the no-dead-controls rule).
@@ -321,6 +323,24 @@ pub const SPECS: &[SettingSpec] = &[
         Now
     ),
     row!(
+        "themes",
+        Appearance,
+        "Themes",
+        "Ready-made looks: colours, background, corners and more in one click.",
+        &[
+            "gallery",
+            "preset",
+            "palette",
+            "base16",
+            "community",
+            "look",
+            "colours"
+        ],
+        Control::Themes,
+        Some("theme_preset"),
+        Now
+    ),
+    row!(
         "theme",
         Appearance,
         "Theme",
@@ -477,7 +497,11 @@ pub const SPECS: &[SettingSpec] = &[
             ("grain", "Soft grain"),
             ("blend", "Two-tone blend"),
             ("dots", "Fine dots"),
-            ("slate", "Deep slate")
+            ("slate", "Deep slate"),
+            ("grid", "Graph paper"),
+            ("lines", "Fine lines"),
+            ("linen", "Linen weave"),
+            ("stars", "Starfield")
         ]),
         Some("background_builtin"),
         Now
@@ -1711,6 +1735,7 @@ mod tests {
                     assert!((min as u64..=max as u64).contains(&d), "{k}");
                 }
                 (Control::Button(_) | Control::Shortcuts, None) => {}
+                (Control::Themes, Some(_)) => {}
                 _ => panic!("{}: control and key disagree", s.id),
             }
         }

@@ -146,6 +146,16 @@ pub fn toggle(mtm: MainThreadMarker) {
     CURRENT.with(|c| *c.borrow_mut() = Some(d));
 }
 
+/// Redraw the open drawer (after a theme was applied from the gallery).
+pub fn redraw_open() {
+    CURRENT.with(|c| {
+        if let Some(d) = c.borrow().as_ref() {
+            // SAFETY: `redraw:` is defined on the drawer and takes one object.
+            unsafe { d.performSelector_withObject_afterDelay(sel!(redraw:), None, 0.25) };
+        }
+    });
+}
+
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 pub fn test_open(mtm: MainThreadMarker) {
     if std::env::var_os("MICA_TEST_CUSTOMIZE").is_some() {
@@ -181,6 +191,17 @@ impl Drawer {
         root.addSubview(&done);
         self.ivars().labels.borrow_mut().clear();
         let mut y = 64.0;
+        let tl = label(mtm, "Themes", 14.0, true, p.ink);
+        tl.setFrame(rect(20.0, y, WIDTH - 120.0, 18.0));
+        root.addSubview(&tl);
+        let all = pill_button(mtm, "See all", me, sel!(more:), false);
+        all.setFrame(rect(WIDTH - 20.0 - 72.0, y - 6.0, 72.0, 28.0));
+        all.setAccessibilityLabel(Some(ns_string!("See all themes")));
+        root.addSubview(&all);
+        let (strip, sh) = crate::gallery::featured(mtm, WIDTH - 40.0);
+        strip.setFrame(rect(20.0, y + 28.0, WIDTH - 40.0, sh));
+        root.addSubview(&strip);
+        y += 28.0 + sh + 12.0;
         for id in IDS {
             let Some(s) = spec::find(id) else { continue };
             let Some(key) = s.key else { continue };

@@ -83,6 +83,11 @@ pub fn active() -> bool {
     }
 }
 
+/// Whether the background layer exists (panels were built translucent to match).
+pub fn showing() -> bool {
+    STATE.with(|s| s.borrow().layer.is_some())
+}
+
 /// A panel colour: `hex` opaque normally, translucent over a background.
 pub fn panel(hex: u32) -> Retained<NSColor> {
     color_a(hex, if active() { PANEL_ALPHA } else { 1.0 })
@@ -342,6 +347,38 @@ fn builtin_px(style: BackgroundStyle, p: Palette, x: usize, y: usize, w: usize, 
                 p.bg
             }
         }
+        BackgroundStyle::Grid => {
+            if x.is_multiple_of(32) || y.is_multiple_of(32) {
+                lerp(p.bg, p.mute, 0.16)
+            } else {
+                p.bg
+            }
+        }
+        BackgroundStyle::Lines => {
+            if y.is_multiple_of(4) {
+                lerp(p.bg, p.mute, 0.12)
+            } else {
+                p.bg
+            }
+        }
+        BackgroundStyle::Linen => {
+            let weave = if (x / 2 + y / 2).is_multiple_of(2) {
+                0.05
+            } else {
+                0.0
+            };
+            grain(lerp(p.bg, p.mute, weave), 0.02)
+        }
+        BackgroundStyle::Stars => {
+            let n = noise(x * 7 + 3, y * 13 + 5);
+            if n > 252 {
+                lerp(p.bg, p.ink, 0.5)
+            } else if n > 247 {
+                lerp(p.bg, p.mute, 0.3)
+            } else {
+                p.bg
+            }
+        }
         BackgroundStyle::Slate => {
             grain(lerp(p.bg, 0x5E6E8A, if p.dark { 0.42 } else { 0.30 }), 0.06)
         }
@@ -408,6 +445,10 @@ mod tests {
             BackgroundStyle::Blend,
             BackgroundStyle::Dots,
             BackgroundStyle::Slate,
+            BackgroundStyle::Grid,
+            BackgroundStyle::Lines,
+            BackgroundStyle::Linen,
+            BackgroundStyle::Stars,
         ] {
             let c = builtin_px(s, p, 3, 5, 100, 100);
             let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);

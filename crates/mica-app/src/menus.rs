@@ -72,7 +72,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "file.export" => crate::settings::export(mtm),
         "view.command_bar" => crate::palette::toggle(mtm),
         "view.customize" => crate::customize::toggle(mtm),
-        "view.theme" => crate::settings::show(mtm, Some(Pane::Appearance), Some("theme")),
+        "view.theme" => crate::settings::show(mtm, Some(Pane::Appearance), Some("themes")),
         "help.intro" => crate::startup::replay_intro(mtm),
         "window.minimize" => {
             if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {

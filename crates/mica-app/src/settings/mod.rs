@@ -53,6 +53,10 @@ pub(crate) fn write_setting(key: &str, value: &Value) -> bool {
         eprintln!("mica: setting {key} rejected the value from its control");
         return false;
     }
+    if matches!(key, "theme" | "appearance" | "accent") {
+        // A hand change leaves the gallery theme; its own colours stop applying.
+        s.set_raw(mica_core::themes::KEY, Value::from(""));
+    }
     if key == "layout_preset"
         && let Some(name) = value.as_str()
     {
@@ -273,6 +277,7 @@ pub(crate) fn restyle(mtm: MainThreadMarker, old: crate::theme::Palette, old_sca
             crate::ui::restyle::restyle(mtm, &[&v], old, old_scale);
         }
         c.restyle_nav();
+        crate::gallery::refresh_all();
     });
 }
 
@@ -589,7 +594,16 @@ impl Controller {
                 if pane == Pane::Shortcuts {
                     y = self.shortcuts(mtm, &doc, x0, y, cw);
                 } else {
-                    let all: Vec<_> = spec::in_pane(pane).collect();
+                    if pane == Pane::Appearance {
+                        let g = crate::gallery::build(mtm, cw, 420.0);
+                        g.setFrame(rect(x0, y, cw, 420.0));
+                        doc.addSubview(&g);
+                        self.ivars().rows.borrow_mut().insert("themes", g);
+                        y += 444.0;
+                    }
+                    let all: Vec<_> = spec::in_pane(pane)
+                        .filter(|s| s.control != Control::Themes)
+                        .collect();
                     let hidden = if self.ivars().expanded.get() {
                         0
                     } else {
@@ -790,7 +804,7 @@ impl Controller {
                 b.setFrame(rect(cx, 13.0, ctl_w, 34.0));
                 Retained::into_super(b)
             }
-            Control::Shortcuts => return,
+            Control::Shortcuts | Control::Themes => return,
         };
         ctl.setIdentifier(Some(&id));
         ctl.setAccessibilityLabel(Some(&NSString::from_str(s.title)));

@@ -80,6 +80,30 @@ pub fn palette(theme: ThemeName, dark: bool, acc: AccentName) -> Palette {
     }
 }
 
+/// The palette of a gallery theme (its own colours; light or dark is the theme's).
+pub fn of_theme(t: &mica_core::themes::Theme) -> Palette {
+    Palette {
+        bg: t.bg,
+        ink: t.ink,
+        mute: t.mute,
+        line: t.line,
+        soft: t.soft,
+        hov: t.hov,
+        acc: t.acc,
+        on_acc: t.on_acc,
+        dark: t.dark,
+    }
+}
+
+/// The palette for the current settings: the applied gallery theme's own colours, else the
+/// base, mode and accent.
+pub fn resolve(theme: ThemeName, dark: bool, acc: AccentName) -> Palette {
+    match mica_core::themes::current(crate::state::settings()) {
+        Some(t) => of_theme(t),
+        None => palette(theme, dark, acc),
+    }
+}
+
 /// `fg` drawn at `alpha` over `bg`.
 fn mix(fg: u32, bg: u32, alpha: f64) -> u32 {
     let ch = |s: u32| {

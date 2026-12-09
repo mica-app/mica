@@ -188,6 +188,14 @@ impl Settings {
         });
     }
 
+    /// Send a change for `key` even if nothing was written (a theme applied over itself).
+    pub fn touch(&self, key: &'static str) {
+        self.tx.send_modify(|c| {
+            c.key = key;
+            c.version += 1;
+        });
+    }
+
     /// The receiver sees only the latest change, so a fast producer cannot flood it.
     pub fn subscribe(&self) -> watch::Receiver<Change> {
         self.tx.subscribe()
@@ -324,7 +332,11 @@ choice!(BackgroundStyle {
     Grain,
     Blend,
     Dots,
-    Slate
+    Slate,
+    Grid,
+    Lines,
+    Linen,
+    Stars
 });
 choice!(BackgroundBlur { Off, Light, Strong });
 choice!(ClickAction { Page, Play, Queue });
@@ -383,6 +395,8 @@ settings! {
     Theme: ThemeName = "theme", ThemeName::Cinema;
     Appearance: AppearanceMode = "appearance", AppearanceMode::Dark;
     Accent: AccentName = "accent", AccentName::Amber;
+    /// The applied gallery theme (see `themes`); empty for none.
+    ThemePreset: String = "theme_preset", String::new();
     Font: FontName = "font", FontName::Inter;
     /// Base text size in points.
     TextSize: u8 = "text_size", 14, 12..=18;

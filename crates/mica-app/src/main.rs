@@ -6,6 +6,7 @@ mod channel;
 mod customize;
 mod data;
 mod fonts;
+mod gallery;
 mod history;
 mod hover;
 mod icons;

@@ -88,6 +88,18 @@ pub fn import(s: &Settings, file: &Value) -> Result<usize, LookError> {
     };
     let allowed = keys();
     let mut n = 0;
+    // Colours that come without a known theme must not keep the old theme's palette.
+    let named = map
+        .get(crate::themes::KEY)
+        .and_then(Value::as_str)
+        .is_some_and(|id| crate::themes::find(id).is_some());
+    if !named
+        && ["theme", "appearance", "accent"]
+            .iter()
+            .any(|k| map.contains_key(*k))
+    {
+        s.set_raw(crate::themes::KEY, json!(""));
+    }
     for (k, v) in map {
         let v = if k == SHORTCUTS {
             let Some(raw) = v.as_str() else { continue };
@@ -99,6 +111,12 @@ pub fn import(s: &Settings, file: &Value) -> Result<usize, LookError> {
             // Untrusted path: only a readable image file, otherwise ignored.
             match v.as_str() {
                 Some(p) if is_readable_image(p) => v.clone(),
+                _ => continue,
+            }
+        } else if k == crate::themes::KEY {
+            // An unknown theme name is ignored; the other values still apply.
+            match v.as_str() {
+                Some(id) if crate::themes::find(id).is_some() => v.clone(),
                 _ => continue,
             }
         } else {
@@ -175,6 +193,28 @@ mod tests {
         assert_eq!(s.get_raw("accent"), Some(json!("teal")));
         assert_eq!(s.get_raw("theme"), Some(json!("cinema")));
         assert_eq!(s.get_raw("history_paused"), Some(json!(false)));
+    }
+
+    #[test]
+    fn theme_name_exports_and_unknown_names_are_ignored() {
+        let a = settings();
+        crate::themes::apply(&a, crate::themes::find("noir").expect("theme"));
+        let file = export(&a);
+        assert_eq!(file["settings"]["theme_preset"], "noir");
+        let b = settings();
+        import(&b, &file).expect("imports");
+        assert_eq!(b.get_raw("theme_preset"), Some(json!("noir")));
+        assert_eq!(b.get_raw("accent"), Some(json!("amber")));
+        let odd = json!({"format":FORMAT,"version":1,"settings":{
+            "theme_preset":"no-such-theme","accent":"teal","thumb_radius":4}});
+        import(&b, &odd).expect("imports");
+        assert_eq!(
+            b.get_raw("theme_preset"),
+            Some(json!("")),
+            "stale name cleared"
+        );
+        assert_eq!(b.get_raw("accent"), Some(json!("teal")));
+        assert_eq!(b.get_raw("thumb_radius"), Some(json!(4)));
     }
 
     #[test]

@@ -953,7 +953,7 @@ impl Delegate {
                 .contains("Dark"),
         };
         crate::theme::set_palette(crate::theme::adjust(
-            crate::theme::palette(state::get::<Theme>(), dark, state::get::<Accent>()),
+            crate::theme::resolve(state::get::<Theme>(), dark, state::get::<Accent>()),
             state::get::<mica_core::settings::ContrastBoost>(),
             state::get::<mica_core::settings::Backdrop>()
                 == mica_core::settings::WindowBackground::Soft,
@@ -1005,6 +1005,16 @@ impl Delegate {
                 self.show(r);
             }
             "theme" | "appearance" | "accent" | "text_size" => self.restyle_in_place(),
+            "theme_preset" => {
+                let (old, scale) = (pal(), crate::fonts::scale());
+                if crate::background::active() != crate::background::showing() {
+                    self.rebuild();
+                    crate::settings::restyle(self.mtm(), old, scale);
+                } else {
+                    self.restyle_in_place();
+                }
+                self.views().grid.reloadData();
+            }
             "font" | "contrast_boost" | "window_background" | "chips_bar" | "background"
             | "background_builtin" | "background_picture" | "background_dim"
             | "background_blur" | "*" => self.rebuild(),
