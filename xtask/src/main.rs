@@ -81,13 +81,30 @@ fn bundle() -> Result<PathBuf> {
     // Two jobs by default keep the machine responsive during a build.
     let jobs = std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "2".into());
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    // MICA_PROFILE=measure: no fat LTO, so helpers measuring memory rebuild in seconds,
+    // not minutes. Releases stay on the default `release` profile.
+    let profile = std::env::var("MICA_PROFILE").unwrap_or_else(|_| "release".into());
     run(
         &cargo,
-        &["build", "--release", "-p", "mica-app", "-j", &jobs],
+        &[
+            "build",
+            "--profile",
+            &profile,
+            "-p",
+            "mica-app",
+            "-j",
+            &jobs,
+        ],
     )?;
 
-    let target = root.join("target");
-    let app = target.join("Mica.app");
+    // Honour a shared CARGO_TARGET_DIR so every worktree reuses one build cache.
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let app = if profile == "release" {
+        target.join("Mica.app")
+    } else {
+        target.join(&profile).join("Mica.app")
+    };
     let contents = app.join("Contents");
     if app.exists() {
         io("remove old bundle", fs::remove_dir_all(&app))?;
@@ -97,7 +114,7 @@ fn bundle() -> Result<PathBuf> {
     io("create bundle", fs::create_dir_all(&res))?;
     io(
         "copy binary",
-        fs::copy(target.join("release/mica"), macos.join("mica")),
+        fs::copy(target.join(&profile).join("mica"), macos.join("mica")),
     )?;
 
     // Optional resources: fonts, icon PNGs and the intro, once their tracks land.
