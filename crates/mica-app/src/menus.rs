@@ -40,7 +40,7 @@ const IMPLEMENTED: &[&str] = &[
 ];
 
 /// Sidebar destination for a `go.*` command.
-fn destination(id: &str) -> Option<&'static str> {
+pub(crate) fn destination(id: &str) -> Option<&'static str> {
     Some(match id {
         "go.home" => "Home",
         "go.shorts" => "Shorts",

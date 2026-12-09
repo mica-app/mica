@@ -17,6 +17,7 @@ mod launch;
 mod menus;
 mod pages;
 mod palette;
+mod palette_logic;
 mod playback;
 mod player;
 mod settings;
