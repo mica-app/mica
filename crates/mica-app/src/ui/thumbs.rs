@@ -268,7 +268,8 @@ impl Delegate {
             if v.id != id {
                 continue;
             }
-            let path = NSIndexPath::indexPathForItem_inSection(i as NSInteger, 0);
+            let ci = self.collection_index(i);
+            let path = NSIndexPath::indexPathForItem_inSection(ci as NSInteger, 0);
             if let Some(t) = grid
                 .itemAtIndexPath(&path)
                 .and_then(|item| thumb(&item.view()))

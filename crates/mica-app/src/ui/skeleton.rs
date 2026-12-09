@@ -28,7 +28,7 @@ fn bar(parent: &CALayer, r: NSRect, radius: f64, fill: &NSColor) {
 }
 
 /// The card shapes for `rows` rows, placed as the flow layout and `layout_card` place cards.
-fn card_shapes(parent: &CALayer, grid_w: f64, rows: usize, fill: &NSColor) {
+fn card_shapes(parent: &CALayer, grid_w: f64, rows: usize, fill: &NSColor, shelf: bool) {
     let cols = cols_for(grid_w);
     let w = col_width(grid_w);
     let th = (w * 9.0 / 16.0).round();
@@ -38,9 +38,25 @@ fn card_shapes(parent: &CALayer, grid_w: f64, rows: usize, fill: &NSColor) {
     let x = if avatar { 48.0 } else { 0.0 };
     let tw = w - x - 8.0;
     let step = card_height(w) + gap_y();
+    let shelf_h = if shelf {
+        super::shelf::shelf_height() + gap_y()
+    } else {
+        0.0
+    };
+    if shelf {
+        let sy = 12.0 + step;
+        bar(parent, rect(PAD, sy, 80.0, 18.0), 4.0, fill);
+        let (sw, sh) = (super::shelf::SHORT_W, super::shelf::shelf_height());
+        let mut x = PAD;
+        while x < grid_w - PAD {
+            bar(parent, rect(x, sy + 36.0, sw, sh - 44.0), CARD_RADIUS, fill);
+            x += sw + GAP_X;
+        }
+    }
     for r in 0..rows {
         for c in 0..cols {
-            let (cx, cy) = (PAD + c as f64 * (w + GAP_X), 12.0 + r as f64 * step);
+            let extra = if r >= 1 { shelf_h } else { 0.0 };
+            let (cx, cy) = (PAD + c as f64 * (w + GAP_X), 12.0 + r as f64 * step + extra);
             bar(parent, rect(cx, cy, w, th), CARD_RADIUS, fill);
             if avatar {
                 bar(parent, rect(cx, cy + th + 12.0, 36.0, 36.0), 18.0, fill);
@@ -61,6 +77,7 @@ impl Delegate {
     pub(crate) fn show_skeleton(&self) {
         self.hide_skeleton();
         let v = self.views();
+        let shelf = self.shelf_wanted();
         let Some(host) = v.grid.layer() else { return };
         let size = v.scroll.contentSize();
         let h = size.height.max(200.0);
@@ -69,14 +86,14 @@ impl Delegate {
         let root = CALayer::new();
         root.setName(Some(&NSString::from_str(NAME)));
         root.setFrame(rect(0.0, 0.0, size.width, h));
-        card_shapes(&root, size.width, rows, &color(pal().soft));
+        card_shapes(&root, size.width, rows, &color(pal().soft), shelf);
         if !crate::startup::reduce_motion() {
             // One band, clipped to the card shapes by a mask built from the same shapes.
             let clip = CALayer::new();
             clip.setFrame(rect(0.0, 0.0, size.width, h));
             let mask = CALayer::new();
             mask.setFrame(rect(0.0, 0.0, size.width, h));
-            card_shapes(&mask, size.width, rows, &color(0x00_0000));
+            card_shapes(&mask, size.width, rows, &color(0x00_0000), shelf);
             // SAFETY: a fresh layer, owned by `clip` from here on.
             unsafe { clip.setMask(Some(&mask)) };
             let band = CAGradientLayer::new();

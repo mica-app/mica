@@ -25,6 +25,7 @@ use crate::{data, guard, state};
 use mica_core::settings::{HistoryPaused, SearchHistoryPaused, SearchSuggestionsOnline};
 
 pub(crate) mod restyle;
+mod shelf;
 mod skeleton;
 mod thumbs;
 mod views;
@@ -35,6 +36,7 @@ pub(crate) use views::*;
 pub(crate) use widgets::*;
 
 const CARD_ID: &str = "card";
+const SHELF_ID: &str = "shorts-shelf";
 const CHIP_BAR_H: f64 = 56.0;
 
 /// Search filters (plan §4 `SearchVC`): name, YouTube's filter code, or the line saying
@@ -226,6 +228,11 @@ pub struct Ivars {
     /// Home's topic channels not loaded yet.
     more_topics: RefCell<Vec<data::HomeSource>>,
     fetching_more: Cell<bool>,
+    /// Shorts for Home's shelf, kept across Home reloads.
+    pub(crate) shelf: RefCell<Vec<VideoItem>>,
+    pub(crate) shelf_loading: Cell<bool>,
+    /// Where the shelf sat at the last reload; a change (columns changed) reloads the grid.
+    pub(crate) shelf_slot_seen: Cell<Option<usize>>,
 }
 
 pub(crate) struct Views {
@@ -386,7 +393,11 @@ define_class!(
     unsafe impl NSCollectionViewDataSource for Delegate {
         #[unsafe(method(collectionView:numberOfItemsInSection:))]
         fn number_of_items(&self, _cv: &NSCollectionView, _section: NSInteger) -> NSInteger {
-            guard(|| self.ivars().items.borrow().len() as NSInteger)
+            guard(|| {
+                let slot = self.shelf_slot();
+                self.ivars().shelf_slot_seen.set(slot);
+                (self.ivars().items.borrow().len() + usize::from(slot.is_some())) as NSInteger
+            })
         }
 
         #[unsafe(method_id(collectionView:itemForRepresentedObjectAtIndexPath:))]
@@ -396,8 +407,14 @@ define_class!(
             path: &NSIndexPath,
         ) -> Retained<NSCollectionViewItem> {
             guard(|| {
+                let ci = path.item() as usize;
+                let Some(i) = self.video_index(ci) else {
+                    let item = cv
+                        .makeItemWithIdentifier_forIndexPath(&NSString::from_str(SHELF_ID), path);
+                    self.fill_shelf(&item.view(), cv.frame().size.width - 2.0 * PAD);
+                    return item;
+                };
                 let item = cv.makeItemWithIdentifier_forIndexPath(&NSString::from_str(CARD_ID), path);
-                let i = path.item() as usize;
                 let video = self.ivars().items.borrow().get(i).cloned();
                 if let Some(video) = video {
                     self.configure(&item.view(), &video, i);
@@ -410,9 +427,12 @@ define_class!(
 
     unsafe impl NSCollectionViewDelegateFlowLayout for Delegate {
         #[unsafe(method(collectionView:layout:sizeForItemAtIndexPath:))]
-        fn size_for(&self, cv: &NSCollectionView, _l: &NSCollectionViewLayout, _p: &NSIndexPath) -> NSSize {
+        fn size_for(&self, cv: &NSCollectionView, _l: &NSCollectionViewLayout, p: &NSIndexPath) -> NSSize {
             guard(|| {
                 let w = cv.frame().size.width;
+                if self.shelf_slot() == Some(p.item() as usize) {
+                    return NSSize::new((w - 2.0 * PAD).max(160.0), shelf::shelf_height());
+                }
                 if self.ivars().grid_kind.get() == crate::pages::GridKind::Shorts {
                     let col = short_width(w);
                     return NSSize::new(col, short_height(col));
@@ -433,7 +453,7 @@ define_class!(
                     matches!(e.r#type(), NSEventType::LeftMouseDown | NSEventType::LeftMouseUp)
                 });
                 if let (true, Some(p)) = (clicked, paths.anyObject()) {
-                    self.open_card(p.item() as usize);
+                    self.open_card_slot(p.item() as usize);
                 }
             })
         }
@@ -508,6 +528,15 @@ define_class!(
                 self.ivars().filter.set(i);
                 let r = self.ivars().route.borrow().clone();
                 self.show(r);
+            })
+        }
+
+        #[unsafe(method(openShelfShort:))]
+        fn open_shelf_short_action(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = sender {
+                    self.open_shelf_short(b.tag() as usize);
+                }
             })
         }
 
@@ -829,6 +858,9 @@ impl Delegate {
             empty_line: Cell::new("No videos here."),
             more_topics: RefCell::new(Vec::new()),
             fetching_more: Cell::new(false),
+            shelf: RefCell::new(Vec::new()),
+            shelf_loading: Cell::new(false),
+            shelf_slot_seen: Cell::new(None),
         });
         // SAFETY: the superclass implements this method with this signature.
         unsafe { msg_send![super(this), init] }
@@ -976,6 +1008,12 @@ impl Delegate {
             "font" | "contrast_boost" | "window_background" | "chips_bar" | "background"
             | "background_builtin" | "background_picture" | "background_dim"
             | "background_blur" | "*" => self.rebuild(),
+            "shorts_on_home" => {
+                self.load_shelf();
+                if *self.ivars().route.borrow() == Route::Home {
+                    self.views().grid.reloadData();
+                }
+            }
             "history_retention" => self.prune_history(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
@@ -1391,6 +1429,10 @@ impl Delegate {
                 Some(CardItem::class()),
                 &NSString::from_str(CARD_ID),
             );
+            grid.registerClass_forItemWithIdentifier(
+                Some(ShelfItem::class()),
+                &NSString::from_str(SHELF_ID),
+            );
             grid.setDataSource(Some(ProtocolObject::from_ref(self)));
             grid.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
@@ -1622,6 +1664,9 @@ impl Delegate {
         let ch = h - TOP_BAR - above;
         v.scroll.setFrame(rect(sw, TOP_BAR + above, cw, ch));
         v.layout.invalidateLayout();
+        if self.shelf_slot() != self.ivars().shelf_slot_seen.get() {
+            v.grid.reloadData();
+        }
         self.size_cache(cw, ch);
         v.watch_scroll.setFrame(rect(sw, TOP_BAR, cw, h - TOP_BAR));
         if !v.watch_scroll.isHidden() {
@@ -1936,6 +1981,7 @@ impl Delegate {
         let rest = sources.split_off(sources.len().min(2));
         *self.ivars().more_topics.borrow_mut() = rest;
         let shorts = state::get::<mica_core::settings::ShortsOnHome>();
+        self.load_shelf();
         self.load_grid(async move {
             let mut feeds = Vec::new();
             let mut last_err = None;

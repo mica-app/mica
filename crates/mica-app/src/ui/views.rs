@@ -90,13 +90,28 @@ define_class!(
                     let sel = self.selectionIndexPaths();
                     if let Some(p) = sel.anyObject() {
                         let i = p.item() as usize;
-                        crate::with_app(|d| d.open_card(i));
+                        crate::with_app(|d| d.open_card_slot(i));
                         return;
                     }
                 }
                 // SAFETY: the superclass implements this method with this signature.
                 let _: () = unsafe { msg_send![super(self), keyDown: event] };
             })
+        }
+    }
+);
+
+define_class!(
+    /// Home's Shorts shelf: one full-width grid item holding a horizontal row of cards.
+    #[unsafe(super(NSCollectionViewItem))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MicaShelfItem"]
+    pub struct ShelfItem;
+
+    impl ShelfItem {
+        #[unsafe(method(loadView))]
+        fn load_view(&self) {
+            guard(|| self.setView(&flip(self.mtm(), None, 0.0)))
         }
     }
 );
