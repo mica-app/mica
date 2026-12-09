@@ -321,6 +321,42 @@ impl Store {
         })
     }
 
+    /// Save where playback is. Within 10 s of the end it counts as finished. Also sets
+    /// `seconds_watched` on the video's newest history entry.
+    pub fn save_progress(&self, id: &str, position_s: f64, duration_s: f64) -> Result<()> {
+        let id = id.to_owned();
+        self.write(move |c| {
+            let now = now_ms();
+            let finished = duration_s > 0.0 && position_s >= duration_s - 10.0;
+            c.execute(
+                "INSERT INTO progress (video_id, position_s, duration_s, finished, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(video_id) DO UPDATE SET position_s = ?2, duration_s = ?3,
+                 finished = ?4, updated_at = ?5, deleted = 0",
+                params![id, position_s, duration_s, finished, now],
+            )?;
+            c.execute(
+                "UPDATE history SET seconds_watched = ?2, updated_at = ?3 WHERE id =
+                 (SELECT id FROM history WHERE video_id = ?1 AND deleted = 0
+                  ORDER BY watched_at DESC, id DESC LIMIT 1)",
+                params![id, position_s, now],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The saved position, unless the video was finished or deleted.
+    pub fn resume_position(&self, id: &str) -> Result<Option<f64>> {
+        self.read(|c| {
+            Ok(c.query_row(
+                "SELECT position_s FROM progress WHERE video_id = ?1 AND finished = 0 AND deleted = 0",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
     pub fn history(&self, limit: i64) -> Result<Vec<HistoryRow>> {
         self.history_where("", "", limit)
     }
@@ -783,6 +819,18 @@ mod tests {
             published_at: Some(published),
             ..VideoRow::default()
         }
+    }
+
+    #[test]
+    fn progress_resumes_until_finished_and_updates_history() {
+        let (_t, s) = store("progress");
+        s.add_history(&vid("aaaaaaaaaaa", "UCa", 1), 0.0).unwrap();
+        s.save_progress("aaaaaaaaaaa", 42.0, 600.0).unwrap();
+        assert_eq!(s.resume_position("aaaaaaaaaaa").unwrap(), Some(42.0));
+        assert_eq!(s.history(10).unwrap()[0].seconds_watched, 42.0);
+        s.save_progress("aaaaaaaaaaa", 595.0, 600.0).unwrap();
+        assert_eq!(s.resume_position("aaaaaaaaaaa").unwrap(), None);
+        assert_eq!(s.resume_position("bbbbbbbbbbb").unwrap(), None);
     }
 
     #[test]

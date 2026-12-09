@@ -89,6 +89,13 @@ pub async fn watch(id: &str) -> Result<WatchPage, YtError> {
     Ok(parse_watch(id, &v))
 }
 
+/// The unfiltered HLS master for `id` (route chain: plan §6).
+pub async fn playable_master(id: &str) -> Result<String, YtError> {
+    let p = client()?.player(id).await?;
+    let mica_yt::extractor::Master::Remote { text, .. } = p.master;
+    Ok(text)
+}
+
 pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
     let v = client()?
         .yt

@@ -1,0 +1,356 @@
+//! AVPlayer over a filtered HLS master (technical plan §7). The master is served to
+//! AVFoundation through an `AVAssetResourceLoaderDelegate` on `mica-hls://`; variant
+//! playlists and segments stay absolute https and AVFoundation fetches them itself.
+
+use std::cell::Cell;
+use std::ptr::NonNull;
+use std::rc::Rc;
+
+use block2::RcBlock;
+use dispatch2::DispatchQueue;
+use mica_yt::YtError;
+use mica_yt::hls::{self, Cap};
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
+use objc2_av_foundation::{
+    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer,
+    AVPlayerItem, AVPlayerItemPlaybackStalledNotification, AVPlayerLayer,
+    AVPlayerTimeControlStatus, AVURLAsset,
+};
+use objc2_core_foundation::CGSize;
+use objc2_core_media::CMTime;
+use objc2_foundation::{
+    NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSOperationQueue,
+    NSURL, ns_string,
+};
+
+/// Forward buffer (seconds): 2 at the start, +1 after each stall, never above 5 (plan §7).
+const BUFFER_START: f64 = 2.0;
+const BUFFER_MAX: f64 = 5.0;
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "MicaHlsLoader"]
+    #[ivars = Vec<u8>]
+    struct HlsLoader;
+
+    unsafe impl NSObjectProtocol for HlsLoader {}
+
+    unsafe impl AVAssetResourceLoaderDelegate for HlsLoader {
+        #[unsafe(method(resourceLoader:shouldWaitForLoadingOfRequestedResource:))]
+        fn should_wait(
+            &self,
+            _loader: &AVAssetResourceLoader,
+            req: &AVAssetResourceLoadingRequest,
+        ) -> bool {
+            let body = self.ivars();
+            // SAFETY: plain property calls on the request AVFoundation passed in.
+            unsafe {
+                if let Some(info) = req.contentInformationRequest() {
+                    info.setContentType(Some(ns_string!("public.m3u-playlist")));
+                    info.setContentLength(body.len() as i64);
+                    info.setByteRangeAccessSupported(false);
+                }
+                if let Some(d) = req.dataRequest() {
+                    d.respondWithData(&NSData::with_bytes(body));
+                }
+                req.finishLoading();
+            }
+            true
+        }
+    }
+);
+
+impl HlsLoader {
+    fn new(master: String) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(master.into_bytes());
+        // SAFETY: `init` on a freshly allocated NSObject subclass.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// The picture size to ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Height {
+    /// Best up to 1080 lines, adaptive below that.
+    Auto,
+    /// Exactly this many lines (or the nearest below), no switching.
+    Fixed(u32),
+}
+
+/// Variants best first, so AVPlayer starts at the top instead of climbing from 240p
+/// (it listed 240p first and took 25 s to reach 1080p with a 2 s buffer).
+/// `only_best` keeps just the first. The text is a filtered master: each
+/// `#EXT-X-STREAM-INF` line is followed by its URI line.
+pub fn best_first(master: &str, only_best: bool) -> String {
+    let mut head = Vec::new();
+    let mut variants: Vec<(u64, &str, &str)> = Vec::new();
+    let mut lines = master.lines();
+    while let Some(l) = lines.next() {
+        if l.starts_with("#EXT-X-STREAM-INF:") {
+            if let Some(uri) = lines.next() {
+                let bw = l
+                    .split("BANDWIDTH=")
+                    .nth(1)
+                    .and_then(|r| r.split(',').next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                variants.push((bw, l, uri));
+            }
+        } else {
+            head.push(l);
+        }
+    }
+    variants.sort_by_key(|v| std::cmp::Reverse(v.0));
+    if only_best {
+        variants.truncate(1);
+    }
+    let mut out = head.join("\n");
+    out.push('\n');
+    for (_, l, u) in variants {
+        out.push_str(l);
+        out.push('\n');
+        out.push_str(u);
+        out.push('\n');
+    }
+    out
+}
+
+/// The master AVPlayer gets for `height`.
+pub fn prepare(raw_master: &str, height: Height) -> Result<String, YtError> {
+    let (lines, fixed) = match height {
+        Height::Auto => (1080, false),
+        Height::Fixed(h) => (h, true),
+    };
+    let f = hls::filter(raw_master, Cap::new(lines))?;
+    Ok(best_first(&f.text, fixed))
+}
+
+pub struct Player {
+    player: Retained<AVPlayer>,
+    item: Retained<AVPlayerItem>,
+    layer: Retained<AVPlayerLayer>,
+    // Kept alive: AVFoundation holds its delegate weakly.
+    _loader: Retained<HlsLoader>,
+    stall_obs: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    stalls: Rc<Cell<u32>>,
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    buffer: Rc<Cell<f64>>,
+    /// (last position, ticks without progress while waiting).
+    stuck: Cell<(f64, u32)>,
+}
+
+impl Player {
+    /// Start playing `master` (already prepared) from `start` seconds.
+    pub fn new(mtm: MainThreadMarker, master: String, start: f64, max_lines: u32) -> Player {
+        let loader = HlsLoader::new(master);
+        let stalls = Rc::new(Cell::new(0));
+        let buffer = Rc::new(Cell::new(BUFFER_START));
+        // SAFETY: AVFoundation calls on the main thread with objects we own.
+        unsafe {
+            let url = NSURL::URLWithString(ns_string!("mica-hls://local/master.m3u8"))
+                .expect("constant url");
+            let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
+            let queue = DispatchQueue::new("mica.hls.loader", None);
+            asset
+                .resourceLoader()
+                .setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(&queue));
+            let item = AVPlayerItem::playerItemWithAsset(&asset, mtm);
+            item.setPreferredForwardBufferDuration(BUFFER_START);
+            let lines = f64::from(max_lines);
+            item.setPreferredMaximumResolution(CGSize::new(lines * 16.0 / 9.0, lines));
+            let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
+            player.setAllowsExternalPlayback(true);
+            // Test windows are always silent (owner, 2026-12-09).
+            if std::env::var_os("MICA_TEST_WINDOW").is_some()
+                || std::env::var_os("MICA_TEST_MUTE").is_some()
+            {
+                player.setMuted(true);
+            }
+            if start > 1.0 {
+                player.seekToTime(CMTime::with_seconds(start, 600));
+            }
+            let layer = AVPlayerLayer::playerLayerWithPlayer(Some(&player));
+            let (s2, b2, i2) = (stalls.clone(), buffer.clone(), item.clone());
+            let block = RcBlock::new(move |_n: NonNull<NSNotification>| {
+                s2.set(s2.get() + 1);
+                let b = (b2.get() + 1.0).min(BUFFER_MAX);
+                b2.set(b);
+                i2.setPreferredForwardBufferDuration(b);
+            });
+            let stall_obs = NSNotificationCenter::defaultCenter()
+                .addObserverForName_object_queue_usingBlock(
+                    Some(AVPlayerItemPlaybackStalledNotification),
+                    Some(&item),
+                    Some(&NSOperationQueue::mainQueue()),
+                    &block,
+                );
+            player.play();
+            Player {
+                player,
+                item,
+                layer,
+                _loader: loader,
+                stall_obs,
+                stalls,
+                buffer,
+                stuck: Cell::new((0.0, 0)),
+            }
+        }
+    }
+
+    pub fn layer(&self) -> &AVPlayerLayer {
+        &self.layer
+    }
+
+    pub fn position(&self) -> f64 {
+        // SAFETY: property read.
+        let s = unsafe { self.player.currentTime().seconds() };
+        if s.is_finite() { s.max(0.0) } else { 0.0 }
+    }
+
+    /// 0 until the item knows its length.
+    pub fn duration(&self) -> f64 {
+        // SAFETY: property read.
+        let s = unsafe { self.item.duration().seconds() };
+        if s.is_finite() { s.max(0.0) } else { 0.0 }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        // SAFETY: property read.
+        unsafe { self.player.timeControlStatus() != AVPlayerTimeControlStatus::Paused }
+    }
+
+    pub fn ended(&self) -> bool {
+        let d = self.duration();
+        d > 0.0 && self.position() >= d - 0.5 && !self.is_playing_media()
+    }
+
+    fn is_playing_media(&self) -> bool {
+        // SAFETY: property read.
+        unsafe {
+            self.player.rate() > 0.0
+                && self.player.timeControlStatus() == AVPlayerTimeControlStatus::Playing
+        }
+    }
+
+    pub fn toggle(&self) {
+        // SAFETY: plain calls.
+        unsafe {
+            if self.is_playing() {
+                self.player.pause();
+            } else {
+                self.player.play();
+            }
+        }
+    }
+
+    pub fn seek_to(&self, secs: f64) {
+        let d = self.duration();
+        let t = if d > 0.0 {
+            secs.clamp(0.0, d)
+        } else {
+            secs.max(0.0)
+        };
+        // SAFETY: plain call.
+        unsafe { self.player.seekToTime(CMTime::with_seconds(t, 600)) };
+    }
+
+    pub fn seek_by(&self, delta: f64) {
+        self.seek_to(self.position() + delta);
+    }
+
+    pub fn set_volume(&self, v: f32) {
+        // SAFETY: plain call.
+        unsafe { self.player.setVolume(v.clamp(0.0, 1.0)) };
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn stalls(&self) -> u32 {
+        self.stalls.get()
+    }
+
+    #[cfg(feature = "test-hooks")]
+    /// Forward buffer in seconds, for diagnostics.
+    pub fn buffer(&self) -> f64 {
+        self.buffer.get()
+    }
+
+    #[cfg(feature = "test-hooks")]
+    /// Seconds buffered ahead of the position.
+    pub fn buffered_ahead(&self) -> f64 {
+        use objc2_av_foundation::NSValueAVFoundationExtensions;
+        // SAFETY: property reads.
+        unsafe {
+            let pos = self.position();
+            self.item
+                .loadedTimeRanges()
+                .iter()
+                .map(|v| {
+                    let r = v.CMTimeRangeValue();
+                    r.start.seconds() + r.duration.seconds() - pos
+                })
+                .fold(0.0, f64::max)
+        }
+    }
+
+    /// Call about once a second. If playback is waiting and the position has not moved
+    /// for 3 ticks, kick it with `playImmediatelyAtRate`: AVPlayer's refill check can wait
+    /// on a timebase that stopped (spike 1, "3-second freeze").
+    pub fn tick(&self) -> bool {
+        let pos = self.position();
+        // SAFETY: property read and plain call.
+        unsafe {
+            let waiting = self.player.timeControlStatus()
+                == AVPlayerTimeControlStatus::WaitingToPlayAtSpecifiedRate;
+            let (last, n) = self.stuck.get();
+            let n = if waiting && (pos - last).abs() < 0.05 {
+                n + 1
+            } else {
+                0
+            };
+            self.stuck.set((pos, n));
+            if n >= 3 {
+                self.player.playImmediatelyAtRate(1.0);
+                self.stuck.set((pos, 0));
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // SAFETY: tears down what `new` set up, in the order plan §7 gives.
+        unsafe {
+            NSNotificationCenter::defaultCenter().removeObserver(self.stall_obs.as_ref());
+            self.player.pause();
+            self.player.replaceCurrentItemWithPlayerItem(None);
+            self.layer.setPlayer(None);
+            self.layer.removeFromSuperlayer();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const M: &str = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=256x144\nhttps://a/low\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhttps://a/hi\n";
+
+    #[test]
+    fn best_variant_comes_first() {
+        let s = best_first(M, false);
+        assert!(s.find("a/hi").unwrap() < s.find("a/low").unwrap());
+        assert!(s.starts_with("#EXTM3U\n"));
+    }
+
+    #[test]
+    fn fixed_keeps_only_the_best() {
+        let s = best_first(M, true);
+        assert!(s.contains("a/hi") && !s.contains("a/low"));
+    }
+}

@@ -53,30 +53,10 @@ impl Delegate {
             // SAFETY: framework constants, only read.
             l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
         }
-        let note = label(
-            mtm,
-            "Playback arrives in the next build",
-            14.0,
-            true,
-            BADGE_INK,
-        );
-        note.setAlignment(NSTextAlignment::Center);
-        note.setDrawsBackground(true);
-        note.setBackgroundColor(Some(&color_a(BADGE_BG.0, BADGE_BG.1)));
-        note.setWantsLayer(true);
-        if let Some(l) = note.layer() {
-            l.setCornerRadius(18.0);
-            l.setMasksToBounds(true);
-        }
-        player.addSubview(&note);
         player.setAccessibilityElement(true);
-        player.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-            "{}. Playback arrives in the next build",
-            page.title
-        ))));
-        if let Some(url) = crate::images::thumb_url_named(&page.id, "hq720") {
-            self.image_into(&player, &format!("hq720/{}", page.id), &url, 1920);
-        }
+        player.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
+        let next = page.related.first().map(|r| r.id.clone());
+        player.addSubview(&crate::playback::start(mtm, &page.id, next));
 
         let title = wrapping(mtm, &page.title, 20.0, true, pal().ink, 0);
         let avatar = flip(mtm, Some(avatar_hue(&page.channel)), 20.0);
@@ -121,11 +101,8 @@ impl Delegate {
         }
         for (title, when) in [
             ("Download", "Downloads arrive in a later build"),
-            ("Audio only", "Playback arrives in the next build"),
-            (
-                "Transcript",
-                "Transcripts arrive with playback in the next build",
-            ),
+            ("Audio only", "Audio only arrives in a later build"),
+            ("Transcript", "Transcripts arrive in a later build"),
         ] {
             let b = pill_button(mtm, title, t, sel!(laterNote:), false);
             dim(&b, when);
@@ -290,6 +267,7 @@ impl Delegate {
 
     /// Also clears any other page shown in the same scroll view (Help).
     pub(crate) fn close_watch(&self) {
+        crate::playback::stop();
         self.ivars().watch.borrow_mut().take();
         self.ivars().history.borrow_mut().take();
         let v = self.views();
@@ -313,8 +291,8 @@ impl Delegate {
         let mut y = 20.0;
         let ph = (main_w * 9.0 / 16.0).round();
         w.player.setFrame(rect(x, y, main_w, ph));
-        if let Some(note) = w.player.subviews().firstObject() {
-            note.setFrame(rect((main_w - 320.0) / 2.0, ph - 64.0, 320.0, 36.0));
+        if let Some(host) = w.player.subviews().firstObject() {
+            host.setFrame(rect(0.0, 0.0, main_w, ph));
         }
         y += ph + 12.0;
         let h = text_height(&w.title, main_w);

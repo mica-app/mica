@@ -205,7 +205,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["queue", "continue", "next"],
         Toggle,
         Some("autoplay"),
-        Pb
+        Now
     ),
     row!(
         "resume_playback",
@@ -215,7 +215,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["progress", "continue", "position"],
         Toggle,
         Some("resume_playback"),
-        Pb
+        Now
     ),
     row!(
         "default_quality",
@@ -225,7 +225,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["resolution", "1080", "720", "hd", "video quality"],
         QUALITY,
         Some("default_quality"),
-        Pb,
+        Now,
         key
     ),
     row!(
@@ -649,11 +649,11 @@ pub const SPECS: &[SettingSpec] = &[
         "smart_quality",
         Playback,
         "Smart quality",
-        "Lower the resolution on battery or in a small window.",
+        "Ask for a smaller picture in a small window.",
         &["battery", "power", "memory"],
         Toggle,
         Some("smart_quality"),
-        Pb
+        Now
     ),
     row!(
         "sharpen_lowres",
@@ -727,7 +727,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["hidden", "minimise"],
         Toggle,
         Some("background_play"),
-        Pb,
+        Now,
         key
     ),
     row!(
