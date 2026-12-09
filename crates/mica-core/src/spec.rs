@@ -501,7 +501,8 @@ pub const SPECS: &[SettingSpec] = &[
             ("grid", "Graph paper"),
             ("lines", "Fine lines"),
             ("linen", "Linen weave"),
-            ("stars", "Starfield")
+            ("stars", "Starfield"),
+            ("gradient", "Theme gradient")
         ]),
         Some("background_builtin"),
         Now

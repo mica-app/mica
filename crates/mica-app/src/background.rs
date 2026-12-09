@@ -47,6 +47,7 @@ pub struct Key {
     dim: u8,
     blur: BackgroundBlur,
     pal: Palette,
+    grad: [u32; 3],
     scale: u8,
     w: usize,
     h: usize,
@@ -103,6 +104,14 @@ pub fn soften(v: &NSView, hex: u32) {
     }
 }
 
+/// The applied theme's gradient stops (zeros when it has none).
+fn gradient_stops() -> [u32; 3] {
+    if state::get::<BackgroundBuiltin>() != BackgroundStyle::Gradient {
+        return [0; 3];
+    }
+    mica_core::themes::current(state::settings()).map_or([0; 3], |t| t.grad)
+}
+
 fn contents(img: Option<&CFRetained<CGImage>>) -> Option<&AnyObject> {
     // SAFETY: CGImage is toll-free bridged to an object that CALayer accepts as contents.
     img.map(|i| unsafe { &*(&**i as *const CGImage as *const AnyObject) })
@@ -136,6 +145,7 @@ pub fn sync(root: &NSView) {
         dim: state::get::<BackgroundDim>(),
         blur: state::get::<BackgroundBlurAmount>(),
         pal: pal(),
+        grad: gradient_stops(),
         scale: scale.round() as u8,
         w,
         h,
@@ -173,8 +183,18 @@ pub fn sync(root: &NSView) {
 
 /// Tiled built-ins become a pattern colour; pictures and Blend are stretched contents.
 fn show(l: &CALayer, k: &Key, img: Option<&CFRetained<CGImage>>) {
-    let tiled = k.kind == BackgroundKind::Builtin && k.style != BackgroundStyle::Blend;
+    let gradient = k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Gradient;
+    let tiled = k.kind == BackgroundKind::Builtin && !gradient && k.style != BackgroundStyle::Blend;
     l.setBackgroundColor(None);
+    // SAFETY: framework constants, only read.
+    unsafe {
+        l.setContentsGravity(if gradient {
+            objc2_quartz_core::kCAGravityResize
+        } else {
+            objc2_quartz_core::kCAGravityResizeAspectFill
+        });
+        l.setMagnificationFilter(objc2_quartz_core::kCAFilterLinear);
+    }
     // SAFETY: a CGImage is valid layer contents.
     unsafe { l.setContents(None) };
     let Some(img) = img else { return };
@@ -243,6 +263,9 @@ fn noise(x: usize, y: usize) -> u32 {
 }
 
 fn render(k: &Key) -> Option<CFRetained<CGImage>> {
+    if k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Gradient {
+        return gradient_image(k.grad);
+    }
     let builtin = k.kind == BackgroundKind::Builtin;
     let blurred = !builtin && k.blur != BackgroundBlur::Off;
     let (w, h) = match (builtin, k.style) {
@@ -289,6 +312,60 @@ fn render(k: &Key) -> Option<CFRetained<CGImage>> {
     // SAFETY: as above; the image copies the pixels, so `px` can be freed after.
     let ctx = unsafe {
         CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), info)
+    }?;
+    CGBitmapContextCreateImage(Some(&ctx))
+}
+
+const GRAD_W: usize = 64;
+const GRAD_H: usize = 40;
+
+fn smooth(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// One pixel of a slow three-stop blend: a diagonal ramp bent by a radial pull from the
+/// top-left corner, eased so no stop shows as a band, with +-1 per channel of dither.
+fn gradient_px(stops: [u32; 3], x: usize, y: usize) -> u32 {
+    let (u, v) = (
+        (x as f32 + 0.5) / GRAD_W as f32,
+        (y as f32 + 0.5) / GRAD_H as f32,
+    );
+    let radial = ((u - 0.15).powi(2) + (v - 0.05).powi(2)).sqrt() / 1.05;
+    let t = smooth((0.55 * (0.5 * u + 0.5 * v) + 0.45 * radial).clamp(0.0, 1.0));
+    let (from, to, k) = if t < 0.5 {
+        (stops[0], stops[1], t * 2.0)
+    } else {
+        (stops[1], stops[2], t * 2.0 - 1.0)
+    };
+    let k = smooth(k);
+    let ch = |s: u32, salt: usize| {
+        let (a, b) = (((from >> s) & 0xFF) as f32, ((to >> s) & 0xFF) as f32);
+        let dither = noise(x + salt * 97, y + salt * 31) as f32 / 255.0 * 2.0 - 1.0;
+        ((a + (b - a) * k + dither).round().clamp(0.0, 255.0) as u32) << s
+    };
+    0xFF00_0000 | ch(16, 0) | ch(8, 1) | ch(0, 2)
+}
+
+/// The gradient as a small image (64 x 40, about 10 KB) for the window layer and the
+/// gallery swatches; the layer stretches it with linear filtering.
+pub fn gradient_image(stops: [u32; 3]) -> Option<CFRetained<CGImage>> {
+    let mut px: Vec<u32> = (0..GRAD_W * GRAD_H)
+        .map(|i| gradient_px(stops, i % GRAD_W, i / GRAD_W))
+        .collect();
+    // SAFETY: framework constant, only read.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::NoneSkipFirst.0;
+    // SAFETY: the buffer is w * h * 4 bytes and outlives the context; the image copies it.
+    let ctx = unsafe {
+        CGBitmapContextCreate(
+            px.as_mut_ptr().cast(),
+            GRAD_W,
+            GRAD_H,
+            8,
+            GRAD_W * 4,
+            Some(&space),
+            info,
+        )
     }?;
     CGBitmapContextCreateImage(Some(&ctx))
 }
@@ -379,6 +456,7 @@ fn builtin_px(style: BackgroundStyle, p: Palette, x: usize, y: usize, w: usize, 
                 p.bg
             }
         }
+        BackgroundStyle::Gradient => p.bg,
         BackgroundStyle::Slate => {
             grain(lerp(p.bg, 0x5E6E8A, if p.dark { 0.42 } else { 0.30 }), 0.06)
         }

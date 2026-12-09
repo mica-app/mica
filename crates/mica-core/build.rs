@@ -190,7 +190,7 @@ fn main() {
         let base = if dark { "cinema" } else { "classic" };
         let _ = writeln!(
             out,
-            "    Theme {{ id: \"b16-{id}\", name: {:?}, group: {group:?}, author: {:?}, dark: {dark}, bg: 0x{bg:06X}, ink: 0x{ink:06X}, mute: 0x{mute:06X}, line: 0x{line:06X}, soft: 0x{soft:06X}, hov: 0x{hov:06X}, acc: 0x{acc:06X}, on_acc: 0x{on_acc:06X}, base: {base:?}, accent: {accent:?}, background: \"\", dim: 30, card: \"medium\", radius: 12, density: \"regular\", cursor: \"system\" }},",
+            "    Theme {{ id: \"b16-{id}\", name: {:?}, group: {group:?}, author: {:?}, dark: {dark}, bg: 0x{bg:06X}, ink: 0x{ink:06X}, mute: 0x{mute:06X}, line: 0x{line:06X}, soft: 0x{soft:06X}, hov: 0x{hov:06X}, acc: 0x{acc:06X}, on_acc: 0x{on_acc:06X}, base: {base:?}, accent: {accent:?}, background: \"\", dim: 30, card: \"medium\", radius: 12, density: \"regular\", cursor: \"system\", grad: [0; 3] }},",
             s.name, s.author
         );
     }

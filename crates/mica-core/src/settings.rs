@@ -336,7 +336,8 @@ choice!(BackgroundStyle {
     Grid,
     Lines,
     Linen,
-    Stars
+    Stars,
+    Gradient
 });
 choice!(BackgroundBlur { Off, Light, Strong });
 choice!(ClickAction { Page, Play, Queue });

@@ -142,6 +142,15 @@ fn current_id() -> String {
     themes::current(crate::state::settings()).map_or(String::new(), |t| t.id.to_owned())
 }
 
+/// `MICA_TEST_GALLERY=text` starts the gallery filtered, for hidden screenshot runs.
+fn test_query() -> String {
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    if let Ok(q) = std::env::var("MICA_TEST_GALLERY") {
+        return q;
+    }
+    String::new()
+}
+
 fn new_grid(mtm: MainThreadMarker, cw: f64, sh: f64, full: bool) -> Retained<Grid> {
     let this = Grid::alloc(mtm).set_ivars(Ivars {
         cw,
@@ -153,7 +162,7 @@ fn new_grid(mtm: MainThreadMarker, cw: f64, sh: f64, full: bool) -> Retained<Gri
         live: RefCell::new(HashMap::new()),
         pool: RefCell::new(Vec::new()),
         focus: Cell::new(0),
-        query: RefCell::new(String::new()),
+        query: RefCell::new(test_query()),
         cols: Cell::new(1),
         observer: RefCell::new(None),
     });
@@ -513,6 +522,17 @@ impl Grid {
             && let Some(l) = sw.layer()
         {
             l.setBackgroundColor(Some(&color(t.bg).CGColor()));
+            // SAFETY: a CGImage (or none) is valid layer contents.
+            unsafe {
+                l.setContents(
+                    (t.grad != [0; 3])
+                        .then(|| crate::background::gradient_image(t.grad))
+                        .flatten()
+                        .as_deref()
+                        .map(|i| &*(i as *const _ as *const objc2::runtime::AnyObject)),
+                );
+                l.setMagnificationFilter(objc2_quartz_core::kCAFilterLinear);
+            }
             l.setBorderColor(Some(&color(if on { t.acc } else { t.line }).CGColor()));
             l.setBorderWidth(if on { 2.0 } else { 1.0 });
             // SAFETY: read-only access to the layer tree on the main thread.
