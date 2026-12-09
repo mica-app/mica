@@ -150,6 +150,19 @@ struct Session {
     ended_handled: bool,
 }
 
+thread_local! {
+    /// Videos played in the current autoplay chain; a manual open starts a new chain.
+    static CHAIN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static AUTOPLAYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The next video to autoplay, unless it was already played in this chain (Up next of
+/// two videos can point at each other).
+fn pick_autoplay(next: Option<&str>, chain: &[String]) -> Option<String> {
+    next.filter(|n| !chain.iter().any(|c| c == n))
+        .map(str::to_owned)
+}
+
 thread_local!(static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) });
 
 fn with<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
@@ -160,6 +173,10 @@ fn with<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
 /// `next` is the first Up next video, for autoplay.
 pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Retained<VideoHost> {
     stop();
+    if !AUTOPLAYED.replace(false) {
+        CHAIN.with_borrow_mut(Vec::clear);
+    }
+    CHAIN.with_borrow_mut(|c| c.push(id.to_owned()));
     // SAFETY: `init` on a freshly allocated view.
     let host: Retained<VideoHost> = unsafe { msg_send![VideoHost::alloc(mtm), init] };
     host.setWantsLayer(true);
@@ -241,6 +258,14 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     else {
         return Ok(());
     };
+    with(|s| {
+        if let Some(n) = s.notice.take() {
+            n.line.removeFromSuperview();
+            for b in n.buttons {
+                b.removeFromSuperview();
+            }
+        }
+    });
     let raw = raw.ok_or(YtError::NoPlayableFormat)?;
     let master = player::prepare(&raw, height)?;
     let start = at.unwrap_or_else(|| {
@@ -390,10 +415,11 @@ fn install_runtime(mtm: MainThreadMarker) {
         })
     });
     // SAFETY: the block only touches main-thread state; the token is removed in `stop`.
+    let host_window = with(|s| s.host.window()).flatten();
     let obs = unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
             Some(NSWindowDidMiniaturizeNotification),
-            None,
+            host_window.as_deref().map(|w| w as &AnyObject),
             Some(&NSOperationQueue::mainQueue()),
             &hide,
         )
@@ -415,11 +441,13 @@ fn on_key(ev: &NSEvent) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
-    let typing = ev
-        .window(mtm)
+    let win = ev.window(mtm);
+    let ours = with(|s| s.host.window() == win && s.player.is_some()).unwrap_or(false);
+    // Focused buttons, sliders and text fields keep their own keys.
+    let focused = win
         .and_then(|w| w.firstResponder())
-        .is_some_and(|r| r.isKindOfClass(NSText::class()));
-    if busy || typing || with(|s| s.player.is_none()).unwrap_or(true) {
+        .is_some_and(|r| r.isKindOfClass(NSText::class()) || r.isKindOfClass(NSControl::class()));
+    if busy || focused || !ours {
         return false;
     }
     match ev.keyCode() {
@@ -451,12 +479,17 @@ fn seek_by(d: f64) {
 }
 
 fn on_seek_slider(v: f64) {
-    let up = NSApplication::sharedApplication(MainThreadMarker::new().expect("main thread"))
-        .currentEvent()
-        .is_none_or(|e| e.r#type() == NSEventType::LeftMouseUp);
+    let dragging = MainThreadMarker::new()
+        .and_then(|m| NSApplication::sharedApplication(m).currentEvent())
+        .is_some_and(|e| {
+            matches!(
+                e.r#type(),
+                NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
+            )
+        });
     with(|s| {
-        s.dragging = !up;
-        if up && let Some(p) = &s.player {
+        s.dragging = dragging;
+        if !dragging && let Some(p) = &s.player {
             p.seek_to(v * p.duration());
         }
     });
@@ -604,7 +637,7 @@ fn tick() {
     with(|s| {
         s.ticks += 1;
         // The page and comments leave freed heap behind; give it back once they are in.
-        if matches!(s.ticks, 8 | 24 | 60) {
+        if s.ticks == 8 || s.ticks.is_multiple_of(10) {
             crate::release_free_memory_soon();
         }
         let Some(p) = &s.player else { return };
@@ -619,7 +652,7 @@ fn tick() {
         if p.ended() && !s.ended_handled {
             s.ended_handled = true;
             save = Some((s.id.clone(), dur, dur));
-            autoplay = s.next.clone();
+            autoplay = CHAIN.with_borrow(|c| pick_autoplay(s.next.as_deref(), c));
         }
     });
     if let Some((id, pos, dur)) = save
@@ -629,6 +662,7 @@ fn tick() {
         state::write(move |s| s.save_progress(&id, pos, dur));
     }
     if let Some(next) = autoplay.filter(|_| state::get::<Autoplay>()) {
+        AUTOPLAYED.set(true);
         crate::with_app(|d| d.navigate(Route::Watch(next)));
     }
 }
@@ -722,6 +756,13 @@ pub(crate) fn stop() {
     }
     drop(s.player.take());
     s.host.removeFromSuperview();
+    // Segment buffers freed by the player leave dirty pages; hand them back now and
+    // again once the next screen has loaded.
+    crate::release_free_memory_soon();
+    crate::runtime().spawn(async {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        crate::release_free_memory_soon();
+    });
 }
 
 /// Playback gate runs: `MICA_PLAY_LOG=1` prints position, buffer and stalls once a
@@ -765,6 +806,14 @@ fn test_hooks() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autoplay_skips_videos_already_in_the_chain() {
+        let chain = vec!["a".to_owned(), "b".to_owned()];
+        assert_eq!(pick_autoplay(Some("a"), &chain), None);
+        assert_eq!(pick_autoplay(Some("c"), &chain).as_deref(), Some("c"));
+        assert_eq!(pick_autoplay(None, &chain), None);
+    }
 
     #[test]
     fn errors_map_to_the_plan_table() {
