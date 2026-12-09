@@ -143,6 +143,21 @@ pub(crate) fn confirm_clear_history(mtm: objc2::MainThreadMarker) -> bool {
 
 impl Delegate {
     /// Title row for History and Subscriptions: Title 2 and the screen's buttons.
+    /// The Subscriptions header: the title and the import button.
+    pub(crate) fn subscriptions_head(&self) {
+        let import = pill_button(
+            self.mtm(),
+            "Import subscriptions",
+            self.target(),
+            sel!(importSubscriptions:),
+            false,
+        );
+        import.setToolTip(Some(&NSString::from_str(
+            "From a Google Takeout subscriptions.csv or an OPML file",
+        )));
+        self.fill_page_head("Subscriptions", &[import]);
+    }
+
     fn fill_page_head(&self, title: &str, buttons: &[Retained<NSButton>]) {
         let mtm = self.mtm();
         let head = self.views().head.clone();
@@ -170,17 +185,7 @@ impl Delegate {
             ),
             "Playlists" => self.load_playlists(),
             "Subscriptions" => {
-                let import = pill_button(
-                    self.mtm(),
-                    "Import subscriptions",
-                    self.target(),
-                    sel!(importSubscriptions:),
-                    false,
-                );
-                import.setToolTip(Some(&NSString::from_str(
-                    "From a Google Takeout subscriptions.csv or an OPML file",
-                )));
-                self.fill_page_head("Subscriptions", &[import]);
+                self.subscriptions_head();
                 self.load_subscriptions()
             }
             "Shorts" => {
