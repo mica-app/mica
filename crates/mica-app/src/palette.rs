@@ -247,7 +247,15 @@ fn https(u: &str) -> String {
 /// The image a row shows, and the pixels to decode it at (twice its size in points).
 fn thumb_for(kind: &Kind) -> Option<(String, i32)> {
     match kind {
-        Kind::Video(v) => images::thumb_url(&v.id).map(|u| (u, 72)),
+        // Prefer the URL YouTube gave us: live streams and some uploads have no
+        // `mqdefault.jpg`, which left the Top hit row blank.
+        Kind::Video(v) => v
+            .thumb_url
+            .as_deref()
+            .map(https)
+            .filter(|u| u.starts_with("https://i.ytimg.com/"))
+            .or_else(|| images::thumb_url(&v.id))
+            .map(|u| (u, 72)),
         Kind::Channel(c) => c
             .avatar_url
             .as_deref()
