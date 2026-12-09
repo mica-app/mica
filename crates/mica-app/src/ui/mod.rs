@@ -1752,6 +1752,16 @@ impl Delegate {
     // ---- Router ----
 
     /// Go to `route`, remembering where we were (back) and clearing forward.
+    /// Navigate with the main window raised first (the caller may be Settings or the ⌘K bar).
+    pub(crate) fn navigate_front(&self, route: Route) {
+        if let Some(w) = self.ivars().window.get()
+            && std::env::var_os("MICA_TEST_WINDOW").is_none()
+        {
+            w.makeKeyAndOrderFront(None);
+        }
+        self.navigate(route);
+    }
+
     pub(crate) fn navigate(&self, route: Route) {
         let y = self.scroll_y();
         let prev = self.ivars().route.replace(route.clone());

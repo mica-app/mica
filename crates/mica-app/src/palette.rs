@@ -62,6 +62,17 @@ fn fill(v: &NSView, c: Option<(u32, f64)>) {
     }
 }
 
+/// `f` scaled about its centre.
+fn scaled(f: NSRect, k: f64) -> NSRect {
+    let (w, h) = (f.size.width * k, f.size.height * k);
+    rect(
+        f.origin.x + (f.size.width - w) / 2.0,
+        f.origin.y + (f.size.height - h) / 2.0,
+        w,
+        h,
+    )
+}
+
 fn text_width(t: &NSTextField) -> f64 {
     t.fittingSize().width.ceil() + 2.0
 }
@@ -751,7 +762,11 @@ impl Palette {
         let test = std::env::var_os("MICA_TEST_WINDOW").is_some();
         let motion =
             !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() && !test;
+        let full = panel.frame();
         panel.setAlphaValue(if motion { 0.0 } else { 1.0 });
+        if motion {
+            panel.setFrame_display(scaled(full, 0.98), false);
+        }
         if test {
             panel.setLevel(-2147483623 - 1);
             panel.orderBack(None);
@@ -764,6 +779,7 @@ impl Palette {
             NSAnimationContext::beginGrouping();
             NSAnimationContext::currentContext().setDuration(0.12);
             panel.animator().setAlphaValue(1.0);
+            panel.animator().setFrame_display(full, true);
             NSAnimationContext::endGrouping();
         }
         self.load_library();
@@ -1588,7 +1604,30 @@ impl Palette {
             a.view.removeFromSuperview();
         }
         if let Some(p) = self.ivars().panel.get() {
-            p.orderOut(None);
+            let motion = !crate::launch::reduce_motion_enabled()
+                && std::env::var_os("MICA_TEST_WINDOW").is_none();
+            if motion {
+                let f = p.frame();
+                NSAnimationContext::beginGrouping();
+                NSAnimationContext::currentContext().setDuration(0.12);
+                p.animator().setAlphaValue(0.0);
+                p.animator().setFrame_display(scaled(f, 0.98), true);
+                NSAnimationContext::endGrouping();
+                crate::runtime().spawn(async {
+                    tokio::time::sleep(Duration::from_millis(130)).await;
+                    crate::on_main(|_| {
+                        with_palette(|p| {
+                            if !p.ivars().visible.get()
+                                && let Some(w) = p.ivars().panel.get()
+                            {
+                                w.orderOut(None);
+                            }
+                        })
+                    });
+                });
+            } else {
+                p.orderOut(None);
+            }
         }
         self.ivars().epoch.set(self.ivars().epoch.get() + 1);
         for (_, s) in self.ivars().thumbs.borrow_mut().drain() {
@@ -1597,30 +1636,15 @@ impl Palette {
         self.ivars().inflight.borrow_mut().clear();
         *self.ivars().online.borrow_mut() = Online::default();
         self.ivars().rows.borrow_mut().clear();
-        for c in self.ivars().cells.borrow_mut().drain(..) {
+        for c in self.ivars().cells.borrow().iter() {
             c.reset();
-            c.view.removeFromSuperview();
+            c.view.setHidden(true);
         }
         let owner = self.ivars().owner.borrow_mut().take();
         let previous = self.ivars().previous.borrow_mut().take();
         if let (Some(w), Some(r)) = (owner, previous) {
             w.makeFirstResponder(Some(&r));
         }
-        // Nothing of the bar stays in memory while it is closed: the panel and its views
-        // are dropped (after this call returns) and built again on the next open.
-        dispatch2::DispatchQueue::main().exec_async(|| {
-            guard(|| {
-                CURRENT.with(|c| {
-                    let mut c = c.borrow_mut();
-                    if c.as_ref().is_some_and(|p| !p.ivars().visible.get()) {
-                        if let Some(panel) = c.as_ref().and_then(|p| p.ivars().panel.get()) {
-                            panel.setDelegate(None);
-                        }
-                        *c = None;
-                    }
-                })
-            })
-        });
         crate::release_free_memory_soon();
     }
 }
@@ -1648,19 +1672,25 @@ fn open(mtm: MainThreadMarker, kind: &Kind) {
                 crate::settings::show(mtm, Some(s.pane), Some(s.id));
             }
         }
-        Kind::Shortcut(_) => crate::settings::show(mtm, Some(Pane::Shortcuts), None),
+        Kind::Shortcut(id) => {
+            let row = mica_core::commands::COMMANDS
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.id);
+            crate::settings::show(mtm, Some(Pane::Shortcuts), row);
+        }
         Kind::Theme(id) => crate::gallery::apply(id),
         Kind::Video(v) if data::valid_video_id(&v.id) => {
             let id = v.id.clone();
-            crate::with_app(|d| d.navigate(Route::Watch(id)));
+            crate::with_app(|d| d.navigate_front(Route::Watch(id)));
         }
         Kind::Channel(c) if data::valid_channel_id(&c.id) => {
             let id = c.id.clone();
-            crate::with_app(|d| d.navigate(Route::Channel(id)));
+            crate::with_app(|d| d.navigate_front(Route::Channel(id)));
         }
         Kind::Playlist(id) => {
             let id = id.clone();
-            crate::with_app(|d| d.navigate(Route::Playlist(id)));
+            crate::with_app(|d| d.navigate_front(Route::Playlist(id)));
         }
         Kind::Video(_) | Kind::Channel(_) => {}
     }

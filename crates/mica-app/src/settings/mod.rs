@@ -840,6 +840,10 @@ impl Controller {
         card.setFrame(rect(x, y, w, COMMANDS.len() as f64 * ROW));
         for (i, c) in COMMANDS.iter().enumerate() {
             let top = i as f64 * ROW;
+            let strip = flip(mtm, None, 8.0);
+            strip.setFrame(rect(0.0, top, w, ROW));
+            card.addSubview(&strip);
+            self.ivars().rows.borrow_mut().insert(c.id, strip);
             let t = label(mtm, c.title, 14.0, false, p.ink);
             t.setFrame(rect(16.0, top + 9.0, w * 0.34, 26.0));
             let waiting = self.ivars().capturing.get() == Some(i);
