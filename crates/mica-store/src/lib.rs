@@ -134,6 +134,9 @@ fn connect(path: &Path) -> Result<Connection> {
     c.pragma_update(None, "journal_mode", "WAL")?;
     c.pragma_update(None, "foreign_keys", "ON")?;
     c.pragma_update(None, "synchronous", "NORMAL")?;
+    // About 1 MB of page cache per connection instead of SQLite's 2 MB, and no mapped file.
+    c.pragma_update(None, "cache_size", -1024)?;
+    c.pragma_update(None, "mmap_size", 0)?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(c)
 }
