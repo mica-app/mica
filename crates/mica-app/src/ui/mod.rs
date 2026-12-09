@@ -116,6 +116,44 @@ fn side_hidden(name: &str) -> bool {
     }
 }
 
+/// The destination a sidebar setting key (`shorts`, `watch_later`, ...) stands for.
+pub(crate) fn sidebar_name(key: &str) -> Option<&'static str> {
+    mica_core::sidebar::GROUPS
+        .iter()
+        .flat_map(|g| g.iter().copied())
+        .find(|n| n.to_lowercase().replace(' ', "_") == key)
+}
+
+pub(crate) fn sidebar_pinned(name: &str) -> bool {
+    use mica_core::settings as s;
+    match name {
+        "Shorts" => state::get::<s::SidebarPinShorts>(),
+        "Subscriptions" => state::get::<s::SidebarPinSubscriptions>(),
+        "History" => state::get::<s::SidebarPinHistory>(),
+        "Playlists" => state::get::<s::SidebarPinPlaylists>(),
+        "Watch later" => state::get::<s::SidebarPinWatchLater>(),
+        "Downloads" => state::get::<s::SidebarPinDownloads>(),
+        _ => false,
+    }
+}
+
+/// `SIDE` indices in the order the sidebar shows them: movable items keep their group's
+/// slots but take the saved order and pins.
+fn side_order() -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..SIDE.len()).collect();
+    let order = state::get::<mica_core::settings::SidebarOrder>();
+    for group in mica_core::sidebar::GROUPS {
+        let slots: Vec<usize> = group.iter().filter_map(|n| side_index(n)).collect();
+        let shown = mica_core::sidebar::arrange(group, &order, sidebar_pinned);
+        for (slot, name) in slots.iter().zip(shown) {
+            if let Some(k) = side_index(name) {
+                idx[*slot] = k;
+            }
+        }
+    }
+    idx
+}
+
 fn side_index(name: &str) -> Option<usize> {
     SIDE.iter()
         .position(|e| matches!(e, Side::Item(n, ..) if *n == name))
@@ -938,7 +976,12 @@ impl Delegate {
             "history_retention" => self.prune_history(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
-            k if k.starts_with("sidebar_show_") => self.relayout(),
+            k if k.starts_with("sidebar_show_")
+                || k.starts_with("sidebar_pin_")
+                || k == "sidebar_order" =>
+            {
+                self.relayout()
+            }
             "show_avatar" | "show_views" | "show_age" | "show_duration" | "thumb_radius"
             | "title_lines" => {
                 self.views().grid.reloadData();
@@ -1454,7 +1497,7 @@ impl Delegate {
 
         // Sidebar.
         let mut y = 4.0;
-        for (row, entry) in v.side.iter().zip(SIDE) {
+        for (row, entry) in side_order().into_iter().map(|k| (&v.side[k], SIDE[k])) {
             let subs = row.subviews();
             let sub = |k: usize| subs.iter().nth(k);
             match entry {

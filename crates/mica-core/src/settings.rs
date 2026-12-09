@@ -425,6 +425,14 @@ settings! {
     // Sidebar.
     SidebarBadges: bool = "sidebar_badges", true;
     SidebarMoreCount: u8 = "sidebar_more_count", 6, 3..=12;
+    /// Order of the movable sidebar items (see `sidebar`).
+    SidebarOrder: String = "sidebar_order", String::new();
+    SidebarPinShorts: bool = "sidebar_pin_shorts", false;
+    SidebarPinSubscriptions: bool = "sidebar_pin_subscriptions", false;
+    SidebarPinHistory: bool = "sidebar_pin_history", false;
+    SidebarPinPlaylists: bool = "sidebar_pin_playlists", false;
+    SidebarPinWatchLater: bool = "sidebar_pin_watch_later", false;
+    SidebarPinDownloads: bool = "sidebar_pin_downloads", false;
     SidebarShowShorts: bool = "sidebar_show_shorts", true;
     SidebarShowSubscriptions: bool = "sidebar_show_subscriptions", true;
     SidebarShowHistory: bool = "sidebar_show_history", true;

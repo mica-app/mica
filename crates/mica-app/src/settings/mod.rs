@@ -977,6 +977,9 @@ impl Controller {
             "replay_intro" => crate::startup::replay_intro(mtm),
             "export_everything" => export(mtm),
             "export_look" => export_look(mtm),
+            id if id.starts_with("sidebar_up_") || id.starts_with("sidebar_down_") => {
+                move_sidebar(id);
+            }
             "background_choose" => choose_picture(mtm),
             "import_look" => {
                 import_look(mtm);
@@ -1142,4 +1145,24 @@ pub(crate) fn export(mtm: MainThreadMarker) {
     if !done {
         eprintln!("mica: export failed");
     }
+}
+
+/// "Move up" / "Move down" on a sidebar row: `sidebar_up_<key>` or `sidebar_down_<key>`.
+fn move_sidebar(id: &str) {
+    use mica_core::settings::SidebarOrder;
+    let (delta, key) = match id.strip_prefix("sidebar_up_") {
+        Some(k) => (-1, k),
+        None => (1, id.trim_start_matches("sidebar_down_")),
+    };
+    let Some(name) = crate::ui::sidebar_name(key) else {
+        return;
+    };
+    let s = crate::state::settings();
+    let order = mica_core::sidebar::moved(
+        &s.get::<SidebarOrder>(),
+        name,
+        delta,
+        crate::ui::sidebar_pinned,
+    );
+    s.set::<SidebarOrder>(order);
 }
