@@ -1226,6 +1226,7 @@ impl Delegate {
         if let Some(l) = pill.layer() {
             l.setBorderWidth(1.0);
             l.setBorderColor(Some(&color(pal().line).CGColor()));
+            l.setMasksToBounds(true);
         }
         let field = NSTextField::new(mtm);
         field.setBordered(false);
@@ -1520,10 +1521,13 @@ impl Delegate {
         let pw = (w - 2.0 * (lx + 170.0)).clamp(200.0, 620.0);
         let px = (w - pw) / 2.0;
         v.pill.setFrame(rect(px, 8.0, pw, 40.0));
-        v.field.setFrame(rect(16.0, 11.0, pw - 64.0 - 24.0, 18.0));
-        v.go.setFrame(rect(pw - 64.0, 0.0, 64.0, 40.0));
+        v.field.setFrame(rect(16.0, 11.0, pw - 54.0 - 24.0, 18.0));
+        v.go.setFrame(rect(pw - 54.0, 0.0, 54.0, 40.0));
+        if let Some(i) = v.go.subviews().iter().next() {
+            i.setFrameOrigin(NSPoint::new(17.0, 10.0));
+        }
         if let Some(d) = v.pill.subviews().iter().nth(2) {
-            d.setFrame(rect(pw - 65.0, 0.0, 1.0, 40.0));
+            d.setFrame(rect(pw - 55.0, 0.0, 1.0, 40.0));
         }
         let rows = v.suggest.subviews().count() as f64;
         v.suggest
