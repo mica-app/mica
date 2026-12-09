@@ -1,21 +1,21 @@
-//! Custom backgrounds (Appearance > Background). One CALayer under the content holds a
-//! single screen-sized image: the user's picture decoded once at window pixels (cap
-//! 2560 x 1600), dimmed and blurred once, or one of four backgrounds drawn in code. The
-//! source is dropped after rendering. It re-renders only after a resize has settled.
-//! With Background set to None nothing exists: no layer, no image.
+//! Custom backgrounds (Appearance > Background). One CALayer under the content: the
+//! user's picture decoded once at window points (1x, a quarter of that when blurred, so
+//! at most about 5 MB at 1440 x 900), dimmed once, or a built-in drawn as a 256 px tile
+//! (a 64 x 40 gradient for Blend) that the layer tiles or stretches. No CoreImage. It
+//! re-renders only after a resize has settled. With Background set to None nothing
+//! exists: no layer, no image.
 
 use std::cell::{Cell, RefCell};
-use std::ptr::NonNull;
 use std::time::Duration;
 
 use mica_core::settings::{
     Background, BackgroundBlur, BackgroundBlurAmount, BackgroundBuiltin, BackgroundDim,
     BackgroundKind, BackgroundPicture, BackgroundStyle,
 };
+use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, msg_send};
-use objc2_app_kit::{NSColor, NSView};
+use objc2_app_kit::{NSColor, NSImage, NSView};
 use objc2_core_foundation::{
     CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGRect, CGSize,
 };
@@ -23,7 +23,7 @@ use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage,
     CGImageAlphaInfo, CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSNumber, NSString};
+use objc2_foundation::NSSize;
 use objc2_image_io::{
     CGImageSource, kCGImageSourceCreateThumbnailFromImageAlways,
     kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceShouldCache,
@@ -34,11 +34,7 @@ use objc2_quartz_core::CALayer;
 use crate::state;
 use crate::theme::{Palette, color_a, pal};
 
-#[link(name = "CoreImage", kind = "framework")]
-unsafe extern "C" {}
-
-const MAX_W: f64 = 2560.0;
-const MAX_H: f64 = 1600.0;
+const TILE: usize = 256;
 /// Opacity of the panels that sit over a background, so text keeps its contrast.
 const PANEL_ALPHA: f64 = 0.72;
 
@@ -51,6 +47,7 @@ pub struct Key {
     dim: u8,
     blur: BackgroundBlur,
     pal: Palette,
+    scale: u8,
     w: usize,
     h: usize,
 }
@@ -118,14 +115,13 @@ pub fn sync(root: &NSView) {
     };
     let size = root.bounds().size;
     let scale = root.window().map_or(2.0, |w| w.backingScaleFactor());
-    let k = (MAX_W / (size.width * scale))
-        .min(MAX_H / (size.height * scale))
-        .min(1.0);
-    let (w, h) = (
-        (size.width * scale * k).round() as usize,
-        (size.height * scale * k).round() as usize,
-    );
-    if w < 2 || h < 2 {
+    let builtin = state::get::<Background>() == BackgroundKind::Builtin;
+    let (w, h) = if builtin {
+        (0, 0)
+    } else {
+        (size.width.round() as usize, size.height.round() as usize)
+    };
+    if !builtin && (w < 2 || h < 2) {
         return;
     }
     let key = Key {
@@ -135,6 +131,7 @@ pub fn sync(root: &NSView) {
         dim: state::get::<BackgroundDim>(),
         blur: state::get::<BackgroundBlurAmount>(),
         pal: pal(),
+        scale: scale.round() as u8,
         w,
         h,
     };
@@ -152,8 +149,7 @@ pub fn sync(root: &NSView) {
         if let Some(l) = &s.layer {
             l.setFrame(CGRect::new(CGPoint::ZERO, size));
             if s.key.as_ref() == Some(&key) {
-                // SAFETY: a CGImage is valid layer contents.
-                unsafe { l.setContents(contents(s.image.as_ref())) };
+                show(l, &key, s.image.as_ref());
             }
         }
         let need = s.key.as_ref() != Some(&key) && s.pending.as_ref() != Some(&key);
@@ -170,6 +166,24 @@ pub fn sync(root: &NSView) {
     }
 }
 
+/// Tiled built-ins become a pattern colour; pictures and Blend are stretched contents.
+fn show(l: &CALayer, k: &Key, img: Option<&CFRetained<CGImage>>) {
+    let tiled = k.kind == BackgroundKind::Builtin && k.style != BackgroundStyle::Blend;
+    l.setBackgroundColor(None);
+    // SAFETY: a CGImage is valid layer contents.
+    unsafe { l.setContents(None) };
+    let Some(img) = img else { return };
+    if tiled {
+        let px = CGImage::width(Some(img)) as f64;
+        let side = px / f64::from(k.scale.max(1));
+        let ns = NSImage::initWithCGImage_size(NSImage::alloc(), img, NSSize::new(side, side));
+        l.setBackgroundColor(Some(&NSColor::colorWithPatternImage(&ns).CGColor()));
+    } else {
+        // SAFETY: a CGImage is valid layer contents.
+        unsafe { l.setContents(contents(Some(img))) };
+    }
+}
+
 /// A finished render arrives on the main thread.
 pub fn apply(key: Key, img: Option<CFRetained<CGImage>>) {
     STATE.with(|s| {
@@ -179,8 +193,7 @@ pub fn apply(key: Key, img: Option<CFRetained<CGImage>>) {
         }
         s.pending = None;
         if let Some(l) = &s.layer {
-            // SAFETY: a CGImage is valid layer contents.
-            unsafe { l.setContents(contents(img.as_ref())) };
+            show(l, &key, img.as_ref());
         }
         s.image = img;
         s.key = Some(key);
@@ -225,13 +238,26 @@ fn noise(x: usize, y: usize) -> u32 {
 }
 
 fn render(k: &Key) -> Option<CFRetained<CGImage>> {
-    let (w, h) = (k.w, k.h);
+    let builtin = k.kind == BackgroundKind::Builtin;
+    let blurred = !builtin && k.blur != BackgroundBlur::Off;
+    let (w, h) = match (builtin, k.style) {
+        (true, BackgroundStyle::Blend) => (64, 40),
+        (true, _) => (TILE, TILE),
+        (false, _) if blurred => ((k.w / 4).max(2), (k.h / 4).max(2)),
+        _ => (k.w, k.h),
+    };
     let mut px = vec![0xFF00_0000u32; w * h];
     // SAFETY: framework constant, only read.
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
     let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::NoneSkipFirst.0;
     let p = k.pal;
-    if k.kind == BackgroundKind::Picture {
+    if builtin {
+        for y in 0..h {
+            for x in 0..w {
+                px[y * w + x] = builtin_px(k.style, p, x, y, w, h);
+            }
+        }
+    } else {
         // The context draws into `px` and is gone before `px` is read again.
         // SAFETY: the buffer is w * h * 4 bytes and outlives the context.
         let ctx = unsafe {
@@ -239,13 +265,6 @@ fn render(k: &Key) -> Option<CFRetained<CGImage>> {
         }?;
         if !draw_picture(&ctx, &k.path, w, h) {
             return None;
-        }
-        drop(ctx);
-    } else {
-        for y in 0..h {
-            for x in 0..w {
-                px[y * w + x] = builtin(k.style, p, x, y, w, h);
-            }
         }
     }
     if k.dim > 0 {
@@ -255,22 +274,54 @@ fn render(k: &Key) -> Option<CFRetained<CGImage>> {
             *v = 0xFF00_0000 | lerp(*v & 0xFF_FFFF, to, t);
         }
     }
+    if blurred {
+        let r = match k.blur {
+            BackgroundBlur::Strong => 7,
+            _ => 2,
+        };
+        box_blur(&mut px, w, h, r);
+    }
     // SAFETY: as above; the image copies the pixels, so `px` can be freed after.
     let ctx = unsafe {
         CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), info)
     }?;
-    let img = CGBitmapContextCreateImage(Some(&ctx))?;
-    drop(ctx);
-    drop(px);
-    let radius = match (k.kind, k.blur) {
-        (BackgroundKind::Picture, BackgroundBlur::Light) => 8.0,
-        (BackgroundKind::Picture, BackgroundBlur::Strong) => 28.0,
-        _ => return Some(img),
-    };
-    Some(blur(&img, radius, w, h).unwrap_or(img))
+    CGBitmapContextCreateImage(Some(&ctx))
 }
 
-fn builtin(style: BackgroundStyle, p: Palette, x: usize, y: usize, w: usize, h: usize) -> u32 {
+/// Three box passes per axis (close to a Gaussian), edges clamped.
+fn box_blur(px: &mut [u32], w: usize, h: usize, r: usize) {
+    let mut tmp = vec![0u32; px.len()];
+    for _ in 0..3 {
+        blur_axis(px, &mut tmp, w, h, r, true);
+        blur_axis(&tmp, px, w, h, r, false);
+    }
+}
+
+fn blur_axis(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: usize, horizontal: bool) {
+    let (lines, len, step, stride) = if horizontal {
+        (h, w, 1, w)
+    } else {
+        (w, h, w, 1)
+    };
+    let n = (2 * r + 1) as u32;
+    for line in 0..lines {
+        let at = |i: isize| line * stride + i.clamp(0, len as isize - 1) as usize * step;
+        let mut sum = [0u32; 3];
+        for i in -(r as isize)..=(r as isize) {
+            let v = src[at(i)];
+            (0..3).for_each(|c| sum[c] += (v >> (8 * c)) & 0xFF);
+        }
+        for i in 0..len as isize {
+            dst[at(i)] = 0xFF00_0000 | (0..3).fold(0, |acc, c| acc | ((sum[c] / n) << (8 * c)));
+            let (out, inn) = (src[at(i - r as isize)], src[at(i + r as isize + 1)]);
+            (0..3).for_each(|c| {
+                sum[c] = sum[c] + ((inn >> (8 * c)) & 0xFF) - ((out >> (8 * c)) & 0xFF);
+            });
+        }
+    }
+}
+
+fn builtin_px(style: BackgroundStyle, p: Palette, x: usize, y: usize, w: usize, h: usize) -> u32 {
     let grain = |c: u32, amt: f32| {
         lerp(
             c,
@@ -285,14 +336,14 @@ fn builtin(style: BackgroundStyle, p: Palette, x: usize, y: usize, w: usize, h: 
             grain(lerp(p.bg, lerp(p.bg, p.acc, 0.14), t), 0.012)
         }
         BackgroundStyle::Dots => {
-            if x % 28 < 2 && y % 28 < 2 {
+            if x % 32 < 2 && y % 32 < 2 {
                 lerp(p.bg, p.mute, 0.3)
             } else {
                 p.bg
             }
         }
         BackgroundStyle::Slate => {
-            grain(lerp(p.bg, 0x5E6E8A, if p.dark { 0.22 } else { 0.16 }), 0.03)
+            grain(lerp(p.bg, 0x5E6E8A, if p.dark { 0.42 } else { 0.30 }), 0.06)
         }
     }
 }
@@ -341,24 +392,6 @@ fn draw_picture(ctx: &CGContext, path: &str, w: usize, h: usize) -> bool {
     true
 }
 
-/// One Gaussian blur through Core Image; the edges are clamped so they do not fade.
-fn blur(img: &CGImage, radius: f64, w: usize, h: usize) -> Option<CFRetained<CGImage>> {
-    // SAFETY: Core Image's documented API, called with the documented types.
-    unsafe {
-        let ci: Retained<AnyObject> = msg_send![class!(CIImage), imageWithCGImage: img];
-        let clamped: Retained<AnyObject> = msg_send![&*ci, imageByClampingToExtent];
-        let f: Retained<AnyObject> =
-            msg_send![class!(CIFilter), filterWithName: &*NSString::from_str("CIGaussianBlur")];
-        let _: () = msg_send![&*f, setValue: &*clamped, forKey: &*NSString::from_str("inputImage")];
-        let _: () = msg_send![&*f, setValue: &*NSNumber::new_f64(radius), forKey: &*NSString::from_str("inputRadius")];
-        let out: Retained<AnyObject> = msg_send![&*f, outputImage];
-        let cx: Retained<AnyObject> = msg_send![class!(CIContext), context];
-        let r = CGRect::new(CGPoint::ZERO, CGSize::new(w as f64, h as f64));
-        let raw: *mut CGImage = msg_send![&*cx, createCGImage: &*out, fromRect: r];
-        NonNull::new(raw).map(|p| CFRetained::from_raw(p))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,7 +409,7 @@ mod tests {
             BackgroundStyle::Dots,
             BackgroundStyle::Slate,
         ] {
-            let c = builtin(s, p, 3, 5, 100, 100);
+            let c = builtin_px(s, p, 3, 5, 100, 100);
             let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
             assert!(
                 r.abs_diff(0xF6) < 60 && g.abs_diff(0xF7) < 60 && b.abs_diff(0xF4) < 60,

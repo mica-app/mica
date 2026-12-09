@@ -1210,6 +1210,14 @@ impl Delegate {
         let side_scroll = NSScrollView::new(mtm);
         side_scroll.setDocumentView(Some(&side_doc));
         side_scroll.setDrawsBackground(false);
+        // The unified toolbar would otherwise inset the rail 16 pt and show the background as a bar.
+        side_scroll.setAutomaticallyAdjustsContentInsets(false);
+        side_scroll.setContentInsets(objc2_foundation::NSEdgeInsets {
+            top: 0.0,
+            left: 0.0,
+            bottom: 0.0,
+            right: 0.0,
+        });
         // No scroller: it would take 15 pt of the 72 pt rail; wheel and trackpad still scroll.
         side_scroll.setHasVerticalScroller(false);
 
