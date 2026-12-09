@@ -42,12 +42,14 @@ Mica 1.0 ships on **2027-01-19** for Apple Silicon Macs on macOS 14 or later, wi
 
 | Gate | Budget | How it is measured |
 | --- | --- | --- |
-| RAM idle | about 40 MB (raised from 35, owner 2026-12-06) | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
-| RAM playing 1080p, video's own frame rate (default quality; for 24–30 fps videos) | ≤ 100 MB (raised from 90, owner 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
-| RAM playing 1080p60 | ≤ 140 MB (owner delegated, 2026-12-07; was 100). Measured by the round 1 review: 118–138 MB in a bare player, of which the system decoder is 69–78 MB. Target lower after the optimisation items; revisit with AV1 numbers | Same method, app + decoder sampled at the same instant every 0.25 s |
+| RAM idle | about 45 MB (raised from 40 by the owner 2026-12-09, after sharp thumbnails and the customization features; was 35 before 2026-12-06) | Home open with the first screen of thumbnails loaded, 60 s after launch, no video loaded (never opened since launch), window 1440 × 900 on a Retina display |
+| RAM playing 1080p, video's own frame rate (default quality; for 24–30 fps videos) | ≤ 130 MB (raised from 100 by the owner 2026-12-09: measured 123–132 MB; was 90 before 2026-12-06) | App plus its newly spawned `VTDecoderXPCService`, peak over 60 s of real YouTube HLS, full-screen Retina window with Home in the back stack |
+| RAM playing 1080p60 | ≤ 180 MB (raised from 140 by the owner 2026-12-09: measured 163–175 MB; was 100 before 2026-12-07). Measured by the round 1 review: 118–138 MB in a bare player, of which the system decoder is 69–78 MB. Target lower after the optimisation items; revisit with AV1 numbers | Same method, app + decoder sampled at the same instant every 0.25 s |
 | Decoder health after stop | `VTDecoderXPCService` footprint ≤ 12 MB ten seconds after playback stops (launchd keeps the process; it need not exit) | `footprint` per decoder pid |
-| RAM playing 720p30 | ≤ 65 MB (raised from 45 by the owner, 2026-12-06: measured 51–53 MB) | Same method |
-| RAM audio only | ≤ 30 MB (raised from 25, owner 2026-12-06) | Same method (no decoder process should spawn) |
+| RAM playing 720p30 | ≤ 85 MB (raised from 65 by the owner 2026-12-09; was 45 before 2026-12-06) | Same method |
+| RAM audio only | ≤ 40 MB (raised from 30 by the owner 2026-12-09; was 25 before 2026-12-06) | Same method (no decoder process should spawn) |
+| RAM after leaving Watch | ≤ 55 MB within 10 s (owner 2026-12-09) | `footprint` 10 s after leaving Watch |
+| No climb while playing | At 10 min, within 10 MB of the 60 s reading (owner 2026-12-09) | Same method, one 10-minute video |
 | Download size | `.dmg` ≤ 15 MB | Bytes of the signed `.dmg` |
 | Cold start | < 0.5 s | Process start to first committed frame of Home with a warm database |
 | Contrast | ≥ 4.5 : 1 | `ink` and `mute` on `bg` and `soft`, all six palettes, from `design/tokens.json` |
