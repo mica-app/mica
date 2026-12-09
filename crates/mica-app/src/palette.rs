@@ -727,6 +727,8 @@ impl Palette {
     }
 
     fn show(&self, mtm: MainThreadMarker) {
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        let t0 = std::time::Instant::now();
         if self.ivars().panel.get().is_none() {
             self.build(mtm);
         }
@@ -782,6 +784,11 @@ impl Palette {
             panel.animator().setFrame_display(full, true);
             NSAnimationContext::endGrouping();
         }
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        println!(
+            "MICA_PALETTE_OPEN_MS={:.2}",
+            t0.elapsed().as_secs_f64() * 1e3
+        );
         self.load_library();
     }
 
@@ -894,7 +901,14 @@ impl Palette {
             }
         }
         self.ivars().selected.set(0);
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        let t0 = std::time::Instant::now();
         self.render(true);
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        println!(
+            "MICA_PALETTE_KEY_MS={:.2}",
+            t0.elapsed().as_secs_f64() * 1e3
+        );
         if !go {
             return;
         }
