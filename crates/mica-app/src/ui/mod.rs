@@ -24,6 +24,7 @@ use crate::theme::*;
 use crate::{data, guard, state};
 use mica_core::settings::{HistoryPaused, SearchHistoryPaused, SearchSuggestionsOnline};
 
+mod skeleton;
 mod thumbs;
 mod views;
 mod widgets;
@@ -902,12 +903,33 @@ impl Delegate {
     }
 
     fn on_setting(&self, key: &str) {
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        let t0 = std::time::Instant::now();
+        self.apply_setting(key);
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        {
+            let handler = t0.elapsed();
+            self.views().root.layoutSubtreeIfNeeded();
+            self.views().root.displayIfNeeded();
+            eprintln!(
+                "mica: timing setting={key} handler={:.1}ms painted={:.1}ms",
+                handler.as_secs_f64() * 1e3,
+                t0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+    }
+
+    fn apply_setting(&self, key: &str) {
         state::follow_settings();
         match key {
+            "region" => {
+                self.rebuild();
+                let r = self.ivars().route.borrow().clone();
+                self.show(r);
+            }
             "theme" | "appearance" | "accent" | "text_size" | "font" | "contrast_boost"
-            | "window_background" | "region" | "chips_bar" | "background"
-            | "background_builtin" | "background_picture" | "background_dim"
-            | "background_blur" | "*" => self.rebuild(),
+            | "window_background" | "chips_bar" | "background" | "background_builtin"
+            | "background_picture" | "background_dim" | "background_blur" | "*" => self.rebuild(),
             "history_retention" => self.prune_history(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
@@ -938,6 +960,12 @@ impl Delegate {
         let Some(window) = self.ivars().window.get() else {
             return;
         };
+        let old = self.views();
+        let (status, retry, y) = (
+            old.status.stringValue(),
+            old.retry.isHidden(),
+            old.scroll.contentView().bounds().origin.y,
+        );
         let v = Rc::new(self.build_views(self.mtm()));
         window.setBackgroundColor(Some(&color(pal().bg)));
         window.setContentView(Some(&v.root));
@@ -948,7 +976,38 @@ impl Delegate {
         self.style_chips();
         self.style_filters();
         let r = self.ivars().route.borrow().clone();
-        self.show(r);
+        if !self.keeps_data(&r) {
+            self.show(r);
+            return;
+        }
+        // Look settings only repaint: the items and cached images stay, no request is made.
+        let v = self.views();
+        v.chip_bar
+            .setHidden(!matches!(r, Route::Home) || !state::get::<mica_core::settings::ChipsBar>());
+        v.filters.setHidden(!matches!(r, Route::Search(_)));
+        if let Route::Search(q) = &r {
+            v.field.setStringValue(&NSString::from_str(q));
+        }
+        v.scroll.setHidden(false);
+        self.show_status(&status.to_string(), !retry);
+        self.style_nav();
+        self.relayout();
+        v.grid.reloadData();
+        self.ivars().pending_y.set(Some(y));
+        self.restore_scroll();
+    }
+
+    /// Screens that are only a grid of the loaded items, so a palette change can keep them.
+    fn keeps_data(&self, r: &Route) -> bool {
+        match r {
+            Route::Home | Route::Search(_) | Route::Playlist(_) => true,
+            Route::Page(i) => {
+                !crate::pages::has_head(*i)
+                    && matches!(SIDE[*i], Side::Item(n, ..)
+                        if n == "Trending" || data::TOPICS.iter().any(|t| t.0 == n))
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn target(&self) -> Option<&AnyObject> {
@@ -1342,6 +1401,7 @@ impl Delegate {
         }
         let sw = if collapsed { RAIL } else { SIDEBAR };
 
+        self.refresh_skeleton();
         // Top bar: controls start after the traffic lights.
         v.top.setFrame(rect(0.0, 0.0, w, TOP_BAR));
         let lx = 80.0;
@@ -2074,8 +2134,15 @@ impl Delegate {
 
     pub(crate) fn show_status(&self, text: &str, retry: bool) {
         let v = self.views();
+        // Grid loads show placeholder cards instead of a line of text.
+        let grid_load = text.starts_with("Loading") && text != "Loading video…";
+        if grid_load {
+            self.show_skeleton();
+        } else {
+            self.hide_skeleton();
+        }
         v.status.setStringValue(&NSString::from_str(text));
-        v.status.setHidden(text.is_empty());
+        v.status.setHidden(text.is_empty() || grid_load);
         v.retry.setHidden(!retry);
         if retry {
             announce(&v.status, text);
