@@ -46,8 +46,11 @@ fn main() {
 }
 
 fn root() -> PathBuf {
-    // xtask/ sits at the workspace root.
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    // xtask/ sits at the workspace root. Read the manifest dir at run time: with a shared
+    // CARGO_TARGET_DIR the xtask binary may have been built in another worktree.
+    let dir =
+        std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+    Path::new(&dir)
         .parent()
         .expect("xtask lives inside the workspace")
         .to_path_buf()
