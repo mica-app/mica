@@ -17,6 +17,8 @@ pub struct RssEntry {
     pub title: String,
     /// Unix seconds.
     pub published: i64,
+    /// The entry links to a `/shorts/` page.
+    pub is_short: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -214,6 +216,9 @@ pub fn parse(bytes: &[u8]) -> Result<RssFeed, YtError> {
                     return Err(YtError::TooDeep);
                 }
                 let name = tag_name(inner);
+                if name == "link" && path.contains(&"entry") && inner.contains("/shorts/") {
+                    cur.is_short = true;
+                }
                 if !selfclose {
                     path.push(name);
                 }
@@ -286,6 +291,7 @@ mod tests {
   <yt:videoId>dQw4w9WgXcQ</yt:videoId>
   <yt:channelId>UCabcdefghijklmnopqrstuv</yt:channelId>
   <title><![CDATA[First <one>]]></title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/dQw4w9WgXcQ"/>
   <published>2026-12-16T09:30:00+00:00</published>
   <media:group><media:title>First</media:title><media:community><media:statistics views="12"/></media:community></media:group>
  </entry>
@@ -304,6 +310,7 @@ mod tests {
         assert_eq!(f.channel_title, "Tom & Jerry é");
         assert_eq!(f.entries.len(), 2);
         assert_eq!(f.entries[0].title, "First <one>");
+        assert!(f.entries[0].is_short && !f.entries[1].is_short);
         assert_eq!(f.entries[0].published, 1_797_413_400);
         assert_eq!(f.entries[1].published, 1_797_413_400 - 86_400);
     }

@@ -117,7 +117,7 @@ pub(crate) fn upsert_video(c: &Connection, v: &VideoRow, now: i64) -> rusqlite::
     Ok(())
 }
 
-fn video_from(r: &rusqlite::Row, i: usize) -> rusqlite::Result<VideoRow> {
+pub(crate) fn video_from(r: &rusqlite::Row, i: usize) -> rusqlite::Result<VideoRow> {
     Ok(VideoRow {
         id: r.get(i)?,
         title: r.get(i + 1)?,
@@ -131,7 +131,7 @@ fn video_from(r: &rusqlite::Row, i: usize) -> rusqlite::Result<VideoRow> {
     })
 }
 
-const VIDEO_COLS: &str = "v.id, v.title, v.channel_id, v.channel_title, v.duration_s, v.views, \
+pub(crate) const VIDEO_COLS: &str = "v.id, v.title, v.channel_id, v.channel_title, v.duration_s, v.views, \
                           v.published_at, v.is_short, v.thumb_url";
 
 /// Largest page a list query returns; limits are clamped to `0..=MAX_PAGE`.
@@ -141,7 +141,7 @@ fn page(limit: i64) -> i64 {
     limit.clamp(0, MAX_PAGE)
 }
 
-fn collect<T>(it: impl Iterator<Item = rusqlite::Result<T>>) -> Result<Vec<T>> {
+pub(crate) fn collect<T>(it: impl Iterator<Item = rusqlite::Result<T>>) -> Result<Vec<T>> {
     Ok(it.collect::<rusqlite::Result<Vec<T>>>()?)
 }
 
@@ -399,6 +399,10 @@ impl Store {
                  WHERE deleted = 0 AND (?2 IS NULL OR id = ?2)",
                 params![now_ms(), id],
             )?;
+            if id.is_none() {
+                // Clearing all history also clears what was stored about it.
+                c.execute("DELETE FROM page_store", [])?;
+            }
             Ok(())
         })
     }

@@ -36,6 +36,39 @@ pub(crate) fn item_from_row(v: &VideoRow) -> VideoItem {
     }
 }
 
+/// A stored page's card back as an item, and the other way for storing.
+pub(crate) fn item_from_page(p: mica_store::PageItem) -> VideoItem {
+    VideoItem {
+        id: p.id,
+        title: p.title,
+        channel: p.channel,
+        channel_id: p.channel_id,
+        avatar: p.avatar,
+        length: p.length,
+        views: p.views,
+        published: p.published,
+        thumbnail: p.thumbnail,
+        live: p.live,
+        short: p.short,
+    }
+}
+
+pub(crate) fn page_from_item(v: &VideoItem) -> mica_store::PageItem {
+    mica_store::PageItem {
+        id: v.id.clone(),
+        title: v.title.clone(),
+        channel: v.channel.clone(),
+        channel_id: v.channel_id.clone(),
+        avatar: v.avatar.clone(),
+        length: v.length.clone(),
+        views: v.views.clone(),
+        published: v.published.clone(),
+        thumbnail: v.thumbnail.clone(),
+        live: v.live,
+        short: v.short,
+    }
+}
+
 pub(crate) fn item_from_history(h: &HistoryRow) -> VideoItem {
     VideoItem {
         id: h.video_id.clone(),

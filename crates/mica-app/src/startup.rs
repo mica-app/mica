@@ -70,17 +70,22 @@ pub fn store() -> Option<&'static Arc<Store>> {
         .as_ref()
 }
 
-/// Stored settings that change once at launch, before anything reads them: a private
-/// session ends when Mica quits, and people who had SponsorBlock on by default (the intro
-/// is done, the key was never written) keep it now that the default is off.
+/// Stored settings that change at launch, before anything reads them: a private session
+/// ends when Mica quits, and once per install, at the first launch of the version where
+/// SponsorBlock became opt-in, people who already had Mica (intro done, key never written)
+/// keep it on. The marker is set on that launch whatever happens, so a later close of the
+/// intro window can never be taken for an old install.
 fn launch_fixups(rows: &[(String, String)]) -> Vec<(&'static str, &'static str)> {
     let get = |k: &str| rows.iter().find(|(r, _)| r == k).map(|(_, v)| v.as_str());
     let mut writes = Vec::new();
     if get("private_session") == Some("true") {
         writes.push(("private_session", "false"));
     }
-    if get("intro_done") == Some("true") && get("addon_sponsorblock").is_none() {
-        writes.push(("addon_sponsorblock", "true"));
+    if get("sponsorblock_migrated").is_none() {
+        if get("intro_done") == Some("true") && get("addon_sponsorblock").is_none() {
+            writes.push(("addon_sponsorblock", "true"));
+        }
+        writes.push(("sponsorblock_migrated", "true"));
     }
     writes
 }
@@ -271,24 +276,46 @@ mod tests {
     #[test]
     fn a_private_session_does_not_survive_a_restart() {
         let w = launch_fixups(&rows(&[("private_session", "true")]));
-        assert_eq!(w, [("private_session", "false")]);
-        assert!(launch_fixups(&rows(&[("private_session", "false")])).is_empty());
+        assert!(w.contains(&("private_session", "false")));
+        let w = launch_fixups(&rows(&[("private_session", "false")]));
+        assert!(!w.iter().any(|(k, _)| *k == "private_session"));
+    }
+
+    /// Apply the fixups the way `settings()` does, to a pretend store.
+    fn launch(rows: &mut Vec<(String, String)>) {
+        for (k, v) in launch_fixups(rows) {
+            rows.retain(|(r, _)| r != k);
+            rows.push((k.into(), v.into()));
+        }
+    }
+
+    fn value<'a>(rows: &'a [(String, String)], k: &str) -> Option<&'a str> {
+        rows.iter().find(|(r, _)| r == k).map(|(_, v)| v.as_str())
     }
 
     #[test]
     fn existing_users_keep_sponsorblock_once() {
-        let old = rows(&[("intro_done", "true")]);
-        assert_eq!(launch_fixups(&old), [("addon_sponsorblock", "true")]);
-        // They turned it off themselves: the key is there, nothing is written.
-        assert!(
-            launch_fixups(&rows(&[
-                ("intro_done", "true"),
-                ("addon_sponsorblock", "false")
-            ]))
-            .is_empty()
-        );
-        // A new person answers the intro question instead.
-        assert!(launch_fixups(&[]).is_empty());
+        let mut rows = rows(&[("intro_done", "true")]);
+        launch(&mut rows);
+        assert_eq!(value(&rows, "addon_sponsorblock"), Some("true"));
+        // They turn it off; the next launch leaves it alone.
+        rows.retain(|(k, _)| k != "addon_sponsorblock");
+        rows.push(("addon_sponsorblock".into(), "false".into()));
+        launch(&mut rows);
+        assert_eq!(value(&rows, "addon_sponsorblock"), Some("false"));
+    }
+
+    #[test]
+    fn closing_the_intro_unanswered_leaves_sponsorblock_off() {
+        // First launch of this version on a new install: only the marker is written.
+        let mut rows: Vec<(String, String)> = Vec::new();
+        launch(&mut rows);
+        assert_eq!(value(&rows, "addon_sponsorblock"), None);
+        // The window is closed with the red button: only intro_done is written.
+        rows.push(("intro_done".into(), "true".into()));
+        launch(&mut rows);
+        assert_eq!(value(&rows, "addon_sponsorblock"), None, "still off");
+        assert!(launch_fixups(&rows).is_empty());
     }
 
     #[test]
