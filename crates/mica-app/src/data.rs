@@ -118,13 +118,12 @@ pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
 
 /// YouTube's suggestions for `q` (only reachable while the user has them switched on:
 /// the host policy follows the setting). Empty on any failure.
-#[allow(dead_code)] // the ⌘K bar will take over the online suggestions
 pub async fn online_suggestions(q: &str) -> Vec<String> {
     let Some(http) = crate::state::http() else {
         return Vec::new();
     };
     let url = format!(
-        "https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&ds=yt&q={}",
+        "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&hl=en&ds=yt&xhr=t&q={}",
         percent_encode(q)
     );
     match http.get(&url, mica_core::Body::Addon).await {
@@ -136,15 +135,18 @@ pub async fn online_suggestions(q: &str) -> Vec<String> {
     }
 }
 
-/// `["query", ["s1", "s2", ...]]`.
-#[allow(dead_code)]
+/// `["query", ["s1", "s2", ...]]` or, from the youtube client, `["query", [["s1", 0, [..]], ...]]`.
 fn parse_suggestions(body: &[u8]) -> Vec<String> {
     serde_json::from_slice::<serde_json::Value>(body)
         .ok()
         .and_then(|v| {
             v.get(1)?.as_array().map(|a| {
                 a.iter()
-                    .filter_map(|s| s.as_str().map(String::from))
+                    .filter_map(|s| {
+                        s.as_str()
+                            .or_else(|| s.get(0).and_then(|x| x.as_str()))
+                            .map(String::from)
+                    })
                     .collect()
             })
         })
@@ -236,6 +238,10 @@ mod tests {
         assert_eq!(
             parse_suggestions(br#"["ru",["rust","ruby"]]"#),
             ["rust", "ruby"]
+        );
+        assert_eq!(
+            parse_suggestions(br#"["fo",[["football",0,[512]],["food",0]]]"#),
+            ["football", "food"]
         );
         assert!(parse_suggestions(b"not json").is_empty());
         assert_eq!(percent_encode("a b&c=é"), "a%20b%26c%3D%C3%A9");

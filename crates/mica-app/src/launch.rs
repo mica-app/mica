@@ -113,7 +113,7 @@ impl HoldGate {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{reduce_motion_enabled, show};
+pub use mac::{dismiss, reduce_motion_enabled, show};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -142,6 +142,23 @@ mod mac {
     const MARK_POINTS: f64 = 170.0;
     /// Seconds after which the overlay dissolves even if Home never signals ready.
     const SAFETY_DEADLINE: f64 = 6.0;
+
+    thread_local! {
+        static LIVE: std::cell::RefCell<Option<Rc<RefCell<State>>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// End the animation now, with a cut: a page the person opened before it finished must
+    /// not appear under it.
+    pub fn dismiss() {
+        let Some(state) = LIVE.with(|l| l.borrow_mut().take()) else {
+            return;
+        };
+        if let Some(m) = state.borrow_mut().monitor.take() {
+            unsafe { NSEvent::removeMonitor(&m) };
+        }
+        state.borrow_mut().dissolving = true;
+        teardown(&state);
+    }
 
     pub fn reduce_motion_enabled() -> bool {
         NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
@@ -202,6 +219,7 @@ mod mac {
             },
         }));
 
+        LIVE.with(|l| *l.borrow_mut() = Some(state.clone()));
         let owner = state.clone();
         let timer = unsafe {
             NSTimer::scheduledTimerWithTimeInterval_repeats_block(

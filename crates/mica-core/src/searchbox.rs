@@ -95,8 +95,65 @@ pub fn entries(i: &Inputs) -> Vec<Entry> {
     out
 }
 
+/// A pasted YouTube address: what it opens instead of being searched for as text.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Link {
+    Video(String),
+    Short(String),
+    Channel(String),
+}
+
+fn id_ok(s: &str, len: std::ops::RangeInclusive<usize>) -> bool {
+    len.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `https://www.youtube.com/watch?v=ID&t=30`, `youtu.be/ID`, `/shorts/ID`, `/channel/UC...`,
+/// `/embed/ID`, with or without the scheme and `www.`/`m.`. Playlists and @handles need a
+/// lookup and are searched as text for now.
+pub fn link(text: &str) -> Option<Link> {
+    let t = text.trim();
+    if t.contains(char::is_whitespace) {
+        return None;
+    }
+    let t = t
+        .strip_prefix("https://")
+        .or_else(|| t.strip_prefix("http://"))
+        .unwrap_or(t);
+    let (host, rest) = t.split_once('/')?;
+    let host = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("m."))
+        .unwrap_or(host);
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let path = path.split('#').next().unwrap_or("").trim_end_matches('/');
+    let video = |s: &str| id_ok(s, 11..=11).then(|| s.to_owned());
+    match host {
+        "youtu.be" => video(path.split('/').next()?).map(Link::Video),
+        "youtube.com" | "music.youtube.com" => {
+            let mut parts = path.split('/');
+            match parts.next()? {
+                "watch" => query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("v="))
+                    .and_then(|v| video(v.split('#').next()?))
+                    .map(Link::Video),
+                "shorts" => video(parts.next()?).map(Link::Short),
+                "embed" | "live" => video(parts.next()?).map(Link::Video),
+                "channel" => {
+                    let id = parts.next()?;
+                    (id.starts_with("UC") && id_ok(id, 24..=24)).then(|| Link::Channel(id.to_owned()))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Act {
+    /// Open a pasted address.
+    Open(Link),
     /// Show YouTube results for these words.
     Search(String),
     AddHome(String),
@@ -115,7 +172,10 @@ pub fn act(typed: &str, chosen: Option<&Entry>) -> Act {
             kind: Kind::TurnOn, ..
         }) => Act::TurnOn,
         Some(e) => Act::Search(e.text.clone()),
-        None => Act::Search(typed.trim().to_owned()),
+        None => match link(typed) {
+            Some(l) => Act::Open(l),
+            None => Act::Search(typed.trim().to_owned()),
+        },
     }
 }
 
@@ -174,6 +234,25 @@ mod tests {
             Act::AddHome("football".into())
         );
         assert_eq!(rows[0].kind, Kind::Suggestion);
+    }
+
+    #[test]
+    fn pasted_links_open_instead_of_searching() {
+        let v = |id: &str| Some(Link::Video(id.into()));
+        assert_eq!(link("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43s"), v("dQw4w9WgXcQ"));
+        assert_eq!(link("https://youtu.be/dQw4w9WgXcQ?t=43"), v("dQw4w9WgXcQ"));
+        assert_eq!(link("m.youtube.com/watch?feature=x&v=dQw4w9WgXcQ"), v("dQw4w9WgXcQ"));
+        assert_eq!(
+            link("https://www.youtube.com/shorts/abcdefghijk"),
+            Some(Link::Short("abcdefghijk".into()))
+        );
+        assert_eq!(
+            link("https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw"),
+            Some(Link::Channel("UCuAXFkgsw1L7xaCfnd5JJOw".into()))
+        );
+        assert_eq!(link("football highlights"), None);
+        assert_eq!(link("https://example.com/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(act("youtu.be/dQw4w9WgXcQ", None), Act::Open(Link::Video("dQw4w9WgXcQ".into())));
     }
 
     #[test]

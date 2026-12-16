@@ -15,8 +15,6 @@ use mica_core::settings::SearchSuggestionsOnline;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::*;
-use objc2_foundation::*;
 
 use super::searchbar::{self, SearchBar};
 use super::*;
@@ -156,9 +154,7 @@ pub(crate) fn attach(mtm: MainThreadMarker, bar: &SearchBar, mode: Mode) {
     ST.with_borrow_mut(|s| {
         if s.field.as_ref().is_none_or(|f| !std::ptr::eq(&**f, &*bar.field)) {
             s.field = Some(bar.field.clone());
-            s.anchor = Some(Retained::into_super(Retained::into_super(
-                Retained::into_super(bar.root.clone()),
-            )));
+            s.anchor = Some(Retained::into_super(bar.root.clone()));
         }
         s.clear = Some(bar.clear.clone());
         s.mode = Some(mode);
@@ -580,6 +576,19 @@ fn choose(i: Option<usize>) {
     }
     match sb::act(&typed, e.as_ref()) {
         Act::Search(q) if q.trim().is_empty() => {}
+        Act::Open(l) => {
+            close();
+            crate::with_app(move |d| {
+                if let Some(w) = d.ivars().window.get() {
+                    w.makeFirstResponder(None);
+                }
+                d.navigate(match l {
+                    sb::Link::Video(id) => Route::Watch(id),
+                    sb::Link::Short(id) => Route::Shorts(id),
+                    sb::Link::Channel(id) => Route::Channel(id),
+                });
+            });
+        }
         Act::Search(q) => {
             close();
             crate::with_app(move |d| {
@@ -698,6 +707,16 @@ fn test_step(d: &Delegate, st: &str) {
         }
         "go" => choose(None),
         "navigate" => d.navigate(Route::Search(arg.to_owned())),
+        "home" => d.navigate(Route::Home),
+        "sfocus" => {
+            if let Some(w) = d.ivars().window.get() {
+                crate::settings::focus_search_field(w);
+            }
+        }
+        "suggest" => {
+            crate::state::settings().set::<SearchSuggestionsOnline>(arg == "on");
+            crate::state::follow_settings();
+        }
         _ => {}
     }
 }

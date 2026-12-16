@@ -266,6 +266,9 @@ define_class!(
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 {
                     crate::settings::test_open(self.mtm());
+                    if let Ok(spec) = std::env::var("MICA_TEST_SEARCH") {
+                        searchdrop::test_script(spec);
+                    }
                     crate::palette::test_open(self.mtm());
                     crate::customize::test_open(self.mtm());
                 }
@@ -1444,6 +1447,9 @@ impl Delegate {
         if !self.may_open(&route) {
             return;
         }
+        // A page opened while the launch animation still runs ends it, so the page is
+        // never drawn under it.
+        crate::launch::dismiss();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         let t0 = std::time::Instant::now();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
