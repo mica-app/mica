@@ -301,7 +301,8 @@ impl<V: Clone> Lru<V> {
         self.entries.drain(..).map(|e| e.1).collect()
     }
 
-    #[cfg(test)]
+    /// Bytes held (the test-hooks counter and the tests).
+    #[cfg(any(test, debug_assertions, feature = "test-hooks"))]
     pub fn used(&self) -> usize {
         self.used
     }

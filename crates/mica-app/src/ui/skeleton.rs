@@ -157,3 +157,126 @@ impl Delegate {
         }
     }
 }
+
+/// A view of placeholder shapes that pulses by opacity only (no gradient, no mask, no
+/// layout). `build` draws the shapes into the root layer; the caller removes the view when
+/// the real content arrives. Reduce Motion leaves it still.
+fn pulsing(
+    mtm: MainThreadMarker,
+    w: f64,
+    h: f64,
+    build: impl FnOnce(&CALayer, &NSColor),
+) -> Retained<NSView> {
+    let v = flip(mtm, None, 0.0);
+    v.setFrame(rect(0.0, 0.0, w, h));
+    v.setWantsLayer(true);
+    v.setAccessibilityLabel(Some(&NSString::from_str("Loading")));
+    if let Some(root) = v.layer() {
+        build(&root, &color(pal().soft));
+        if !crate::startup::reduce_motion() {
+            let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
+            // SAFETY: plain numbers for a numeric key path.
+            unsafe {
+                a.setFromValue(Some(&NSNumber::new_f64(1.0)));
+                a.setToValue(Some(&NSNumber::new_f64(0.55)));
+            }
+            a.setDuration(0.9);
+            a.setAutoreverses(true);
+            a.setRepeatCount(f32::INFINITY);
+            root.addAnimation_forKey(&a, Some(&NSString::from_str("pulse")));
+        }
+    }
+    Retained::into_super(v)
+}
+
+fn text_lines(p: &CALayer, x: f64, y: f64, w: f64, fill: &NSColor) {
+    bar(p, rect(x, y, w, 14.0), 4.0, fill);
+    bar(p, rect(x, y + 22.0, w * 0.6, 12.0), 4.0, fill);
+}
+
+/// One sideways row: heading bar and cards.
+fn row_shapes(p: &CALayer, y: f64, w: f64, short: bool, fill: &NSColor) -> f64 {
+    bar(p, rect(PAD, y, 160.0, 20.0), 5.0, fill);
+    let (cw, ch) = if short {
+        (150.0, 267.0)
+    } else {
+        (300.0, 169.0)
+    };
+    let mut x = PAD;
+    while x < w {
+        bar(p, rect(x, y + 44.0, cw, ch), CARD_RADIUS, fill);
+        text_lines(p, x, y + 44.0 + ch + 12.0, cw, fill);
+        x += cw + GAP_X;
+    }
+    44.0 + ch + 12.0 + 40.0 + 28.0
+}
+
+#[allow(dead_code)]
+/// A row of cards (a heading and cards as wide as `width`).
+pub(crate) fn row(mtm: MainThreadMarker, width: f64, short: bool) -> Retained<NSView> {
+    let h = if short { 399.0 } else { 301.0 };
+    pulsing(mtm, width, h, |p, f| {
+        row_shapes(p, 0.0, width, short, f);
+    })
+}
+
+/// Home: the large picture with its text and buttons, then a wide row and a Shorts row.
+pub(crate) fn home(mtm: MainThreadMarker, width: f64, height: f64) -> Retained<NSView> {
+    pulsing(mtm, width, height, |p, f| {
+        let hh = (height * 0.64).clamp(430.0, 620.0).min(width * 0.5625);
+        bar(
+            p,
+            rect(
+                width - hh * 16.0 / 9.0 * 0.78,
+                0.0,
+                hh * 16.0 / 9.0 * 0.78,
+                hh,
+            ),
+            0.0,
+            f,
+        );
+        bar(p, rect(PAD, hh - 250.0, 360.0, 44.0), 6.0, f);
+        bar(p, rect(PAD, hh - 190.0, 240.0, 16.0), 5.0, f);
+        bar(p, rect(PAD, hh - 110.0, 130.0, 40.0), 20.0, f);
+        bar(p, rect(PAD + 140.0, hh - 110.0, 120.0, 40.0), 20.0, f);
+        let mut y = hh + 14.0;
+        y += row_shapes(p, y, width, false, f);
+        row_shapes(p, y, width, true, f);
+    })
+}
+
+/// A grid of cards `cols` across, as many rows as fit `height`.
+pub(crate) fn grid(mtm: MainThreadMarker, width: f64, height: f64) -> Retained<NSView> {
+    pulsing(mtm, width, height, |p, f| {
+        let cols = cols_for(width);
+        let w = col_width(width);
+        let step = card_height(w) + gap_y();
+        let rows = ((height / step).ceil() as usize).max(1);
+        for r in 0..rows {
+            for c in 0..cols {
+                let (x, y) = (PAD + c as f64 * (w + GAP_X), 12.0 + r as f64 * step);
+                let th = (w * 9.0 / 16.0).round();
+                bar(p, rect(x, y, w, th), CARD_RADIUS, f);
+                text_lines(p, x, y + th + 12.0, w - 8.0, f);
+            }
+        }
+    })
+}
+
+/// A list of rows: picture on the left, two lines of text on the right.
+pub(crate) fn list(mtm: MainThreadMarker, width: f64, height: f64) -> Retained<NSView> {
+    pulsing(mtm, width, height, |p, f| {
+        let mut y = 12.0;
+        while y < height {
+            bar(p, rect(PAD, y, 240.0, 135.0), CARD_RADIUS, f);
+            text_lines(
+                p,
+                PAD + 256.0,
+                y + 8.0,
+                (width - PAD * 2.0 - 256.0).min(520.0),
+                f,
+            );
+            y += 151.0;
+        }
+    })
+}

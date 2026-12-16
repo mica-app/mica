@@ -25,7 +25,11 @@ use crate::{data, guard, state};
 use mica_core::settings::SearchHistoryPaused;
 
 mod bar;
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+mod demo;
+pub(crate) mod hero;
 pub(crate) mod restyle;
+pub(crate) mod rows;
 mod shelf;
 mod skeleton;
 mod thumbs;
@@ -1003,6 +1007,14 @@ impl Delegate {
         self.watch_settings();
         self.start_memory_meter();
 
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        if let Ok(mode) = std::env::var("MICA_TEST_HOME") {
+            // Later, so the network client exists when the pictures are asked for.
+            crate::runtime().spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                crate::on_main(move |d| demo::open(d.mtm(), &mode));
+            });
+        }
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
             // desktop, never activate, and print the id for `screencapture -l`.
