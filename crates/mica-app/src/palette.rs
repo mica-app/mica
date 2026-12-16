@@ -220,6 +220,7 @@ fn glyph_for(kind: &Kind) -> &'static str {
         Kind::Shortcut(_) => CUSTOMIZE,
         Kind::Playlist(_) => PLAYLISTS,
         Kind::AddCategory(_) => HOME,
+        Kind::Search(_) => SEARCH,
         Kind::Theme(_) | Kind::Video(_) | Kind::Channel(_) => MENU,
     }
 }
@@ -235,6 +236,7 @@ fn kind_label(kind: &Kind) -> &'static str {
         Kind::Channel(_) => "Channel",
         Kind::Playlist(_) => "Playlist",
         Kind::AddCategory(_) => "Category",
+        Kind::Search(_) => "Search",
     }
 }
 
@@ -804,6 +806,8 @@ impl Palette {
 
     /// Centred on the window (or screen), in its upper third.
     fn position(&self, panel: &NSPanel, owner: Option<&Retained<NSWindow>>) {
+        // Closing shrinks the panel for its fade; without this it stays smaller each time.
+        panel.setContentSize(NSSize::new(W, H));
         let area = owner
             .map(|w| w.frame())
             .or_else(|| panel.screen().map(|s| s.visibleFrame()));
@@ -1009,21 +1013,20 @@ impl Palette {
             let d = self.ivars().dynamic.borrow();
             let l = self.ivars().library.borrow();
             let s: &[Item] = self.ivars().statics.get().map_or(&[], Vec::as_slice);
-            let add: Vec<Item> = add_category_item(
+            let add = add_category_item(
                 &q,
                 &mica_core::categories::parse(&crate::state::get::<
                     mica_core::settings::HomeCategories,
                 >()),
-            )
-            .into_iter()
-            .collect();
-            build(
-                &[d.as_slice(), s, l.as_slice(), add.as_slice()],
+            );
+            let rows = build(
+                &[d.as_slice(), s, l.as_slice()],
                 &self.ivars().online.borrow(),
                 &q,
                 &self.ivars().saved.borrow(),
                 now_ms(),
-            )
+            );
+            search_first(rows, &q, add)
         };
         let sel = selectable(&rows);
         let at = key
@@ -1553,6 +1556,10 @@ impl Palette {
     // ---- Running ----
 
     fn record(&self, item: &Item) {
+        // Searches have their own history, with its own pause switch.
+        if matches!(item.kind, Kind::Search(_)) || !state::may_remember() {
+            return;
+        }
         let json = {
             let mut s = self.ivars().saved.borrow_mut();
             s.picked(item, now_ms());
@@ -1727,6 +1734,10 @@ fn open(mtm: MainThreadMarker, kind: &Kind) {
         Kind::AddCategory(n) => {
             let n = n.clone();
             crate::with_app(move |d| d.home_add_named(&n));
+        }
+        Kind::Search(q) => {
+            let q = q.clone();
+            crate::with_app(|d| d.navigate_front(Route::Search(q)));
         }
         Kind::Video(_) | Kind::Channel(_) => {}
     }

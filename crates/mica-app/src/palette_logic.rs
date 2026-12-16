@@ -40,6 +40,8 @@ pub enum Kind {
     Playlist(String),
     /// "Add Football to Home": the name as it will be stored.
     AddCategory(String),
+    /// "Search YouTube for football": the words as typed.
+    Search(String),
 }
 
 /// Display order of the sections.
@@ -145,6 +147,7 @@ impl Item {
             Kind::Channel(c) => format!("ch:{}", c.id),
             Kind::Playlist(i) => format!("pl:{i}"),
             Kind::AddCategory(n) => format!("cat:{n}"),
+            Kind::Search(_) => "search".into(),
         }
     }
 }
@@ -169,6 +172,28 @@ pub fn add_category_item(query: &str, have: &[String]) -> Option<Item> {
         "Category".into(),
         "Home".into(),
     ))
+}
+
+/// The typed words always come first as a YouTube search, so Return searches; adding a
+/// category is last and never the preselected row.
+pub fn search_first(mut rows: Vec<Row>, query: &str, add: Option<Item>) -> Vec<Row> {
+    let words = query.trim();
+    if words.is_empty() {
+        return rows;
+    }
+    let search = Item::new(
+        Kind::Search(words.to_owned()),
+        Section::Videos,
+        format!("Search YouTube for {words}"),
+        "All results".into(),
+        "Search".into(),
+    );
+    rows.insert(0, item_row(&search, Section::Videos, vec![]));
+    if let Some(add) = add {
+        rows.push(Row::Header(Section::Commands));
+        rows.push(item_row(&add, Section::Commands, vec![]));
+    }
+    rows
 }
 
 /// Commands and destinations: they follow the keymap and the screen, so they are rebuilt
@@ -617,6 +642,7 @@ pub fn primary_label(kind: &Kind) -> &'static str {
         Kind::Channel(_) => "Open Channel",
         Kind::Playlist(_) => "Open Playlist",
         Kind::AddCategory(_) => "Add to Home",
+        Kind::Search(_) => "Search",
     }
 }
 
@@ -820,6 +846,28 @@ mod tests {
         }
         assert_eq!(top(&saved), "reset two");
         assert_eq!(saved.bonus("nothing", 1000), 0);
+    }
+
+    #[test]
+    fn return_searches_youtube_and_never_adds_a_category() {
+        let add = add_category_item("football", &[]);
+        assert!(add.is_some());
+        let rows = search_first(
+            run("football", &Online::default(), &Saved::default()),
+            " football ",
+            add,
+        );
+        let sel = selectable(&rows);
+        let kind = |i: usize| match &rows[i] {
+            Row::Item { item, .. } => item.kind.clone(),
+            r => panic!("not a row to pick: {r:?}"),
+        };
+        assert_eq!(kind(sel[0]), Kind::Search("football".into()));
+        assert_eq!(
+            kind(*sel.last().unwrap()),
+            Kind::AddCategory("football".into())
+        );
+        assert!(search_first(vec![], "  ", None).is_empty());
     }
 
     #[test]
