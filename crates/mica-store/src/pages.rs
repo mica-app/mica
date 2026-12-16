@@ -17,10 +17,27 @@ const FEED_DAYS: i64 = 90;
 const RSS_EVERY_MS: i64 = 30 * 60 * 1000;
 const RSS_BACKOFF_MAX_MS: i64 = 24 * 3600 * 1000;
 
+/// One card of a stored page: just what a card shows, as text, so reading a page back
+/// parses nothing from YouTube.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct PageItem {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub channel_id: Option<String>,
+    pub avatar: Option<String>,
+    pub length: Option<String>,
+    pub views: Option<String>,
+    pub published: Option<String>,
+    pub thumbnail: Option<String>,
+    pub live: bool,
+    pub short: bool,
+}
+
 /// A page as it was last stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPage {
-    pub items: Vec<VideoRow>,
+    pub items: Vec<PageItem>,
     /// Unix milliseconds.
     pub stored_at: i64,
 }
@@ -36,7 +53,7 @@ pub struct DueFeed {
 impl Store {
     /// Keep `items` (the first 40) as the stored page for `route`. Callers check
     /// `may_remember` first. Pages older than 7 days and all but the newest 40 routes go.
-    pub fn page_put(&self, route: &str, items: &[VideoRow]) -> Result<()> {
+    pub fn page_put(&self, route: &str, items: &[PageItem]) -> Result<()> {
         if route.is_empty() || route.len() > 200 {
             return Err(crate::StoreError::InvalidInput("page route"));
         }
@@ -256,9 +273,13 @@ mod tests {
         }
     }
 
-    fn page_rows(n: usize) -> Vec<VideoRow> {
+    fn page_rows(n: usize) -> Vec<PageItem> {
         (0..n)
-            .map(|i| v(&format!("video{i:06}"), "UCa", i as i64))
+            .map(|i| PageItem {
+                id: format!("video{i:06}"),
+                title: "T".into(),
+                ..Default::default()
+            })
             .collect()
     }
 

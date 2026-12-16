@@ -14,7 +14,7 @@ pub use data::{
     CachedBody, ChannelRow, ERROR_LOG_MAX, ErrorEntry, HTTP_CACHE_MAX_BYTES, HistoryRow,
     PlaylistRow, SEARCH_HISTORY_MAX, StoreSettings, VideoRow, WATCH_LATER,
 };
-pub use pages::{DueFeed, StoredPage};
+pub use pages::{DueFeed, PageItem, StoredPage};
 
 use rusqlite::Connection;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};

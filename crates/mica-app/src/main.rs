@@ -6,6 +6,7 @@ mod channel;
 mod customize;
 mod data;
 mod dearrow;
+mod feedsync;
 mod fonts;
 mod gallery;
 mod history;

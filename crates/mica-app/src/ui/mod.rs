@@ -1974,11 +1974,16 @@ impl Delegate {
         }
         let generation = self.ivars().generation.get();
         self.show_status("Loading videos…", false);
+        self.show_stored_page("home", generation);
         state::with_store(
             |s| s.subscriptions(),
             move |d, subs| {
                 if generation != d.ivars().generation.get() {
                     return;
+                }
+                if subs.as_ref().is_some_and(|s| !s.is_empty()) {
+                    // Keeps "new since last time" and Subscriptions by date current.
+                    crate::feedsync::refresh(|_, _| {});
                 }
                 use mica_core::settings::{HomeSubscriptions, HomeTopics};
                 let sources: Vec<data::HomeSource> = match subs {
@@ -1997,6 +2002,42 @@ impl Delegate {
                 d.load_home_from(sources);
             },
         );
+    }
+
+    /// The stored list for `route` on screen at once, if there is one; the fresh load
+    /// replaces it in place. Nothing is read back while private or paused.
+    pub(crate) fn show_stored_page(&self, route: &'static str, generation: u64) {
+        if !state::may_remember() {
+            return;
+        }
+        state::with_store(
+            move |s| s.page_get(route),
+            move |d, page| {
+                let Some(page) = page.flatten().filter(|p| !p.items.is_empty()) else {
+                    return;
+                };
+                // A fresh answer that came first wins.
+                if generation != d.ivars().generation.get() || !d.ivars().items.borrow().is_empty()
+                {
+                    return;
+                }
+                let items = page
+                    .items
+                    .into_iter()
+                    .map(crate::pages::item_from_page)
+                    .collect();
+                d.show_videos(generation, Ok(items));
+            },
+        );
+    }
+
+    /// Keep the loaded list as the stored page for `route`.
+    pub(crate) fn store_page(&self, route: &'static str, items: &[VideoItem]) {
+        if !state::may_remember() || items.is_empty() {
+            return;
+        }
+        let rows: Vec<_> = items.iter().map(crate::pages::page_from_item).collect();
+        state::write(move |s| s.page_put(route, &rows));
     }
 
     /// Delete history older than the "Keep watch history" setting.
@@ -2103,6 +2144,12 @@ impl Delegate {
         crate::startup::home_ready();
         if *self.ivars().route.borrow() == Route::Home {
             crate::pages::report_start_time();
+        }
+        if *self.ivars().route.borrow() == Route::Home
+            && self.ivars().chip.get() == 0
+            && let Ok(items) = &r
+        {
+            self.store_page("home", items);
         }
         if state::get::<mica_core::settings::HideWatched>()
             && let Ok(items) = r

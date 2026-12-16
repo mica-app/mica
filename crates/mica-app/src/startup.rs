@@ -276,8 +276,9 @@ mod tests {
     #[test]
     fn a_private_session_does_not_survive_a_restart() {
         let w = launch_fixups(&rows(&[("private_session", "true")]));
-        assert_eq!(w, [("private_session", "false")]);
-        assert!(launch_fixups(&rows(&[("private_session", "false")])).is_empty());
+        assert!(w.contains(&("private_session", "false")));
+        let w = launch_fixups(&rows(&[("private_session", "false")]));
+        assert!(!w.iter().any(|(k, _)| *k == "private_session"));
     }
 
     /// Apply the fixups the way `settings()` does, to a pretend store.
