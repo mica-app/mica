@@ -1067,6 +1067,11 @@ pub(crate) fn adopt(id: &str) -> Option<Retained<VideoHost>> {
 fn toggle() {
     with(|s| {
         if let Some(p) = &s.player {
+            // Space on a video that has ended plays it again.
+            if p.ended() {
+                p.seek_to(0.0);
+                s.ended_handled = false;
+            }
             p.toggle();
         }
     });
@@ -1674,9 +1679,10 @@ pub(crate) fn relayout() {
             // Docked at the top of the right column the strip keeps only play, next,
             // time and the timeline.
             let compact = w < 600.0;
-            for v in [&c.play as &NSView, &c.next, &c.time, &c.chapter] {
+            for v in [&c.play as &NSView, &c.time, &c.chapter] {
                 v.setHidden(mini);
             }
+            c.next.setHidden(mini || s.next.is_none());
             for v in [
                 &c.volume as &NSView,
                 &c.quality,
