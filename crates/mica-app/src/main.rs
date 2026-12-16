@@ -10,6 +10,7 @@ mod feedsync;
 mod fonts;
 mod gallery;
 mod history;
+mod home;
 mod hover;
 mod icons;
 mod images;
