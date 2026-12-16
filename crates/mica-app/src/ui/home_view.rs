@@ -29,6 +29,8 @@ pub(crate) struct HomeUi {
     /// A fresh answer has arrived, so a stored page that is still on its way is dropped.
     pub(crate) fresh: bool,
     layout_pending: bool,
+    /// A refresh is under way: the first source to answer replaces the old lists.
+    reload: bool,
 }
 
 fn ids(items: &[VideoItem]) -> Vec<String> {
@@ -141,6 +143,7 @@ impl Delegate {
             hero_ids: Vec::new(),
             fresh: false,
             layout_pending: false,
+            reload: false,
         });
         v.scroll.setHidden(true);
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -340,6 +343,20 @@ impl Delegate {
         }
     }
 
+    /// Refresh in place: ask again, keep what is on screen, swap rows that changed and move
+    /// the large picture on.
+    pub(crate) fn home_refresh(&self) {
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            ui.input.hero_pick += 1;
+            ui.reload = true;
+            ui.fresh = true;
+        }
+        self.home_apply();
+        self.load_home();
+    }
+
     pub(crate) fn home_fresh(&self) -> bool {
         self.ivars().home.borrow().as_ref().is_some_and(|u| u.fresh)
     }
@@ -436,6 +453,9 @@ impl Delegate {
                 Self::order_topics(&mut ui.input.topics);
             }
             if in_mix {
+                if std::mem::take(&mut ui.reload) {
+                    ui.feeds.clear();
+                }
                 ui.feeds.push(items);
             }
             ui.input.mix = shorts_filtered(data::interleave(ui.feeds.clone()), mode);

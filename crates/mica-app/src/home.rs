@@ -43,6 +43,8 @@ pub(crate) struct Input {
     pub topics: Vec<(String, Vec<VideoItem>)>,
     /// Chosen length in minutes; `None` is Any.
     pub minutes: Option<u32>,
+    /// Each refresh moves the large picture on to the next video.
+    pub hero_pick: usize,
 }
 
 /// "1:02:15" or "4:33" as seconds; `None` for live, missing or odd text.
@@ -135,14 +137,20 @@ pub(crate) fn plan(i: &Input) -> Vec<Row> {
 /// What the large picture shows: carry on first (the rest as small pictures), else the
 /// newest from subscriptions, else the first of the mix for a new user.
 pub(crate) fn hero(i: &Input) -> Option<Hero> {
-    if let Some((first, rest)) = i.carry_on.split_first() {
+    if !i.carry_on.is_empty() {
+        let n = i.carry_on.len();
+        let at = i.hero_pick % n;
         return Some(Hero {
-            item: first.clone(),
+            item: i.carry_on[at].clone(),
             carrying: true,
-            others: rest.iter().take(5).cloned().collect(),
+            others: (1..n)
+                .take(5)
+                .map(|k| i.carry_on[(at + k) % n].clone())
+                .collect(),
         });
     }
-    let item = i.fresh.first().or_else(|| i.mix.first())?.clone();
+    let pool: Vec<&VideoItem> = i.fresh.iter().chain(&i.mix).collect();
+    let item = (*pool.get(i.hero_pick % pool.len().max(1))?).clone();
     Some(Hero {
         item,
         carrying: false,
@@ -248,7 +256,10 @@ mod tests {
         input.fresh.clear();
         let h = hero(&input).expect("hero");
         assert!(!h.carrying && h.item.id == "m");
+        input.hero_pick = 1;
+        assert_eq!(hero(&input).expect("hero").item.id, "m");
         input.mix.clear();
+        input.hero_pick = 0;
         assert!(hero(&input).is_none());
     }
 

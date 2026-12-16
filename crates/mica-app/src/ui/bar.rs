@@ -44,6 +44,8 @@ pub(crate) struct NavBar {
     items: Vec<BarItem>,
     rule: Retained<FlipView>,
     pub(crate) back: Retained<NSButton>,
+    /// Docked under the bar: ask again and swap in what changed (⌘R does the same).
+    pub(crate) refresh: Retained<NSButton>,
 }
 
 /// Fill of the glass: `soft` nearly opaque, so cards moving under the bar do not show.
@@ -113,11 +115,23 @@ pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar
     back.setAccessibilityLabel(Some(ns_string!("Back")));
     back.setToolTip(Some(ns_string!("Back (⌘[)")));
     back.setHidden(true);
+    let refresh = text_button(mtm, "", target, sel!(refreshPage:));
+    style_glass(&refresh, BACK_H / 2.0);
+    let spin = icons::view(mtm, icons::REFRESH, 18.0, &color(pal().ink).CGColor());
+    spin.setFrameOrigin(NSPoint::new(12.0, 14.0));
+    refresh.addSubview(&spin);
+    let rtext = label_ink(mtm, "Refresh");
+    rtext.setFont(Some(&font(13.0, true)));
+    rtext.setFrame(rect(36.0, 14.0, 62.0, 18.0));
+    refresh.addSubview(&rtext);
+    refresh.setAccessibilityLabel(Some(ns_string!("Refresh")));
+    refresh.setToolTip(Some(ns_string!("Refresh (⌘R)")));
     NavBar {
         root,
         items,
         rule,
         back,
+        refresh,
     }
 }
 
@@ -142,6 +156,26 @@ fn label_badge(mtm: MainThreadMarker) -> Retained<NSTextField> {
 }
 
 impl Delegate {
+    /// ⌘R and the Refresh button: ask again and change only what is different. A playing
+    /// video is never restarted; after an error the page loads as new.
+    pub(crate) fn refresh(&self) {
+        let route = self.ivars().route.borrow().clone();
+        if !self.views().retry.isHidden() {
+            self.show(route);
+            return;
+        }
+        match route {
+            Route::Watch(_) | Route::Shorts(_) => {}
+            Route::Home => self.home_refresh(),
+            r if r.can_refresh() => {
+                self.ivars().refreshing.set(true);
+                self.show(r);
+                self.ivars().refreshing.set(false);
+            }
+            _ => {}
+        }
+    }
+
     /// A bar item was chosen by mouse, keyboard or VoiceOver.
     pub(super) fn open_bar(&self, i: usize) {
         match DESTS[i].0 {
@@ -192,6 +226,10 @@ impl Delegate {
             rect(BAR_X + BAR_W + 8.0, 10.0, BAR_W, BACK_H)
         });
         let _ = w;
+        // The Refresh button docks under the bar on every page that can ask again.
+        b.refresh
+            .setFrame(rect(BAR_X, y + BAR_H + BACK_GAP, BAR_W, BACK_H));
+        b.refresh.setHidden(hidden || !route.can_refresh());
     }
 
     /// Selected item white with black text, the rest quiet; the count on Subscriptions.

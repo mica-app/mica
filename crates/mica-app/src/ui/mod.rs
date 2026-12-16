@@ -123,6 +123,15 @@ impl Route {
         }
     }
 
+    /// Pages that load a list and can load it again (not a video, not Help).
+    pub(crate) fn can_refresh(&self) -> bool {
+        match self {
+            Route::Watch(_) | Route::Shorts(_) => false,
+            Route::Page(i) => SIDE[*i] != "Help",
+            _ => true,
+        }
+    }
+
     /// Back is shown only where the bar is not enough to get out: a video, a channel,
     /// a list or search results.
     pub(crate) fn wants_back(&self) -> bool {
@@ -154,6 +163,8 @@ pub struct Ivars {
     bar_hidden: Cell<bool>,
     /// Videos in Subscriptions that have not been seen yet.
     pub(crate) subs_new: Cell<usize>,
+    /// Set while `refresh` re-runs a page: nothing is cleared, hidden or faded.
+    pub(crate) refreshing: Cell<bool>,
     /// The Library tab opened last, for the Library item of the bar.
     pub(crate) library_tab: Cell<&'static str>,
     /// Channels matching the search on screen, for the row above its results.
@@ -408,10 +419,12 @@ define_class!(
 
         #[unsafe(method(retry:))]
         fn retry(&self, _s: Option<&AnyObject>) {
-            guard(|| {
-                let r = self.ivars().route.borrow().clone();
-                self.show(r);
-            })
+            guard(|| self.refresh())
+        }
+
+        #[unsafe(method(refreshPage:))]
+        fn refresh_page(&self, _s: Option<&AnyObject>) {
+            guard(|| self.refresh())
         }
 
         #[unsafe(method(goBack:))]
@@ -688,6 +701,7 @@ impl Delegate {
             waiting: RefCell::new(HashMap::new()),
             bar_hidden: Cell::new(false),
             subs_new: Cell::new(0),
+            refreshing: Cell::new(false),
             library_tab: Cell::new("Carry on"),
             home: RefCell::new(None),
             search_channels: RefCell::new(Vec::new()),
@@ -1025,6 +1039,14 @@ impl Delegate {
         self.watch_settings();
         self.start_memory_meter();
 
+        // `MICA_TEST_REFRESH=1`: refresh the page 10 s after launch, as ⌘R does.
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        if std::env::var_os("MICA_TEST_REFRESH").is_some() {
+            crate::runtime().spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                crate::on_main(|d| d.refresh());
+            });
+        }
         // `MICA_TEST_NAV=1`: go to each place and back 20 times; the timing marks go to stderr.
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         if std::env::var_os("MICA_TEST_NAV").is_some() {
@@ -1182,6 +1204,7 @@ impl Delegate {
             &show_log,
             &bar.root,
             &bar.back,
+            &bar.refresh,
         ] {
             root.addSubview(v);
         }
@@ -1251,7 +1274,7 @@ impl Delegate {
             .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
         let bar_end = ((h - 425.0) / 2.0).max(0.0) + 425.0;
         v.meter
-            .setFrame(rect(16.0, (bar_end + 10.0).min(h - 24.0), 92.0, 16.0));
+            .setFrame(rect(12.0, (bar_end + 66.0).min(h - 24.0), 104.0, 16.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
         // visible ones centred.
         let row: Vec<&NSButton> = [&v.another, &v.retry, &v.browser, &v.show_log]
@@ -1421,12 +1444,17 @@ impl Delegate {
     fn show(&self, route: Route) {
         *self.ivars().route.borrow_mut() = route.clone();
         let v = self.views();
+        let refreshing = self.ivars().refreshing.get();
         self.next_generation();
-        self.ivars().items.borrow_mut().clear();
+        if !refreshing {
+            self.ivars().items.borrow_mut().clear();
+        }
         self.ivars().grid_kind.set(crate::pages::GridKind::Videos);
         self.ivars().playlist_ids.borrow_mut().clear();
         self.set_empty_line("No videos here.");
-        v.grid.reloadData();
+        if !refreshing {
+            v.grid.reloadData();
+        }
         if crate::shorts::active() {
             v.watch_scroll.setHasVerticalScroller(true);
             v.watch_scroll
@@ -1437,9 +1465,11 @@ impl Delegate {
         v.browser.setHidden(true);
         v.another.setHidden(true);
         v.show_log.setHidden(true);
-        crate::channel::clear_head(&v.head);
-        self.ivars().head_page.take();
-        self.purge_images();
+        if !refreshing {
+            crate::channel::clear_head(&v.head);
+            self.ivars().head_page.take();
+            self.purge_images();
+        }
         self.ivars().search_channels.borrow_mut().clear();
         let route_now = route.clone();
         if matches!(route, Route::Home) {
@@ -1472,11 +1502,13 @@ impl Delegate {
             Route::Page(i) => self.show_page(i),
             Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
         }
-        if !matches!(route_now, Route::Home) {
-            fade_in(&v.scroll);
+        if !refreshing {
+            if !matches!(route_now, Route::Home) {
+                fade_in(&v.scroll);
+            }
+            fade_in(&v.head);
+            fade_in(&v.watch_scroll);
         }
-        fade_in(&v.head);
-        fade_in(&v.watch_scroll);
     }
 
     fn show_page(&self, i: usize) {
@@ -1854,6 +1886,10 @@ impl Delegate {
         let v = self.views();
         // Grid loads show placeholder cards instead of a line of text.
         let grid_load = text.starts_with("Loading") && text != "Loading video…";
+        // A refresh keeps the old cards in view instead of a skeleton.
+        if grid_load && self.ivars().refreshing.get() {
+            return;
+        }
         if grid_load {
             self.show_skeleton();
         } else {
