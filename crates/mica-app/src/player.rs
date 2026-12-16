@@ -338,6 +338,43 @@ impl Player {
         self.seek_to(self.position() + delta);
     }
 
+    pub fn volume(&self) -> f32 {
+        // SAFETY: property read.
+        unsafe { self.player.volume() }
+    }
+
+    pub fn muted(&self) -> bool {
+        // SAFETY: property read.
+        unsafe { self.player.isMuted() }
+    }
+
+    pub fn set_muted(&self, m: bool) {
+        // SAFETY: plain call.
+        unsafe { self.player.setMuted(m) };
+    }
+
+    /// Speed for now and for every later play; a paused video stays paused.
+    pub fn set_speed(&self, r: f32) {
+        // SAFETY: plain calls.
+        unsafe {
+            self.player.setDefaultRate(r);
+            if self.is_playing() {
+                self.player.setRate(r);
+            }
+        }
+    }
+
+    pub fn speed(&self) -> f64 {
+        // SAFETY: property read.
+        f64::from(unsafe { self.player.defaultRate() })
+    }
+
+    /// One frame back or forward (only while paused).
+    pub fn step(&self, frames: isize) {
+        // SAFETY: plain call.
+        unsafe { self.item.stepByCount(frames) };
+    }
+
     pub fn set_volume(&self, v: f32) {
         // SAFETY: plain call.
         unsafe { self.player.setVolume(v.clamp(0.0, 1.0)) };

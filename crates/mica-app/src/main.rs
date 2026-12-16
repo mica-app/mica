@@ -16,6 +16,8 @@ mod icons;
 mod images;
 #[allow(dead_code, unused_imports)] // test hooks are used only by the examples
 mod intro;
+mod keyhud;
+mod keys;
 mod launch;
 mod menus;
 mod pages;
@@ -34,6 +36,7 @@ mod system;
 mod theme;
 mod ui;
 mod watch;
+mod watchside;
 
 use std::cell::OnceCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};

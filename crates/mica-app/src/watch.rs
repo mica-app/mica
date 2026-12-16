@@ -1,23 +1,48 @@
-//! The watch page without playback (docs/ui-build-1.md): the thumbnail where the player
-//! goes with one line saying when playback arrives, then title, channel row, action
-//! pills, description with chapters, comments, and Up next.
+//! The video page (docs/ui-build-2.md "Watching"): the picture right of the bar with its
+//! timeline and buttons in a strip under it, then the title in full, channel, Subscribe,
+//! Watch later and Copy link, a short description, comments. Up next and Chapters live
+//! in the right column in `watchside.rs`.
 
 use mica_yt::YtError;
 use mica_yt::feed::{Comment, CommentPage, VideoItem, WatchPage};
 use objc2::rc::Retained;
-use objc2::{AnyThread, DefinedClass, MainThreadOnly, sel};
+use objc2::{DefinedClass, MainThreadOnly, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{NSMutableAttributedString, NSRange, NSString};
+use objc2_foundation::{NSNotificationCenter, NSOperationQueue, NSPoint, NSString};
 
 use crate::theme::*;
 use crate::ui::{
-    Delegate, FlipView, announce, attributed, avatar_hue, badge, dim, flip, join, label,
-    pill_button, rect, text_button, text_height, wrapping,
+    Delegate, FlipView, announce, attributed, avatar_hue, badge, flip, join, label, pill_button,
+    rect, text_button, text_height, wrapping,
 };
+use crate::watchside::SIDE_W;
 
-const UP_NEXT_W: f64 = 400.0;
 const UP_NEXT_THUMB: (f64, f64) = (168.0, 94.0);
 const TWO_COLUMNS_FROM: f64 = 980.0;
+const COLUMN_GAP: f64 = 24.0;
+
+thread_local! {
+    static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The page is in two columns, so the scroll view is narrower than the content area.
+    static COLUMN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SCROLL_OBS: std::cell::RefCell<Option<Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Key T: the video across the whole page, Up next below. Returns the new state.
+pub(crate) fn toggle_wide() -> bool {
+    let wide = !WIDE.get();
+    WIDE.set(wide);
+    crate::with_app(|d| d.layout_watch());
+    wide
+}
+
+/// The picture's height for a column `width` wide in a view `view_h` high: 16:9, but low
+/// enough that the title and the first comments show below it.
+pub(crate) fn picture_size(width: f64, view_h: f64) -> (f64, f64) {
+    let cap = (view_h * 0.52).max(view_h - 420.0).max(240.0);
+    let h = (width * 9.0 / 16.0).min(cap).round();
+    ((h * 16.0 / 9.0).round().min(width), h)
+}
 
 pub(crate) struct WatchViews {
     doc: Retained<FlipView>,
@@ -27,17 +52,14 @@ pub(crate) struct WatchViews {
     channel: Retained<NSButton>,
     subscribers: Retained<NSTextField>,
     subscribe: Retained<NSButton>,
+    /// Watch later, Copy link.
     pills: Vec<Retained<NSButton>>,
-    desc_box: Retained<FlipView>,
     desc_meta: Retained<NSTextField>,
     desc: Retained<NSTextField>,
-    chapters: Vec<Retained<NSTextField>>,
     comments_head: Retained<NSTextField>,
     comments: Vec<Retained<FlipView>>,
     more: Retained<NSButton>,
     comments_token: Option<String>,
-    up_next_head: Retained<NSTextField>,
-    up_next: Vec<Retained<FlipView>>,
     page: WatchPage,
 }
 
@@ -61,13 +83,9 @@ impl Delegate {
         let mtm = self.mtm();
         let t = self.target();
         let v = self.views();
-        let doc = flip(mtm, Some(pal().bg), 0.0);
+        let doc = flip(mtm, (!crate::background::active()).then(|| pal().bg), 0.0);
 
-        let player = flip(mtm, Some(0x0B0E10), CARD_RADIUS);
-        if let Some(l) = player.layer() {
-            // SAFETY: framework constants, only read.
-            l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
-        }
+        let player = flip(mtm, None, 0.0);
         player.setAccessibilityElement(true);
         player.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
         let next = page.related.first().map(|r| r.id.clone());
@@ -115,31 +133,14 @@ impl Delegate {
                 });
                 crate::ui::sync_subscribe(&subscribe, id.clone());
             }
-            None => dim(&subscribe, "This channel can't be subscribed to from here"),
+            None => crate::ui::dim(&subscribe, "This channel can't be subscribed to from here"),
         }
 
-        let mut pills = Vec::new();
-        if let Some(likes) = &page.likes {
-            let b = pill_button(mtm, &format!("{likes} likes"), t, sel!(laterNote:), false);
-            dim(&b, "Likes are shown only; rating arrives in a later build");
-            pills.push(b);
-        }
-        for (title, when) in [
-            ("Download", "Downloads arrive in a later build"),
-            ("Audio only", "Audio only arrives in a later build"),
-            ("Transcript", "Transcripts arrive in a later build"),
-        ] {
-            let b = pill_button(mtm, title, t, sel!(laterNote:), false);
-            dim(&b, when);
-            pills.push(b);
-        }
-        let save = pill_button(mtm, "Save to Watch later", t, sel!(saveWatchLater:), false);
-        pills.insert(usize::from(page.likes.is_some()), save);
+        let save = pill_button(mtm, "Watch later", t, sel!(saveWatchLater:), false);
         let share = pill_button(mtm, "Copy link", t, sel!(copyLink:), false);
         share.setToolTip(Some(&NSString::from_str("Copy the video's link")));
-        pills.push(share);
+        let pills = vec![save, share];
 
-        let desc_box = flip(mtm, Some(pal().soft), 12.0);
         let desc_meta = label(
             mtm,
             &join([page.views.as_deref(), page.published.as_deref()], " · "),
@@ -147,46 +148,20 @@ impl Delegate {
             true,
             pal().ink,
         );
-        let desc = wrapping(mtm, &page.description, 14.0, false, pal().ink, 60);
+        let desc = wrapping(mtm, &page.description, 14.0, false, pal().mute, 2);
         desc.setSelectable(true);
-        let chapters: Vec<_> = page
-            .chapters
-            .iter()
-            .map(|c| {
-                let l = label(mtm, "", 14.0, false, pal().ink);
-                let stamp = clock(c.start);
-                let s = attributed(&format!("{stamp}  {}", c.title), 14.0, false, pal().ink);
-                let m = NSMutableAttributedString::initWithAttributedString(
-                    NSMutableAttributedString::alloc(),
-                    &s,
-                );
-                // Chapter timestamps in the accent (DESIGN.md §2).
-                let acc = color(pal().acc);
-                // SAFETY: the range is the timestamp, which starts the string.
-                unsafe {
-                    m.addAttribute_value_range(
-                        NSForegroundColorAttributeName,
-                        &acc,
-                        NSRange::new(0, stamp.encode_utf16().count()),
-                    );
-                }
-                l.setAttributedStringValue(&m);
-                l
-            })
-            .collect();
-        for c in [&*desc_meta as &NSView, &desc] {
-            desc_box.addSubview(c);
-        }
-        for c in &chapters {
-            desc_box.addSubview(c);
-        }
 
         let comments_head = label(mtm, "Comments", 20.0, true, pal().ink);
         let more = pill_button(mtm, "Show more comments", t, sel!(moreComments:), false);
         more.setHidden(true);
 
-        let up_next_head = label(mtm, "Up next", 20.0, true, pal().ink);
-        let up_next: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+        let rows: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+        let chapters: Vec<_> = page
+            .chapters
+            .iter()
+            .map(|c| (c.start, c.title.clone()))
+            .collect();
+        crate::watchside::build(mtm, rows, &chapters);
 
         for c in [
             &*player as &NSView,
@@ -195,21 +170,19 @@ impl Delegate {
             &channel,
             &subscribers,
             &subscribe,
-            &desc_box,
+            &desc_meta,
+            &desc,
             &comments_head,
             &more,
-            &up_next_head,
         ] {
             doc.addSubview(c);
         }
         for p in &pills {
             doc.addSubview(p);
         }
-        for r in &up_next {
-            doc.addSubview(r);
-        }
         v.watch_scroll.setDocumentView(Some(&doc));
         v.watch_scroll.setHidden(false);
+        self.watch_scroll_observer();
 
         let token = page.comments_token.clone();
         *self.ivars().watch.borrow_mut() = Some(WatchViews {
@@ -221,16 +194,12 @@ impl Delegate {
             subscribers,
             subscribe,
             pills,
-            desc_box,
             desc_meta,
             desc,
-            chapters,
             comments_head,
             comments: Vec::new(),
             more,
             comments_token: None,
-            up_next_head,
-            up_next,
             page,
         });
         self.layout_watch();
@@ -238,6 +207,121 @@ impl Delegate {
             self.fetch_comments(token);
         } else {
             self.set_comments_head("Comments are turned off or unavailable.");
+        }
+    }
+
+    /// Watch the page's scroll position: the player docks to the column when the picture
+    /// has scrolled out of view.
+    fn watch_scroll_observer(&self) {
+        let clip = self.views().watch_scroll.contentView();
+        clip.setPostsBoundsChangedNotifications(true);
+        let block =
+            block2::RcBlock::new(|_n: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+                crate::guard(|| crate::with_app(|d| d.check_dock()));
+            });
+        // SAFETY: the block only touches main-thread state; removed in `close_watch`.
+        let obs = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSViewBoundsDidChangeNotification),
+                Some(&clip),
+                Some(&NSOperationQueue::mainQueue()),
+                &block,
+            )
+        };
+        SCROLL_OBS.with_borrow_mut(|o| *o = Some(obs));
+    }
+
+    fn check_dock(&self) {
+        if !COLUMN.get() {
+            return;
+        }
+        let docked = crate::watchside::is_docked();
+        let (bottom, host) = {
+            let guard = self.ivars().watch.borrow();
+            let Some(w) = guard.as_ref() else { return };
+            // SAFETY: property read on the main thread.
+            let host = if docked {
+                None
+            } else {
+                w.player.subviews().firstObject()
+            };
+            (
+                w.player.frame().origin.y + w.player.frame().size.height,
+                host,
+            )
+        };
+        let off = self.views().watch_scroll.contentView().bounds().origin.y;
+        if !docked && off > bottom - 4.0 {
+            if let Some(h) = host {
+                crate::watchside::dock(&h);
+                self.layout_watch();
+            }
+        } else if docked && off < bottom - 80.0 {
+            self.undock_player();
+        }
+    }
+
+    fn undock_player(&self) {
+        let Some(host) = crate::watchside::undock() else {
+            return;
+        };
+        if let Some(w) = self.ivars().watch.borrow().as_ref() {
+            w.player.addSubview(&host);
+        }
+        self.layout_watch();
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn test_scroll(&self, y: f64) {
+        let ws = self.views().watch_scroll.clone();
+        ws.contentView().scrollToPoint(NSPoint::new(0.0, y));
+        ws.reflectScrolledClipView(&ws.contentView());
+    }
+
+    /// A click on the docked player: back up to the full-size video.
+    pub(crate) fn scroll_watch_top(&self) {
+        let ws = self.views().watch_scroll.clone();
+        ws.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
+        ws.reflectScrolledClipView(&ws.contentView());
+        self.undock_player();
+    }
+
+    /// Show other videos in Up next, in place.
+    pub(crate) fn refresh_up_next(&self) {
+        let Some(id) = self
+            .ivars()
+            .watch
+            .borrow()
+            .as_ref()
+            .map(|w| w.page.id.clone())
+        else {
+            return;
+        };
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            let r = crate::data::watch(&id).await;
+            crate::on_main(move |d| d.on_up_next(generation, &id, r.map(|p| p.related)));
+        });
+    }
+
+    fn on_up_next(&self, generation: u64, id: &str, r: Result<Vec<VideoItem>, YtError>) {
+        let same = self
+            .ivars()
+            .watch
+            .borrow()
+            .as_ref()
+            .is_some_and(|w| w.page.id == id);
+        if generation != self.ivars().generation.get() || !same {
+            return;
+        }
+        match r {
+            Ok(items) if !items.is_empty() => {
+                let rows = items.iter().map(|r| self.up_next_row(r)).collect();
+                crate::watchside::set_rows(rows);
+                self.layout_watch();
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("mica: up next: {}", crate::data::err_kind(&e)),
         }
     }
 
@@ -293,6 +377,12 @@ impl Delegate {
     /// Also clears any other page shown in the same scroll view (Help).
     pub(crate) fn close_watch(&self) {
         crate::playback::stop();
+        crate::watchside::clear();
+        COLUMN.set(false);
+        if let Some(o) = SCROLL_OBS.with_borrow_mut(Option::take) {
+            // SAFETY: observer token from addObserverForName.
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(o.as_ref()) };
+        }
         self.ivars().watch.borrow_mut().take();
         self.ivars().history.borrow_mut().take();
         let v = self.views();
@@ -301,93 +391,106 @@ impl Delegate {
     }
 
     /// Position the page for the current width: two columns from 980 pt, else Up next
-    /// goes under the description (the prototype's breakpoint).
+    /// goes under the description.
     pub(crate) fn layout_watch(&self) {
+        if crate::watchside::is_docked() && !COLUMN.get() {
+            self.undock_player();
+        }
         let guard = self.ivars().watch.borrow();
         let Some(w) = guard.as_ref() else { return };
-        let width = self.views().watch_scroll.contentSize().width;
-        let two = width >= TWO_COLUMNS_FROM;
-        let main_w = if two {
-            width - 2.0 * PAD - UP_NEXT_W - 24.0
+        let v = self.views();
+        let ws = &v.watch_scroll;
+        let f = ws.frame();
+        let full_w = f.size.width
+            + if COLUMN.get() {
+                SIDE_W + COLUMN_GAP
+            } else {
+                0.0
+            };
+        let two = full_w >= TWO_COLUMNS_FROM && !WIDE.get();
+        COLUMN.set(two);
+        let width = if two {
+            full_w - SIDE_W - COLUMN_GAP
         } else {
-            width - 2.0 * PAD
+            full_w
         };
+        if (f.size.width - width).abs() > 0.5 {
+            ws.setFrame(rect(f.origin.x, f.origin.y, width, f.size.height));
+        }
+        let view_h = f.size.height;
+        let main_w = width - 2.0 * PAD - if two { COLUMN_GAP - PAD } else { 0.0 };
         let x = PAD;
         let mut y = 20.0;
-        let ph = (main_w * 9.0 / 16.0).round();
-        w.player.setFrame(rect(x, y, main_w, ph));
-        if let Some(host) = w.player.subviews().firstObject() {
-            host.setFrame(rect(0.0, 0.0, main_w, ph));
+        let (vw, ph) = picture_size(main_w, view_h);
+        let strip = crate::playback::STRIP_H;
+        w.player.setFrame(rect(x, y, vw, ph + strip));
+        if !crate::watchside::is_docked()
+            && let Some(host) = w.player.subviews().firstObject()
+        {
+            host.setFrame(rect(0.0, 0.0, vw, ph + strip));
         }
-        y += ph + 12.0;
-        let h = text_height(&w.title, main_w);
-        w.title.setFrame(rect(x, y, main_w, h));
+        y += ph + strip + 10.0;
+        let h = text_height(&w.title, vw);
+        w.title.setFrame(rect(x, y, vw, h));
         y += h + 12.0;
+
         w.avatar.setFrame(rect(x, y, 40.0, 40.0));
         let cw = w.channel.attributedTitle().size().width.ceil() + 4.0;
         w.channel.setFrame(rect(x + 52.0, y + 1.0, cw, 20.0));
         w.subscribers
-            .setFrame(rect(x + 52.0, y + 22.0, 200.0, 16.0));
-        w.subscribe
-            .setFrame(rect(x + 52.0 + cw.max(200.0) + 12.0, y + 2.0, 112.0, 36.0));
-        y += 52.0;
-        let mut px = x;
-        for p in &w.pills {
-            let pw = p.attributedTitle().size().width.ceil() + 32.0;
-            if px + pw > x + main_w {
-                px = x;
-                y += 44.0;
-            }
-            p.setFrame(rect(px, y, pw, 36.0));
-            px += pw + 8.0;
+            .setFrame(rect(x + 52.0, y + 22.0, cw.max(120.0), 16.0));
+        let mut bx = x + 52.0 + cw.max(120.0) + 16.0;
+        let btn_w: Vec<f64> = w
+            .pills
+            .iter()
+            .map(|p| p.attributedTitle().size().width.ceil() + 32.0)
+            .collect();
+        let total = 112.0 + btn_w.iter().map(|b| b + 8.0).sum::<f64>();
+        let mut by = y + 2.0;
+        if bx + total > x + vw {
+            bx = x;
+            by = y + 48.0;
+            y += 44.0;
         }
-        y += 52.0;
-
-        // Description box.
-        let inner = main_w - 24.0;
-        let mut by = 12.0;
-        w.desc_meta.setFrame(rect(12.0, by, inner, 20.0));
-        by += 26.0;
-        let dh = text_height(&w.desc, inner);
-        w.desc.setFrame(rect(12.0, by, inner, dh));
-        by += dh + 8.0;
-        for c in &w.chapters {
-            c.setFrame(rect(12.0, by, inner, 20.0));
-            by += 22.0;
+        w.subscribe.setFrame(rect(bx, by, 112.0, 36.0));
+        bx += 120.0;
+        for (p, pw) in w.pills.iter().zip(&btn_w) {
+            p.setFrame(rect(bx, by, *pw, 36.0));
+            bx += pw + 8.0;
         }
-        w.desc_box.setFrame(rect(x, y, main_w, by + 12.0));
-        y += by + 12.0 + 24.0;
+        y += 56.0;
 
-        let place_up_next = |y: &mut f64, ux: f64, uw: f64| {
-            w.up_next_head.setFrame(rect(ux, *y, uw, 26.0));
-            *y += 36.0;
-            for r in &w.up_next {
-                let h = layout_up_next_row(r, uw);
-                r.setFrame(rect(ux, *y, uw, h));
-                *y += h + 12.0;
-            }
-        };
-        let mut side_y = 20.0;
+        w.desc_meta.setFrame(rect(x, y, vw, 20.0));
+        y += 24.0;
+        let dh = text_height(&w.desc, vw).min(40.0);
+        w.desc.setFrame(rect(x, y, vw, dh));
+        y += dh + 20.0;
+
         if two {
-            place_up_next(&mut side_y, x + main_w + 24.0, UP_NEXT_W);
-        } else {
-            place_up_next(&mut y, x, main_w);
-            y += 12.0;
+            crate::watchside::attach(&v.root);
+            // The column sits to the right of the page, in the window's coordinates.
+            crate::watchside::layout(rect(f.origin.x + width, f.origin.y, SIDE_W, f.size.height));
         }
 
-        w.comments_head.setFrame(rect(x, y, main_w, 26.0));
+        w.comments_head.setFrame(rect(x, y, vw, 26.0));
         y += 40.0;
         for c in &w.comments {
-            let h = layout_comment(c, main_w);
-            c.setFrame(rect(x, y, main_w, h));
+            let h = layout_comment(c, vw);
+            c.setFrame(rect(x, y, vw, h));
             y += h + 16.0;
         }
         if !w.more.isHidden() {
             w.more.setFrame(rect(x, y, 200.0, 36.0));
             y += 52.0;
         }
-        let height = (y + 40.0).max(side_y + 40.0);
-        w.doc.setFrame(rect(0.0, 0.0, width, height));
+        if !two {
+            // Narrow window: Up next follows the comments.
+            crate::watchside::attach(&w.doc);
+            let side_h = 560.0;
+            crate::watchside::layout(rect(x, y, vw, side_h));
+            y += side_h + 24.0;
+        }
+        w.doc.setFrame(rect(0.0, 0.0, width, y + 40.0));
     }
 
     fn fetch_comments(&self, token: String) {
@@ -567,7 +670,7 @@ fn layout_comment(row: &NSView, w: f64) -> f64 {
 }
 
 /// Seconds as "1:02:15" or "3:40".
-fn clock(s: u64) -> String {
+pub(crate) fn clock(s: u64) -> String {
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
@@ -578,6 +681,19 @@ fn clock(s: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn picture_leaves_room_for_the_title_and_comments() {
+        // 1440 x 900: the page is about 856 wide and 900 high.
+        let (w, h) = super::picture_size(856.0, 900.0);
+        assert!(
+            h <= 900.0 - 400.0 && (w / h - 16.0 / 9.0).abs() < 0.02,
+            "{w} {h}"
+        );
+        // A narrow window keeps 16:9 and never exceeds its column.
+        let (w, h) = super::picture_size(400.0, 900.0);
+        assert_eq!((w, h), (400.0, 225.0));
+    }
+
     #[test]
     fn clock_formats_like_youtube() {
         assert_eq!(super::clock(0), "0:00");

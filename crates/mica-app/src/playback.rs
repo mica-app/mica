@@ -16,13 +16,16 @@ use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send,
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
+use crate::keys::Act;
 use crate::player::{self, Height, Player};
 use crate::system::{self, Pip};
 use crate::theme::*;
-use crate::ui::{Route, label, pill_button, rect};
+use crate::ui::{FlipView, Route, flip, label, pill_button, rect};
 use crate::{data, guard, state};
 
 const BAR_H: f64 = 44.0;
+/// The strip under the picture that holds the timeline and buttons.
+pub(crate) const STRIP_H: f64 = BAR_H;
 const SAVE_EVERY_S: f64 = 5.0;
 const QUALITIES: [(&str, Height); 5] = [
     ("Auto", Height::Auto),
@@ -161,6 +164,8 @@ struct Session {
     id: String,
     next: Option<String>,
     host: Retained<VideoHost>,
+    /// The dark rounded backdrop of the picture; the strip under it stays clear.
+    pic: Retained<FlipView>,
     target: Retained<PlayTarget>,
     controls: Option<Controls>,
     notice: Option<Notice>,
@@ -179,6 +184,11 @@ struct Session {
     last_caption: usize,
     /// The user's pick (`Some(None)` is off); kept across quality changes.
     caption_choice: Option<Option<usize>>,
+    /// Full screen as of the last layout, and ticks since the pointer last moved there.
+    fs: bool,
+    idle: u32,
+    shown: bool,
+    mouse: (f64, f64),
 }
 
 thread_local! {
@@ -194,6 +204,12 @@ thread_local! {
 fn pick_autoplay(next: Option<&str>, chain: &[String]) -> Option<String> {
     next.filter(|n| !chain.iter().any(|c| c == n))
         .map(str::to_owned)
+}
+
+thread_local! {
+    /// Focus got to a control by Tab: then Space presses it. A mouse click clears this,
+    /// and Space plays or pauses again.
+    static KEYBOARD_NAV: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 thread_local!(static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) });
@@ -214,6 +230,8 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
     // SAFETY: `init` on a freshly allocated view.
     let host: Retained<VideoHost> = unsafe { msg_send![VideoHost::alloc(mtm), init] };
     host.setWantsLayer(true);
+    let pic = flip(mtm, Some(0x0B0E10), CARD_RADIUS);
+    host.addSubview(&pic);
     // SAFETY: `init` on a freshly allocated object.
     let target: Retained<PlayTarget> = unsafe { msg_send![PlayTarget::alloc(mtm), init] };
     SESSION.with_borrow_mut(|s| {
@@ -221,6 +239,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             id: id.to_owned(),
             next,
             host: host.clone(),
+            pic,
             target,
             controls: None,
             notice: None,
@@ -238,6 +257,10 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             captions_checked: false,
             last_caption: 0,
             caption_choice: None,
+            fs: false,
+            idle: 0,
+            shown: true,
+            mouse: (0.0, 0.0),
         });
     });
     #[cfg(feature = "test-hooks")]
@@ -362,9 +385,10 @@ fn build_controls(mtm: MainThreadMarker) {
         return;
     }
     let t: &AnyObject = &target;
+    let ink = ink_for(&host);
     let btn = |title: &str, action| {
         let b = pill_button(mtm, title, Some(t), action, false);
-        b.setAttributedTitle(&crate::ui::attributed(title, 13.0, true, BADGE_INK));
+        b.setAttributedTitle(&crate::ui::attributed(title, 13.0, true, ink));
         if let Some(l) = b.layer() {
             l.setBackgroundColor(Some(&color_a(0x000000, 0.0).CGColor()));
         }
@@ -394,7 +418,7 @@ fn build_controls(mtm: MainThreadMarker) {
     };
     seek.setAccessibilityLabel(Some(&NSString::from_str("Seek")));
     volume.setAccessibilityLabel(Some(&NSString::from_str("Volume")));
-    let time = label(mtm, "0:00 / 0:00", 13.0, true, BADGE_INK);
+    let time = label(mtm, "0:00 / 0:00", 13.0, true, ink);
     let quality = NSPopUpButton::initWithFrame_pullsDown(
         NSPopUpButton::alloc(mtm),
         rect(0.0, 0.0, 90.0, 26.0),
@@ -467,6 +491,10 @@ fn install_runtime(mtm: MainThreadMarker) {
     let keys = block2::RcBlock::new(|e: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: AppKit passes a valid event for the call.
         let ev = unsafe { e.as_ref() };
+        if ev.r#type() == NSEventType::LeftMouseDown {
+            KEYBOARD_NAV.set(false);
+            return e.as_ptr();
+        }
         if guard(|| on_key(ev)) {
             std::ptr::null_mut()
         } else {
@@ -475,7 +503,10 @@ fn install_runtime(mtm: MainThreadMarker) {
     });
     // SAFETY: the handler returns the event or null to swallow it.
     let monitor = unsafe {
-        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &keys)
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+            NSEventMask::KeyDown | NSEventMask::LeftMouseDown,
+            &keys,
+        )
     };
     let hide = block2::RcBlock::new(|_n: NonNull<NSNotification>| {
         guard(|| {
@@ -507,7 +538,31 @@ fn install_runtime(mtm: MainThreadMarker) {
     });
 }
 
-/// Space, arrows and F while the Watch screen has a player and no text field has focus.
+/// The key's name as `keys::act` spells it: special keys by code, others by character.
+fn key_name(ev: &NSEvent) -> Option<String> {
+    let named = match ev.keyCode() {
+        49 => "space",
+        123 => "left",
+        124 => "right",
+        125 => "down",
+        126 => "up",
+        115 => "home",
+        119 => "end",
+        53 => "esc",
+        43 => ",",
+        47 => ".",
+        44 => "/",
+        _ => "",
+    };
+    if !named.is_empty() {
+        return Some(named.to_owned());
+    }
+    let c = ev.charactersIgnoringModifiers()?.to_string().to_lowercase();
+    (c.chars().count() == 1).then_some(c)
+}
+
+/// YouTube's keys while the video page or the corner player has a player and no text
+/// field is being edited, whatever was clicked last.
 fn on_key(ev: &NSEvent) -> bool {
     let busy = ev.modifierFlags().intersects(
         NSEventModifierFlags::Command
@@ -518,34 +573,201 @@ fn on_key(ev: &NSEvent) -> bool {
         return false;
     };
     let win = ev.window(mtm);
-    let ours = with(|s| s.host.window() == win && s.player.is_some()).unwrap_or(false);
-    // Focused buttons, sliders and text fields keep their own keys.
-    let focused = win
-        .as_ref()
-        .and_then(|w| w.firstResponder())
-        .is_some_and(|r| r.isKindOfClass(NSText::class()) || r.isKindOfClass(NSControl::class()));
-    let editing = win
-        .as_ref()
-        .and_then(|w| w.firstResponder())
-        .is_some_and(|r| r.isKindOfClass(NSText::class()));
-    if ev.keyCode() == 53 && !busy && ours && !editing && is_full_screen() {
-        toggle_full_screen();
-        return true;
-    }
-    if busy || focused || !ours {
+    let responder = win.as_ref().and_then(|w| w.firstResponder());
+    if ev.keyCode() == 48 {
+        KEYBOARD_NAV.set(true);
         return false;
     }
-    match ev.keyCode() {
-        35 if !ev.modifierFlags().contains(NSEventModifierFlags::Shift) => toggle_pip(),
-        8 => toggle_captions(),
-        49 => toggle(),
-        123 => seek_by(-5.0),
-        124 => seek_by(5.0),
-        3 => toggle_full_screen(),
-        _ => return false,
+    let ours = with(|s| s.host.window() == win && s.player.is_some()).unwrap_or(false);
+    let editing = responder
+        .as_ref()
+        .is_some_and(|r| r.isKindOfClass(NSText::class()));
+    if busy || editing || !ours {
+        return false;
     }
+    let on_button = responder
+        .as_ref()
+        .is_some_and(|r| r.isKindOfClass(NSButton::class()));
+    if KEYBOARD_NAV.get() && on_button && matches!(ev.keyCode(), 49 | 36) {
+        return false;
+    }
+    let Some(name) = key_name(ev) else {
+        return false;
+    };
+    let shift = ev.modifierFlags().contains(NSEventModifierFlags::Shift);
+    let keymap = crate::state::keymap();
+    let rebound = |id: &str| {
+        mica_core::commands::find(id)
+            .filter(|c| keymap.is_changed(c.id))
+            .map(|c| keymap.keys(c))
+    };
+    let Some(a) = crate::keys::act(&name, shift, &rebound) else {
+        return false;
+    };
+    if a == Act::Leave && !is_full_screen() && !crate::keyhud::help_open() {
+        return false;
+    }
+    run_act(mtm, a);
     true
 }
+
+/// The picture's rectangle inside the video area (everything above the strip).
+fn pic_rect(host: &NSView) -> NSRect {
+    let b = host.bounds();
+    let strip = if host.isInFullScreenMode() {
+        0.0
+    } else {
+        STRIP_H
+    };
+    rect(0.0, 0.0, b.size.width, (b.size.height - strip).max(0.0))
+}
+
+fn say(mtm: MainThreadMarker, text: &str) {
+    if let Some(host) = with(|s| s.host.clone()) {
+        crate::keyhud::flash(mtm, &host, text, pic_rect(&host));
+    }
+}
+
+fn run_act(mtm: MainThreadMarker, a: Act) {
+    if a != Act::Help {
+        crate::keyhud::close_help();
+    }
+    let said: Option<String> = match a {
+        Act::PlayPause => {
+            let was = with(|s| s.player.as_ref().is_some_and(Player::is_playing)).unwrap_or(false);
+            toggle();
+            Some(if was { "Paused" } else { "Playing" }.into())
+        }
+        Act::Seek(d) => {
+            seek_by(f64::from(d));
+            Some(format!(
+                "{} {} s",
+                if d < 0 { "Back" } else { "Forward" },
+                d.abs()
+            ))
+        }
+        Act::Volume(d) => with(|s| {
+            let p = s.player.as_ref()?;
+            let v = (p.volume() + d as f32 / 100.0).clamp(0.0, 1.0);
+            p.set_volume(v);
+            if let Some(c) = &s.controls {
+                c.volume.setDoubleValue(f64::from(v));
+            }
+            Some(format!("Volume {}%", (v * 100.0).round()))
+        })
+        .flatten(),
+        Act::Mute => with(|s| {
+            let p = s.player.as_ref()?;
+            // Test runs stay silent whatever is pressed.
+            let silent = std::env::var_os("MICA_TEST_WINDOW").is_some()
+                || std::env::var_os("MICA_TEST_MUTE").is_some();
+            let to = !p.muted() || silent;
+            p.set_muted(to);
+            Some(if to { "Muted" } else { "Sound on" }.to_owned())
+        })
+        .flatten(),
+        Act::Speed(d) => with(|s| {
+            let p = s.player.as_ref()?;
+            let r = crate::keys::step_speed(p.speed().max(0.25), d);
+            p.set_speed(r as f32);
+            Some(format!("Speed {r}x"))
+        })
+        .flatten(),
+        Act::Percent(n) => with(|s| {
+            let p = s.player.as_ref()?;
+            p.seek_to(crate::keys::percent_position(n, p.duration()));
+            Some(format!("{}%", u32::from(n) * 10))
+        })
+        .flatten(),
+        Act::Start | Act::End => {
+            with(|s| {
+                if let Some(p) = &s.player {
+                    p.seek_to(if a == Act::Start { 0.0 } else { p.duration() });
+                }
+            });
+            refresh();
+            Some(if a == Act::Start { "Start" } else { "End" }.into())
+        }
+        Act::Frame(d) => with(|s| {
+            let p = s.player.as_ref().filter(|p| !p.is_playing())?;
+            p.step(d as isize);
+            Some(
+                if d < 0 {
+                    "Back one frame"
+                } else {
+                    "Forward one frame"
+                }
+                .to_owned(),
+            )
+        })
+        .flatten(),
+        Act::Captions => {
+            toggle_captions();
+            None
+        }
+        Act::Pip => {
+            toggle_pip();
+            None
+        }
+        Act::Full => {
+            toggle_full_screen();
+            None
+        }
+        Act::Leave => {
+            if crate::keyhud::help_open() {
+                crate::keyhud::close_help();
+            } else {
+                toggle_full_screen();
+            }
+            None
+        }
+        Act::Theatre => {
+            let wide = crate::watch::toggle_wide();
+            Some(if wide { "Wide video" } else { "Normal width" }.into())
+        }
+        Act::Mini => {
+            toggle_mini();
+            None
+        }
+        Act::NextVideo => {
+            if let Some(n) = with(|s| s.next.clone()).flatten() {
+                crate::with_app(|d| d.navigate(Route::Watch(n)));
+                None
+            } else {
+                Some("No next video".into())
+            }
+        }
+        Act::PrevVideo => {
+            let prev = CHAIN.with_borrow(|c| c.len().checked_sub(2).map(|i| c[i].clone()));
+            if let Some(p) = prev {
+                CHAIN.with_borrow_mut(|c| {
+                    c.pop();
+                });
+                AUTOPLAYED.set(true);
+                crate::with_app(|d| d.navigate(Route::Watch(p)));
+                None
+            } else {
+                Some("No previous video".into())
+            }
+        }
+        Act::Search => {
+            crate::palette::toggle(mtm);
+            None
+        }
+        Act::Help => {
+            if let Some(host) = with(|s| s.host.clone()) {
+                crate::keyhud::toggle_help(mtm, &host, pic_rect(&host));
+            }
+            None
+        }
+    };
+    if let Some(t) = said {
+        say(mtm, &t);
+    }
+}
+
+/// Switch between the video page and the corner player (key I).
+fn toggle_mini() {}
 
 fn toggle() {
     with(|s| {
@@ -894,6 +1116,7 @@ fn fmt_time(s: f64) -> String {
 /// Every 0.5 s: controls, the stall nudge (each second), progress saving, autoplay.
 fn tick() {
     refresh();
+    auto_hide();
     captions_tick();
     with(|s| {
         if let Some(p) = &s.player {
@@ -949,7 +1172,7 @@ fn refresh() {
             if p.is_playing() { "Pause" } else { "Play" },
             13.0,
             true,
-            BADGE_INK,
+            ink_for(&s.host),
         ));
         c.time.setStringValue(&NSString::from_str(&format!(
             "{} / {}",
@@ -962,16 +1185,90 @@ fn refresh() {
     });
 }
 
+/// Text colour of the controls: on the page they sit on the ground, in full screen over
+/// the picture.
+fn ink_for(host: &NSView) -> u32 {
+    if host.isInFullScreenMode() {
+        BADGE_INK
+    } else {
+        pal().ink
+    }
+}
+
+fn restyle(c: &Controls, ink: u32) {
+    for (b, t) in [(&c.full, "Full screen"), (&c.pip, "PiP")] {
+        b.setAttributedTitle(&crate::ui::attributed(t, 13.0, true, ink));
+    }
+    c.time.setTextColor(Some(&color(ink)));
+}
+
+impl Controls {
+    fn views(&self) -> [&NSView; 8] {
+        [
+            &self.play,
+            &self.seek,
+            &self.time,
+            &self.volume,
+            &self.quality,
+            &self.captions,
+            &self.pip,
+            &self.full,
+        ]
+    }
+}
+
+/// Full screen only: the controls fade out when the pointer has rested for 2.5 s and
+/// come back when it moves.
+fn auto_hide() {
+    with(|s| {
+        let Some(c) = &s.controls else { return };
+        if !s.fs {
+            return;
+        }
+        let m = NSEvent::mouseLocation();
+        let moved = (m.x - s.mouse.0).abs() + (m.y - s.mouse.1).abs() > 1.0;
+        s.mouse = (m.x, m.y);
+        s.idle = if moved { 0 } else { s.idle + 1 };
+        let want = s.idle < 5 || s.player.as_ref().is_some_and(|p| !p.is_playing());
+        if want != s.shown {
+            s.shown = want;
+            for v in c.views() {
+                crate::keyhud::set_opacity(v, if want { 1.0 } else { 0.0 });
+            }
+        }
+    });
+}
+
 /// Fit the video to the view and put the controls along the bottom.
 pub(crate) fn relayout() {
     with(|s| {
         let b = s.host.bounds();
         let (w, h) = (b.size.width, b.size.height);
+        let full = s.host.isInFullScreenMode();
+        let pic = pic_rect(&s.host);
+        s.pic.setFrame(pic);
+        if let Some(l) = s.pic.layer() {
+            l.setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
+        }
         if let Some(p) = &s.player {
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
-            p.layer().setFrame(b);
+            p.layer().setFrame(pic);
+            p.layer()
+                .setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
+            p.layer().setMasksToBounds(true);
             objc2_quartz_core::CATransaction::commit();
+        }
+        if full != s.fs {
+            s.fs = full;
+            s.idle = 0;
+            s.shown = true;
+            if let Some(c) = &s.controls {
+                restyle(c, ink_for(&s.host));
+                for v in c.views() {
+                    crate::keyhud::set_opacity(v, 1.0);
+                }
+            }
         }
         if let Some(n) = &s.notice {
             n.line
@@ -985,6 +1282,18 @@ pub(crate) fn relayout() {
         }
         if let Some(c) = &s.controls {
             let y = h - BAR_H;
+            // Docked at the top of the right column the strip keeps only play, time and
+            // the timeline.
+            let compact = w < 600.0;
+            for v in [
+                &c.volume as &NSView,
+                &c.quality,
+                &c.captions,
+                &c.pip,
+                &c.full,
+            ] {
+                v.setHidden(compact);
+            }
             c.play.setFrame(rect(8.0, y + 6.0, 64.0, 32.0));
             c.full.setFrame(rect(w - 108.0, y + 6.0, 100.0, 32.0));
             c.quality.setFrame(rect(w - 208.0, y + 9.0, 92.0, 26.0));
@@ -992,8 +1301,13 @@ pub(crate) fn relayout() {
             c.pip.setFrame(rect(w - 366.0, y + 6.0, 44.0, 32.0));
             c.volume.setFrame(rect(w - 454.0, y + 12.0, 84.0, 20.0));
             c.time.setFrame(rect(76.0, y + 13.0, 110.0, 18.0));
+            let seek_w = if compact {
+                w - 190.0 - 8.0
+            } else {
+                w - 190.0 - 462.0
+            };
             c.seek
-                .setFrame(rect(190.0, y + 12.0, (w - 190.0 - 462.0).max(40.0), 20.0));
+                .setFrame(rect(190.0, y + 12.0, seek_w.max(40.0), 20.0));
             crate::sponsor::layout(c.seek.frame(), y);
         }
     });
@@ -1002,6 +1316,7 @@ pub(crate) fn relayout() {
 /// Leaving the Watch screen: stop the player, drop the layer, remove timer and monitors
 /// (plan §7 "Releasing memory").
 pub(crate) fn stop() {
+    crate::keyhud::clear();
     let Some(mut s) = SESSION.with_borrow_mut(Option::take) else {
         return;
     };
@@ -1092,6 +1407,42 @@ fn test_hooks() {
     }
     if std::env::var_os("MICA_SYS_TEST").is_some() {
         sys_test(n);
+    }
+    // MICA_TEST_KEYS="space,j,shift+.,9": one key per tick from tick 24, through the
+    // same table and actions as a real key press (not the NSEvent decoding).
+    if let Ok(keys) = std::env::var("MICA_TEST_KEYS")
+        && n >= 24
+        && let Some(k) = keys.split(',').nth((n - 24) as usize)
+        && let Some(mtm) = MainThreadMarker::new()
+    {
+        let (shift, name) = k.strip_prefix("shift+").map_or((false, k), |r| (true, r));
+        let a = crate::keys::act(name, shift, &|_| None);
+        eprintln!("key {k} -> {a:?}");
+        if let Some(a) = a {
+            run_act(mtm, a);
+        }
+        let st = with(|s| {
+            s.player.as_ref().map(|p| {
+                format!(
+                    "pos={:.1} dur={:.0} vol={:.2} muted={} speed={} playing={}",
+                    p.position(),
+                    p.duration(),
+                    p.volume(),
+                    p.muted(),
+                    p.speed(),
+                    p.is_playing()
+                )
+            })
+        })
+        .flatten();
+        eprintln!("key state {}", st.unwrap_or_default());
+    }
+    if n == 24
+        && let Some(y) = std::env::var("MICA_TEST_SCROLL")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+    {
+        crate::with_app(|d| d.test_scroll(y));
     }
     let leave = std::env::var("MICA_PLAY_LEAVE_AFTER")
         .ok()
