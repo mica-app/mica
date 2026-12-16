@@ -1459,6 +1459,8 @@ pub(crate) fn error_line(e: &YtError) -> (&'static str, bool, bool) {
 fn show_error(mtm: MainThreadMarker, e: &YtError) {
     eprintln!("mica: playback: {}", data::err_kind(e));
     let (line, retry, browser) = error_line(e);
+    // The notice must not sit under the card's picture.
+    crate::with_app(|d| d.watch_first_frame());
     with(|s| {
         s.player = None;
         let t: &AnyObject = &s.target;

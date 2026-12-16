@@ -20,6 +20,7 @@ mod intro;
 mod keyhud;
 mod keys;
 mod launch;
+mod links;
 mod menus;
 mod mousemon;
 mod navprobe;
@@ -31,6 +32,7 @@ mod playback;
 mod player;
 mod playicons;
 mod preview;
+mod richtext;
 mod settings;
 mod shorts;
 #[allow(dead_code)] // the in-memory stub is for tests and examples

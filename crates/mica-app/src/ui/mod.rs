@@ -702,6 +702,20 @@ define_class!(
             })
         }
 
+        #[unsafe(method(toggleDescription:))]
+        fn toggle_description_action(&self, _s: Option<&AnyObject>) {
+            guard(|| self.toggle_description())
+        }
+
+        #[unsafe(method(readMore:))]
+        fn read_more_action(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = sender {
+                    self.read_more(b);
+                }
+            })
+        }
+
         #[unsafe(method(copyLink:))]
         fn copy_link(&self, _s: Option<&AnyObject>) {
             guard(|| self.copy_watch_link())
@@ -1180,6 +1194,7 @@ impl Delegate {
                     crate::on_main(move |d| match what.as_str() {
                         "card" => d.home_test_click_first(),
                         "back" => d.go(-1),
+                        "desc" => d.toggle_description(),
                         other => {
                             if let Some(r) = test_route(other) {
                                 d.navigate(r);
@@ -1943,6 +1958,14 @@ impl Delegate {
         if generation != self.ivars().generation.get() {
             return;
         }
+        // YouTube answers a removed video with an empty page.
+        let r = r.and_then(|p| {
+            if p.title.is_empty() && p.related.is_empty() {
+                Err(YtError::Removed(p.id))
+            } else {
+                Ok(p)
+            }
+        });
         match r {
             Ok(page) => {
                 self.show_status("", false);
@@ -2119,6 +2142,8 @@ fn error_line(e: &YtError) -> &'static str {
         YtError::Parse(_) | YtError::TooLarge | YtError::ClientRejected => {
             "YouTube changed something Mica doesn't understand yet."
         }
+        YtError::Removed(_) => "This video isn't available any more.",
+        YtError::Private => "This video is private.",
         _ => "Couldn't load this page.",
     }
 }

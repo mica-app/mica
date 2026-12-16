@@ -38,6 +38,9 @@ pub(crate) fn announce(view: &NSView, text: &str) {
 
 /// Height a wrapping label needs at width `w`.
 pub(crate) fn text_height(label: &NSView, w: f64) -> f64 {
+    if let Some(tv) = label.downcast_ref::<NSTextView>() {
+        return crate::richtext::height(tv, w);
+    }
     label
         .downcast_ref::<NSTextField>()
         .and_then(|t| t.cell())

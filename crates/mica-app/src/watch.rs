@@ -55,7 +55,10 @@ pub(crate) struct WatchViews {
     /// Watch later, Copy link.
     pills: Vec<Retained<NSButton>>,
     desc_meta: Retained<NSTextField>,
-    desc: Retained<NSTextField>,
+    desc: Retained<objc2_app_kit::NSTextView>,
+    /// Show more / Show less, on the views line.
+    desc_toggle: Retained<NSButton>,
+    desc_open: bool,
     comments_head: Retained<NSTextField>,
     comments: Vec<Retained<FlipView>>,
     more: Retained<NSButton>,
@@ -95,6 +98,31 @@ impl Delegate {
                 return;
             };
             w.title.setStringValue(&NSString::from_str(&t));
+        }
+        self.layout_watch();
+    }
+
+    pub(crate) fn toggle_description(&self) {
+        {
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut() else { return };
+            w.desc_open = !w.desc_open;
+            let t = if w.desc_open {
+                "Show less"
+            } else {
+                "Show more"
+            };
+            w.desc_toggle
+                .setAttributedTitle(&attributed(t, 14.0, true, pal().ink));
+        }
+        self.layout_watch();
+    }
+
+    /// Open one long comment in full.
+    pub(crate) fn read_more(&self, button: &NSButton) {
+        // SAFETY: property read on the main thread.
+        if let Some(row) = unsafe { button.superview() } {
+            row.setIdentifier(Some(&NSString::from_str("open")));
         }
         self.layout_watch();
     }
@@ -249,8 +277,9 @@ impl Delegate {
             true,
             pal().ink,
         );
-        let desc = wrapping(mtm, &page.description, 14.0, false, pal().mute, 2);
-        desc.setSelectable(true);
+        let desc = crate::richtext::view(mtm, &page.description, 14.0, pal().mute, 2);
+        let desc_toggle = pill_button(mtm, "Show more", t, sel!(toggleDescription:), false);
+        desc_toggle.setHidden(true);
 
         let comments_head = label(mtm, "Comments", 20.0, true, pal().ink);
         let more = pill_button(mtm, "Show more comments", t, sel!(moreComments:), false);
@@ -277,6 +306,7 @@ impl Delegate {
             &subscribe,
             &desc_meta,
             &desc,
+            &desc_toggle,
             &comments_head,
             &more,
         ] {
@@ -316,6 +346,8 @@ impl Delegate {
             pills,
             desc_meta,
             desc,
+            desc_toggle,
+            desc_open: false,
             comments_head,
             comments: Vec::new(),
             more,
@@ -451,8 +483,7 @@ impl Delegate {
                 [page.views.as_deref(), page.published.as_deref()],
                 " · ",
             )));
-            w.desc
-                .setStringValue(&NSString::from_str(&page.description));
+            crate::richtext::set_text(&w.desc, &page.description, 14.0, pal().mute);
             w.loading = false;
             w.comments_token = None;
             w.page = page.clone();
@@ -751,8 +782,19 @@ impl Delegate {
         w.desc_meta.setFrame(rect(x, y, vw, 20.0));
         y += 24.0;
         // A fixed two lines, so the placeholder and the real text take the same room.
-        let dh = 40.0;
+        crate::richtext::set_lines(&w.desc, 0);
+        let full = crate::richtext::height(&w.desc, vw);
+        let needs = !w.loading && full > 41.0;
+        let dh = if w.desc_open && needs {
+            full
+        } else {
+            crate::richtext::set_lines(&w.desc, 2);
+            40.0
+        };
         w.desc.setFrame(rect(x, y, vw, dh));
+        w.desc_toggle.setHidden(!needs);
+        w.desc_toggle
+            .setFrame(rect(x + vw - 112.0, y - 28.0, 112.0, 28.0));
         let (meta_y, desc_y) = (y - 24.0, y);
         y += dh + 20.0;
 
@@ -884,8 +926,7 @@ impl Delegate {
             true,
             pal().ink,
         );
-        let text = wrapping(mtm, &c.text, 14.0, false, pal().ink, 12);
-        text.setSelectable(true);
+        let text = crate::richtext::view(mtm, &c.text, 14.0, pal().ink, 6);
         let likes = label(
             mtm,
             &join(
@@ -899,7 +940,9 @@ impl Delegate {
             false,
             pal().mute,
         );
-        for v in [&*avatar as &NSView, &head, &text, &likes] {
+        let more = pill_button(mtm, "Read more", self.target(), sel!(readMore:), false);
+        more.setHidden(true);
+        for v in [&*avatar as &NSView, &head, &text, &likes, &more] {
             row.addSubview(v);
         }
         row.setAccessibilityElement(true);
@@ -962,6 +1005,7 @@ fn layout_comment(row: &NSView, w: f64) -> f64 {
     let tx = 44.0;
     let tw = w - tx;
     let mut y = 0.0;
+    let mut cut = false;
     for (i, v) in subs.iter().enumerate() {
         match i {
             0 => v.setFrame(rect(0.0, 0.0, 32.0, 32.0)),
@@ -970,9 +1014,27 @@ fn layout_comment(row: &NSView, w: f64) -> f64 {
                 y = 22.0;
             }
             2 => {
-                let h = text_height(&v, tw);
+                let open = row.identifier().is_some_and(|i| i.to_string() == "open");
+                let tv = v.downcast_ref::<NSTextView>();
+                if let Some(tv) = tv {
+                    crate::richtext::set_lines(tv, 0);
+                }
+                let full = text_height(&v, tw);
+                let mut h = full;
+                if !open && let Some(tv) = tv {
+                    crate::richtext::set_lines(tv, 6);
+                    h = text_height(&v, tw);
+                    cut = full > h + 1.0;
+                }
                 v.setFrame(rect(tx, y, tw, h));
                 y += h + 4.0;
+            }
+            4 => {
+                v.setHidden(!cut);
+                if cut {
+                    v.setFrame(rect(tx, y, 96.0, 28.0));
+                    y += 32.0;
+                }
             }
             _ => {
                 v.setFrame(rect(tx, y, tw, 17.0));
