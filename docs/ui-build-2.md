@@ -253,10 +253,15 @@ Owner, 2026-12-16 evening, from using the beta:
 
 Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The technical plan limits it to downloaded files, because an AVPlayer audio mix does not work on HLS. A spike checks other routes first. Off by default, costs nothing until used, with a limiter so it does not distort. Never cut: memory limits, privacy, no known crash, working updates.
 
+### Review 1, 16 December: using Mica like YouTube
+
+Before 1.0, in this order. Tonight: volume, mute and speed carry over; keys of the small player stay out of browsing; unavailable videos; description opens, with links and timestamps; results pages can be searched again; pasted YouTube links open; more results load on scrolling; no blank page while a video loads; slow navigation. Next: removing single videos from Watch later and History, playlists, right-click menus, comment replies and sorting, share and save, live streams, Up next in narrow windows. Then: retry of failed pictures and after the internet returns, and messages that name features Mica does not have (downloads while offline, age-restricted "in 1.1").
+
 ## What we learn goes here
 
 Dated, one line each, and the next brief includes them.
 
 - 2026-12-16: the blind reviewer's best findings were about what the app does, not how it looks. Every later review is also asked to use it as a new user.
+- 2026-12-16: builders checked only what they built, so the owner found basic faults by using the beta. A reviewer who uses the app as a YouTube viewer runs before every build the owner gets.
 - 2026-12-16: private session had gaps because every writer checks for itself. New code that stores anything goes through the one shared check.
 - 2026-12-16: one reviewer suggestion (load sources in parallel) would have undone a measured memory fix. Check each suggestion against earlier measurements before accepting it.
