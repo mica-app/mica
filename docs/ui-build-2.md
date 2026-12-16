@@ -59,6 +59,23 @@ Memory is checked after each part lands, not at the end. A part that goes over i
 - Topics (Music, Gaming, News and the rest) are rows on Home; their headings open the topic page.
 - The large picture replaces about four small ones on screen. Start at 960 x 540 (2 MB); go to 1280 x 720 (3.6 MB) only if the measured budget allows. One at a time; the previous one is released when the fade ends.
 
+### Look
+Asked for by the owner on 2026-12-16; they love these, so keep the surfaces and colours as on the design page.
+- Settings > Look: 8 dark surfaces (black rock, night dunes, cracked ice, moon, black marble, slate, mica, night sea), 6 light ones (chalk, salt dunes, snow craters, white marble, frost, paper), plain black and plain white, and a picture of one's own. Every choice is a tile with a small picture of Mica on it, and applies at once with a cross-fade. A light surface turns the whole app light.
+- Colour on any surface: none, ocean, teal, forest, olive, gold, copper, steel. The surface stays one grey channel used as a mask between the colour's ground and its highlight, so colour costs no extra memory. Ground, the picture's fade and the glass follow the colour.
+- Strength slider, videos per row. Own pictures are scaled to the screen, softened by a third, and get light or dark text by their brightness, changeable.
+- Only the chosen surface is in memory; the tiles use small pictures that load when the page opens. Generators: `.shared/new-look/grounds.py` and `lights.py`, our own work. Watch the 15 MB size limit: lossy greyscale, about 100 KB each.
+
+### Search
+- A glass search bar sits at the top of Home and opens the search bar in place. It finds videos and channels and offers to add a category. The bar's Search item stays.
+- Library tabs, Subscriptions, channels and category pages have the same bar in the same place; there it filters what is on the page as you type (title and channel), with a clear button and a plain line when nothing matches. ⌘F goes to it.
+
+### Shortcuts
+- YouTube's keys work whatever was clicked last, and in the small player too: Space or K, J, L, arrows, M, F, T, I, C, < and >, 0 to 9, Home, End, comma and full stop for one frame, Shift N, Shift P, /, Esc. ? shows the list. Never while typing. Space on a button reached with the keyboard presses that button; after a mouse click it always plays or pauses. A short label over the player confirms each key. Custom keys from Settings win.
+
+### Refresh
+- A Refresh button docks under the bar on Home, Shorts, Subscriptions, categories and channels, and ⌘R does the same. Rows swap in place and the large picture moves on.
+
 ### Categories on Home
 Asked for by the owner on 2026-12-16.
 - A "Find a category for Home" field under the large picture, with a few suggestions beside it. Typing "football" adds a Football row to Home and scrolls to it; a category that is already there is shown, never doubled. The search bar offers the same ("Add Football to Home").
@@ -85,6 +102,8 @@ Asked for by the owner on 2026-12-16: lock chosen features, or the whole app, as
 
 ### Motion
 - Only `opacity` and `transform` animate, on Core Animation's own thread. No animated blur, shadow, mask, gradient or layout.
+- Two speeds only: 140 ms for pointing and pressing, 260 ms for anything that changes, one curve (0.22, 1, 0.36, 1), one entrance (fade with 8 px). Nothing picks its own.
+- Settings panes are never rebuilt. A dragged row follows the pointer, the others make way, and the order is written on drop.
 - A change within a page touches only what changes (owner, 2026-12-16: picking a length flashed the whole page). Cards that stay keep their view and picture and slide, new ones fade in, nothing else is laid out or reloaded, and quick clicks retarget instead of queueing. This holds for lengths, Library tabs, channel filters, Watch later and settings.
 - The background never changes with the video, so there is nothing to cross-fade and nothing to band.
 - A picture fades in over 120 ms only after it is fully decoded, so nothing pops or shows half-drawn.
