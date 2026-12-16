@@ -165,7 +165,8 @@ pub(crate) async fn cached(
         .inspect_err(|_| eprintln!("mica: add-on request failed"))
         .ok()?;
     let small = shrink(&body);
-    if let Some(s) = store {
+    // The answer names the video: while private or paused, keep it in memory only.
+    if let Some(s) = store.filter(|_| state::may_remember()) {
         let (u, b) = (url.to_owned(), small.clone());
         let _ = tokio::task::spawn_blocking(move || s.cache_put(&u, &b, None, ttl_ms)).await;
     }

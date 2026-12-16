@@ -678,6 +678,18 @@ pub fn host_allowed(u: &Url) -> bool {
         && host_ok
 }
 
+/// Where the page, API and RSS requests (and their redirects) may go.
+pub fn api_url_allowed(u: &Url) -> bool {
+    u.scheme() == "https"
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+        && matches!(
+            u.host_str(),
+            Some("www.youtube.com" | "youtubei.googleapis.com")
+        )
+}
+
 /// Hosts that serve thumbnails, avatars and channel art.
 const IMAGE_HOSTS: [&str; 3] = ["i.ytimg.com", "yt3.ggpht.com", "yt3.googleusercontent.com"];
 
@@ -770,8 +782,35 @@ impl Endpoint {
     }
 }
 
+/// A client whose redirects may only end on URLs `allow` accepts (never a loopback
+/// address, not even in tests), so a wrong redirect host is refused before any connection.
+fn build_client(loopback: bool, allow: fn(&Url) -> bool) -> Result<reqwest::Client, YtError> {
+    let redirects = reqwest::redirect::Policy::custom(move |a| {
+        if a.previous().len() > 3 {
+            a.error("too many redirects")
+        } else if allow(a.url()) {
+            a.follow()
+        } else {
+            a.error("redirect to an untrusted host")
+        }
+    });
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .https_only(!loopback)
+        .redirect(redirects)
+        .pool_max_idle_per_host(1)
+        .pool_idle_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(YtError::from_reqwest)
+}
+
 pub struct Innertube {
+    /// Innertube and RSS: redirects only within [`api_url_allowed`].
     http: reqwest::Client,
+    /// Playlists: redirects only to googlevideo.com.
+    media_http: reqwest::Client,
+    /// Pictures: redirects only to the image hosts.
+    image_http: reqwest::Client,
     base: String,
     /// Test mode: `base` is a loopback address and may be plain http.
     loopback: bool,
@@ -792,25 +831,13 @@ impl Innertube {
         if !(host_allowed(&u) || loopback) {
             return Err(YtError::UntrustedUrl);
         }
-        let redirects = reqwest::redirect::Policy::custom(|a| {
-            if a.previous().len() > 3 {
-                a.error("too many redirects")
-            } else if host_allowed(a.url()) {
-                a.follow()
-            } else {
-                a.error("redirect to an untrusted host")
-            }
-        });
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .https_only(!loopback)
-            .redirect(redirects)
-            .pool_max_idle_per_host(1)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .build()
-            .map_err(YtError::from_reqwest)?;
+        let http = build_client(loopback, api_url_allowed)?;
+        let media_http = build_client(loopback, |u| media_url_allowed(u.as_str()))?;
+        let image_http = build_client(loopback, image_url_allowed)?;
         Ok(Innertube {
             http,
+            media_http,
+            image_http,
             base: base.trim_end_matches('/').to_owned(),
             loopback,
             clients,
@@ -829,7 +856,7 @@ impl Innertube {
             return Err(YtError::UntrustedUrl);
         }
         let resp = self
-            .http
+            .media_http
             .get(u)
             .send()
             .await
@@ -855,7 +882,7 @@ impl Innertube {
             return Err(YtError::UntrustedUrl);
         }
         let resp = self
-            .http
+            .image_http
             .get(u)
             .send()
             .await
@@ -889,19 +916,9 @@ impl Innertube {
         self.visitor.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// The visitor id learned from YouTube (persist it and restore with
-    /// [`set_visitor_data`](Self::set_visitor_data)).
+    /// The visitor id learned from YouTube. Memory only: never stored, never exported.
     pub fn visitor_data(&self) -> Option<String> {
         self.visitor_lock().clone()
-    }
-
-    /// Restore a persisted visitor id: non-empty, ≤ 1024 bytes, visible ASCII only.
-    pub fn set_visitor_data(&self, v: String) -> Result<(), YtError> {
-        if !valid_visitor(&v) {
-            return Err(YtError::InvalidInput("visitor data"));
-        }
-        *self.visitor_lock() = Some(v);
-        Ok(())
     }
 
     /// Forget the cached visitor id only if it is still the one that failed: another
@@ -1104,7 +1121,7 @@ mod tests {
     #[test]
     fn stale_visitor_reset_only_clears_the_failed_value() {
         let yt = Innertube::new().unwrap();
-        yt.set_visitor_data("fresh".into()).unwrap();
+        yt.learn_visitor(None, Some("fresh"));
         // A concurrent request failed with an older id: the fresh one must survive.
         yt.reset_visitor_if("old");
         assert_eq!(yt.visitor_data().as_deref(), Some("fresh"));

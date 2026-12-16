@@ -691,7 +691,7 @@ mod tests {
         .unwrap();
         a.hide_video("video000009", true).unwrap();
         a.put_setting("theme", "\"paper\"").unwrap();
-        a.set_visitor_data("CgtSECRETish").unwrap();
+        a.put_setting("visitor_data", "\"CgtSECRETish\"").unwrap();
         a.log_error(ErrorEntry {
             at: 1,
             kind: "k".into(),
@@ -729,7 +729,6 @@ mod tests {
             b.setting_rows().unwrap(),
             [("theme".into(), "\"paper\"".into())]
         );
-        assert_eq!(b.visitor_data().unwrap(), None);
         assert!(
             b.errors().unwrap().is_empty(),
             "the error log is not exported"
@@ -867,7 +866,6 @@ mod tests {
             s.setting_rows().unwrap(),
             [("theme".into(), "\"paper\"".into())]
         );
-        assert_eq!(s.visitor_data().unwrap(), None);
     }
 
     #[test]

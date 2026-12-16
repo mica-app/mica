@@ -78,8 +78,10 @@ impl Body {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptIn {
     SponsorBlock,
-    Dislikes,
+    /// DeArrow titles: a short hash prefix of each video id.
     DeArrow,
+    /// DeArrow pictures: the full video id of every card shown.
+    DeArrowThumbs,
     /// Online search suggestions: sends what is typed to YouTube, so off by default.
     SearchSuggestions,
 }
@@ -92,15 +94,13 @@ const HOSTS: &[&str] = &[
     "yt3.ggpht.com",
     // Channel avatars in WEB responses come from here as well.
     "yt3.googleusercontent.com",
-    "github.com",
-    "objects.githubusercontent.com",
 ];
 
 #[derive(Debug, Default)]
 pub struct Policy {
     sponsorblock: AtomicBool,
-    dislikes: AtomicBool,
     dearrow: AtomicBool,
+    dearrow_thumbs: AtomicBool,
     suggestions: AtomicBool,
     #[cfg(test)]
     loopback_ports: Vec<u16>,
@@ -110,8 +110,8 @@ impl Policy {
     fn flag(&self, a: OptIn) -> &AtomicBool {
         match a {
             OptIn::SponsorBlock => &self.sponsorblock,
-            OptIn::Dislikes => &self.dislikes,
             OptIn::DeArrow => &self.dearrow,
+            OptIn::DeArrowThumbs => &self.dearrow_thumbs,
             OptIn::SearchSuggestions => &self.suggestions,
         }
     }
@@ -128,11 +128,11 @@ impl Policy {
     /// state lives.
     pub fn follow(&self, s: &crate::Settings) {
         use crate::settings::{
-            ClickbaitFilter, DislikeCounts, SearchSuggestionsOnline, SponsorSkip,
+            ClickbaitFilter, ClickbaitThumbs, SearchSuggestionsOnline, SponsorSkip,
         };
         self.set(OptIn::SponsorBlock, s.get::<SponsorSkip>());
-        self.set(OptIn::Dislikes, s.get::<DislikeCounts>());
         self.set(OptIn::DeArrow, s.get::<ClickbaitFilter>());
+        self.set(OptIn::DeArrowThumbs, s.get::<ClickbaitThumbs>());
         self.set(OptIn::SearchSuggestions, s.get::<SearchSuggestionsOnline>());
     }
 
@@ -142,8 +142,7 @@ impl Policy {
                 .is_some_and(|s| !s.is_empty() && s.split('.').all(|l| !l.is_empty()))
             || (h == "sponsor.ajay.app"
                 && (self.is_on(OptIn::SponsorBlock) || self.is_on(OptIn::DeArrow)))
-            || (h == "dearrow-thumb.ajay.app" && self.is_on(OptIn::DeArrow))
-            || (h == "returnyoutubedislikeapi.com" && self.is_on(OptIn::Dislikes))
+            || (h == "dearrow-thumb.ajay.app" && self.is_on(OptIn::DeArrowThumbs))
             || (h == "suggestqueries-clients6.youtube.com" && self.is_on(OptIn::SearchSuggestions))
     }
 
@@ -160,15 +159,56 @@ impl Policy {
     }
 }
 
+const IMAGE_HOSTS: &[&str] = &[
+    "i.ytimg.com",
+    "yt3.ggpht.com",
+    "yt3.googleusercontent.com",
+    "dearrow-thumb.ajay.app",
+];
+
+impl Policy {
+    /// `allows`, and the host is of the kind the client is for: pictures only for the
+    /// picture client, add-on and page text only for the text client. A redirect from one
+    /// kind to the other is refused before any connection to it.
+    fn allows_kind(&self, u: &Url, image: bool) -> bool {
+        self.allows(u)
+            && (u.scheme() == "http"
+                || u.host_str().is_some_and(|h| {
+                    IMAGE_HOSTS.contains(&h) == image && !h.ends_with(".googlevideo.com")
+                }))
+    }
+}
+
 /// Whether `u` passes the allowlist with every add-on off (for URLs read from files).
 pub fn url_allowed(u: &str) -> bool {
     Url::parse(u).is_ok_and(|u| Policy::default().allows(&u))
+}
+
+fn build_client(policy: &Arc<Policy>, image: bool) -> Result<reqwest::Client, HttpError> {
+    let p = policy.clone();
+    let redirects = reqwest::redirect::Policy::custom(move |a| {
+        if a.previous().len() > 3 {
+            a.error("too many redirects")
+        } else if p.allows_kind(a.url(), image) {
+            a.follow()
+        } else {
+            a.error("redirect to an untrusted url")
+        }
+    });
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(redirects)
+        .pool_max_idle_per_host(1)
+        .pool_idle_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(HttpError::from_reqwest)
 }
 
 /// The system proxy (System Settings → Network) is honoured on purpose: people on school
 /// or work networks need it, and the allowlist is checked before any connection anyway.
 pub struct Http {
     client: reqwest::Client,
+    image_client: reqwest::Client,
     policy: Arc<Policy>,
 }
 
@@ -179,24 +219,13 @@ impl Http {
 
     fn with_policy(policy: Policy) -> Result<Http, HttpError> {
         let policy = Arc::new(policy);
-        let p = policy.clone();
-        let redirects = reqwest::redirect::Policy::custom(move |a| {
-            if a.previous().len() > 3 {
-                a.error("too many redirects")
-            } else if p.allows(a.url()) {
-                a.follow()
-            } else {
-                a.error("redirect to an untrusted url")
-            }
-        });
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .redirect(redirects)
-            .pool_max_idle_per_host(1)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .build()
-            .map_err(HttpError::from_reqwest)?;
-        Ok(Http { client, policy })
+        let client = build_client(&policy, false)?;
+        let image_client = build_client(&policy, true)?;
+        Ok(Http {
+            client,
+            image_client,
+            policy,
+        })
     }
 
     /// Also allow plain http to 127.0.0.1 on these ports. Test builds only, so release
@@ -225,7 +254,12 @@ impl Http {
 
     pub async fn get(&self, url: &str, body: Body) -> Result<Vec<u8>, HttpError> {
         let u = self.check(url)?;
-        self.send(self.client.get(u), body).await
+        let client = if body == Body::Image {
+            &self.image_client
+        } else {
+            &self.client
+        };
+        self.send(client.get(u), body).await
     }
 
     pub async fn post_json(
@@ -308,30 +342,53 @@ mod tests {
             "https://i.ytimg.com/vi/x/mqdefault.jpg",
             "https://yt3.ggpht.com/a=s88",
             "https://yt3.googleusercontent.com/a=s88",
-            "https://github.com/mica-app/mica/releases",
-            "https://objects.githubusercontent.com/x",
         ] {
             assert!(p.allows(&url(u)), "{u}");
         }
         assert!(!p.allows(&url("https://i9.ytimg.com/x")));
-        assert!(!p.allows(&url("https://raw.githubusercontent.com/x")));
+        for gone in [
+            "https://github.com/mica-app/mica/releases",
+            "https://objects.githubusercontent.com/x",
+            "https://returnyoutubedislikeapi.com/votes?videoId=x",
+        ] {
+            assert!(!p.allows(&url(gone)), "{gone} has no code using it");
+        }
     }
 
     #[test]
     fn addon_hosts_only_while_enabled() {
         let p = Policy::default();
         let sb = url("https://sponsor.ajay.app/api/skipSegments/abcd");
-        let ryd = url("https://returnyoutubedislikeapi.com/votes?videoId=x");
-        assert!(!p.allows(&sb) && !p.allows(&ryd));
+        assert!(!p.allows(&sb));
         p.set(OptIn::SponsorBlock, true);
-        assert!(p.allows(&sb) && !p.allows(&ryd));
+        assert!(p.allows(&sb));
         p.set(OptIn::SponsorBlock, false);
         p.set(OptIn::DeArrow, true);
         assert!(p.allows(&sb));
-        p.set(OptIn::Dislikes, true);
-        assert!(p.allows(&ryd));
-        p.set(OptIn::Dislikes, false);
-        assert!(!p.allows(&ryd));
+    }
+
+    #[test]
+    fn dearrow_pictures_have_their_own_switch() {
+        let p = Policy::default();
+        let t = url("https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=x");
+        p.set(OptIn::DeArrow, true);
+        assert!(!p.allows(&t), "titles alone never open the picture host");
+        p.set(OptIn::DeArrowThumbs, true);
+        assert!(p.allows(&t));
+    }
+
+    #[test]
+    fn each_client_follows_redirects_only_to_its_own_kind() {
+        let p = Policy::default();
+        p.set(OptIn::SponsorBlock, true);
+        let page = url("https://www.youtube.com/x");
+        let pic = url("https://i.ytimg.com/vi/x/mqdefault.jpg");
+        let media = url("https://rr1---sn-a.googlevideo.com/x");
+        let ad = url("https://sponsor.ajay.app/api/x");
+        assert!(p.allows_kind(&page, false) && !p.allows_kind(&page, true));
+        assert!(p.allows_kind(&ad, false) && !p.allows_kind(&ad, true));
+        assert!(p.allows_kind(&pic, true) && !p.allows_kind(&pic, false));
+        assert!(!p.allows_kind(&media, false) && !p.allows_kind(&media, true));
     }
 
     #[test]
@@ -342,12 +399,12 @@ mod tests {
         let s = crate::Settings::new(MemoryBackend::default());
         p.follow(&s);
         assert!(!p.allows(&u), "off by default");
-        assert!(p.is_on(OptIn::SponsorBlock), "sponsor skip defaults on");
+        assert!(!p.is_on(OptIn::SponsorBlock), "sponsor skip is opt-in");
         s.set::<SearchSuggestionsOnline>(true);
-        s.set::<SponsorSkip>(false);
+        s.set::<SponsorSkip>(true);
         p.follow(&s);
         assert!(p.allows(&u));
-        assert!(!p.is_on(OptIn::SponsorBlock));
+        assert!(p.is_on(OptIn::SponsorBlock));
         assert!(!p.allows(&url("https://suggestqueries.google.com/complete/search")));
     }
 

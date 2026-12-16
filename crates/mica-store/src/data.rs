@@ -10,8 +10,7 @@ pub const WATCH_LATER: &str = "watch_later";
 pub const SEARCH_HISTORY_MAX: i64 = 200;
 pub const HTTP_CACHE_MAX_BYTES: i64 = 20 * 1024 * 1024;
 pub const ERROR_LOG_MAX: i64 = 500;
-/// Longest accepted visitor id (§6: real ids are about 440 bytes).
-pub const VISITOR_MAX: usize = 1024;
+/// Never written by Mica (the visitor id stays in memory); kept out of settings rows and exports in case an old build left one.
 pub(crate) const VISITOR_KEY: &str = "visitor_data";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,11 +68,6 @@ pub struct ErrorEntry {
     pub route: Option<String>,
     pub video_id: Option<String>,
     pub detail: Option<String>,
-}
-
-/// `visitorData` as YouTube's header accepts it (§6): 1..=`VISITOR_MAX` visible ASCII bytes.
-pub fn valid_visitor(v: &str) -> bool {
-    !v.is_empty() && v.len() <= VISITOR_MAX && v.bytes().all(|b| b.is_ascii_graphic())
 }
 
 fn put_setting_on(c: &Connection, key: &str, json: &str) -> rusqlite::Result<usize> {
@@ -165,27 +159,6 @@ impl Store {
             put_setting_on(c, &k, &v)?;
             Ok(())
         })
-    }
-
-    /// The persisted visitor id, if a valid one is stored.
-    pub fn visitor_data(&self) -> Result<Option<String>> {
-        let v: Option<String> = self.read(|c| {
-            Ok(c.query_row(
-                "SELECT value FROM setting WHERE key = ?1",
-                [VISITOR_KEY],
-                |r| r.get(0),
-            )
-            .optional()?)
-        })?;
-        Ok(v.and_then(|j| serde_json::from_str::<String>(&j).ok())
-            .filter(|v| valid_visitor(v)))
-    }
-
-    pub fn set_visitor_data(&self, v: &str) -> Result<()> {
-        if !valid_visitor(v) {
-            return Err(StoreError::InvalidInput("visitor data"));
-        }
-        self.put_setting(VISITOR_KEY, &serde_json::Value::from(v).to_string())
     }
 
     pub fn subscribe(&self, ch: &ChannelRow, source: &str) -> Result<()> {
@@ -1016,27 +989,6 @@ mod tests {
         let e = s.errors().unwrap();
         assert_eq!(e.len() as i64, ERROR_LOG_MAX);
         assert_eq!(e[0].at, ERROR_LOG_MAX + 2);
-    }
-
-    #[test]
-    fn visitor_id_is_validated_and_persists() {
-        let t = TempDb::new("visitor");
-        let real_len = "C".repeat(440);
-        {
-            let s = Store::open(&t.path()).unwrap();
-            assert_eq!(s.visitor_data().unwrap(), None);
-            for bad in ["", "has space", "line\nbreak", &"x".repeat(VISITOR_MAX + 1)] {
-                assert!(s.set_visitor_data(bad).is_err(), "{bad:?}");
-            }
-            s.set_visitor_data(&real_len).unwrap();
-        }
-        let s = Store::open(&t.path()).unwrap();
-        assert_eq!(
-            s.visitor_data().unwrap().as_deref(),
-            Some(real_len.as_str())
-        );
-        // Not exposed as an ordinary setting.
-        assert!(s.setting_rows().unwrap().is_empty());
     }
 
     #[test]

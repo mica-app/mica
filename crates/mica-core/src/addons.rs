@@ -420,6 +420,8 @@ mod tests {
             "SponsorBlock alone does not open the thumbnail host"
         );
         p.set(OptIn::DeArrow, true);
+        assert!(!p.allows(&t), "titles alone do not open it");
+        p.set(OptIn::DeArrowThumbs, true);
         assert!(p.allows(&t));
     }
 

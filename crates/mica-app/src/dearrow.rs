@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mica_core::addons::{self, Branding};
-use mica_core::settings::ClickbaitFilter;
+use mica_core::settings::{ClickbaitFilter, ClickbaitThumbs};
 
 use crate::state;
 
@@ -42,7 +42,11 @@ pub(crate) fn title(id: &str) -> Option<String> {
     known(id)?.title
 }
 
+/// Only while the pictures switch is on: it sends the full video id.
 pub(crate) fn thumb_url(id: &str) -> Option<String> {
+    if !state::get::<ClickbaitThumbs>() {
+        return None;
+    }
     addons::dearrow_thumb_url(id, known(id)?.thumb_time?)
 }
 

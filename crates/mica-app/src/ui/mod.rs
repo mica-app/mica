@@ -2380,7 +2380,7 @@ impl Delegate {
             kind: data::err_kind(e).into(),
             route: Some(route_kind(&self.ivars().route.borrow()).into()),
             video_id: match &*self.ivars().route.borrow() {
-                Route::Watch(id) => Some(id.clone()),
+                Route::Watch(id) if state::may_remember() => Some(id.clone()),
                 _ => None,
             },
             detail: None,

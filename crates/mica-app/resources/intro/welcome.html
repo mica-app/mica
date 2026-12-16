@@ -361,7 +361,8 @@ kbd{font-family:inherit;font-size:12px;background:var(--glass2);border-radius:6p
         <p class="fine rise" style="text-align:left;margin:8px 0 0">Arrives with playback</p>
         <div class="rise" style="display:flex;flex-direction:column;gap:10px;margin-top:14px">
           <button class="toggle" style="width:100%" role="switch" aria-checked="false" data-x="dislikes"><span>Show dislike counts<small>Estimates from Return YouTube Dislike. Off by default.</small></span><i class="sw2"></i></button>
-          <button class="toggle" style="width:100%" role="switch" aria-checked="false" data-x="dearrow"><span>Clearer titles and thumbnails<small>Community-written by DeArrow</small></span><i class="sw2"></i></button>
+          <button class="toggle" style="width:100%" role="switch" aria-checked="false" data-x="sponsorblock"><span>Skip sponsor segments<small>Sends a short code for each video you play to SponsorBlock. Off unless you turn it on.</small></span><i class="sw2"></i></button>
+          <button class="toggle" style="width:100%" role="switch" aria-checked="false" data-x="dearrow"><span>Clearer titles<small>Community-written by DeArrow. Sends a short code for each video shown.</small></span><i class="sw2"></i></button>
         </div>
       </div>
       <div class="demo rise">
@@ -574,7 +575,7 @@ function recap(){
  document.getElementById('recap').innerHTML=items.map(t=>`<span>${t}</span>`).join('')}
 let skipped=false;
 function teardown(){stopped=true;cancelAnimationFrame(raf);clearTimeout(showTimer);Audio.dispose()}
-function finish(){teardown();post({type:'finish',skipped,preset,theme:thName,mode,accent:acc[0].toLowerCase(),icon:ICONS[iconPick][1],source:imported?source:(source==='fresh'?'fresh':'later'),import_path:importPath,shorts,dislikes:on('dislikes'),dearrow:on('dearrow'),memory_meter:on('memory')})}
+function finish(){teardown();post({type:'finish',skipped,preset,theme:thName,mode,accent:acc[0].toLowerCase(),icon:ICONS[iconPick][1],source:imported?source:(source==='fresh'?'fresh':'later'),import_path:importPath,shorts,dislikes:on('dislikes'),dearrow:on('dearrow'),sponsorblock:on('sponsorblock'),memory_meter:on('memory')})}
 addEventListener('pagehide',teardown);
 if(reduce)document.querySelector('.soundpill').style.display='none';
 

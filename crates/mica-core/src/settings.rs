@@ -419,9 +419,11 @@ settings! {
     AppIcon: AppIconName = "app_icon", AppIconName::ReelLess;
     /// A Takeout or OPML file chosen in the intro, waiting for the importer.
     ImportPending: String = "import_pending_path", String::new();
-    SponsorSkip: bool = "addon_sponsorblock", true;
+    SponsorSkip: bool = "addon_sponsorblock", false;
     DislikeCounts: bool = "addon_dislikes", false;
     ClickbaitFilter: bool = "addon_dearrow", false;
+    /// DeArrow pictures send the full video id of every card, so they are a switch of their own.
+    ClickbaitThumbs: bool = "addon_dearrow_thumbs", false;
     Autoplay: bool = "autoplay", true;
     ResumePlayback: bool = "resume_playback", true;
     DefaultQuality: Quality = "default_quality", Quality::Auto;

@@ -218,25 +218,6 @@ async fn manifest_urls_are_checked_against_the_allowlist() {
     }
 }
 
-#[test]
-fn visitor_data_can_be_restored_and_is_validated() {
-    let yt = Innertube::new().unwrap();
-    assert!(yt.set_visitor_data("CgtabcDEF%3D%3D".into()).is_ok());
-    assert_eq!(yt.visitor_data().as_deref(), Some("CgtabcDEF%3D%3D"));
-    for bad in [
-        String::new(),
-        "a b".into(),
-        "x\n".into(),
-        "é".into(),
-        "a".repeat(1025),
-    ] {
-        assert!(yt.set_visitor_data(bad.clone()).is_err(), "{bad:?}");
-    }
-    assert_eq!(yt.visitor_data().as_deref(), Some("CgtabcDEF%3D%3D"));
-    // Real visitor ids are ~440 bytes (2026-12-06).
-    assert!(yt.set_visitor_data("C".repeat(450)).is_ok());
-}
-
 /// A real gzip stream from the system `gzip`, so no compression dev-dependency.
 fn gzip_spaces(n: usize) -> Vec<u8> {
     use std::process::{Command, Stdio};

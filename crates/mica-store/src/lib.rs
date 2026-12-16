@@ -11,8 +11,7 @@ pub mod import;
 
 pub use data::{
     CachedBody, ChannelRow, ERROR_LOG_MAX, ErrorEntry, HTTP_CACHE_MAX_BYTES, HistoryRow,
-    PlaylistRow, SEARCH_HISTORY_MAX, StoreSettings, VISITOR_MAX, VideoRow, WATCH_LATER,
-    valid_visitor,
+    PlaylistRow, SEARCH_HISTORY_MAX, StoreSettings, VideoRow, WATCH_LATER,
 };
 
 use rusqlite::Connection;

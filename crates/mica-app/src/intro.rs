@@ -70,6 +70,7 @@ fn finish_settings(v: &serde_json::Value) -> Vec<(&'static str, String)> {
     for (key, field) in [
         ("addon_dislikes", "dislikes"),
         ("addon_dearrow", "dearrow"),
+        ("addon_sponsorblock", "sponsorblock"),
         ("memory_meter", "memory_meter"),
     ] {
         let on = v.get(field).and_then(|b| b.as_bool()) == Some(true);
@@ -610,6 +611,7 @@ mod tests {
         let p = finish(r#"{"type":"finish","accent":"red","preset":"x","dislikes":"yes"}"#);
         assert_eq!(get(&p, "addon_dislikes"), Some("false"));
         assert_eq!(get(&p, "addon_dearrow"), Some("false"));
+        assert_eq!(get(&p, "addon_sponsorblock"), Some("false"));
         assert_eq!(get(&p, "memory_meter"), Some("false"));
         assert_eq!(get(&p, "accent"), None);
         assert_eq!(get(&p, "layout_preset"), None);

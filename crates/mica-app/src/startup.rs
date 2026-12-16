@@ -70,11 +70,35 @@ pub fn store() -> Option<&'static Arc<Store>> {
         .as_ref()
 }
 
+/// Stored settings that change once at launch, before anything reads them: a private
+/// session ends when Mica quits, and people who had SponsorBlock on by default (the intro
+/// is done, the key was never written) keep it now that the default is off.
+fn launch_fixups(rows: &[(String, String)]) -> Vec<(&'static str, &'static str)> {
+    let get = |k: &str| rows.iter().find(|(r, _)| r == k).map(|(_, v)| v.as_str());
+    let mut writes = Vec::new();
+    if get("private_session") == Some("true") {
+        writes.push(("private_session", "false"));
+    }
+    if get("intro_done") == Some("true") && get("addon_sponsorblock").is_none() {
+        writes.push(("addon_sponsorblock", "true"));
+    }
+    writes
+}
+
 pub fn settings() -> &'static Arc<Settings> {
     static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
     SETTINGS.get_or_init(|| {
         let s = match store() {
-            Some(s) => Settings::new(StoreSettings(s.clone())),
+            Some(s) => {
+                if let Ok(rows) = s.setting_rows() {
+                    for (k, v) in launch_fixups(&rows) {
+                        if s.put_setting(k, v).is_err() {
+                            eprintln!("mica: could not update setting {k} at launch");
+                        }
+                    }
+                }
+                Settings::new(StoreSettings(s.clone()))
+            }
             None => Settings::new(MemoryBackend::default()),
         };
         let existing = s.get_raw(intro::KEY_INTRO_DONE) == Some(Value::Bool(true));
@@ -238,6 +262,33 @@ mod tests {
             assert_eq!(s.get(k).as_deref(), Some(v.as_str()), "{k}");
         }
         assert!(!intro::is_first_launch(&s));
+    }
+
+    fn rows(r: &[(&str, &str)]) -> Vec<(String, String)> {
+        r.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect()
+    }
+
+    #[test]
+    fn a_private_session_does_not_survive_a_restart() {
+        let w = launch_fixups(&rows(&[("private_session", "true")]));
+        assert_eq!(w, [("private_session", "false")]);
+        assert!(launch_fixups(&rows(&[("private_session", "false")])).is_empty());
+    }
+
+    #[test]
+    fn existing_users_keep_sponsorblock_once() {
+        let old = rows(&[("intro_done", "true")]);
+        assert_eq!(launch_fixups(&old), [("addon_sponsorblock", "true")]);
+        // They turned it off themselves: the key is there, nothing is written.
+        assert!(
+            launch_fixups(&rows(&[
+                ("intro_done", "true"),
+                ("addon_sponsorblock", "false")
+            ]))
+            .is_empty()
+        );
+        // A new person answers the intro question instead.
+        assert!(launch_fixups(&[]).is_empty());
     }
 
     #[test]
