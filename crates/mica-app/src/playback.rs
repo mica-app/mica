@@ -206,6 +206,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
     if std::env::var_os("MICA_NO_PLAY").is_some() {
         return host;
     }
+    crate::sponsor::begin(id);
     fetch(id.to_owned());
     host
 }
@@ -495,6 +496,16 @@ fn on_seek_slider(v: f64) {
     });
 }
 
+/// Seek to an absolute time (the skip notice's Undo).
+pub(crate) fn seek_to(t: f64) {
+    with(|s| {
+        if let Some(p) = &s.player {
+            p.seek_to(t);
+        }
+    });
+    refresh();
+}
+
 fn set_quality(i: usize) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -645,6 +656,9 @@ fn tick() {
             eprintln!("mica: playback nudged after a freeze");
         }
         let (pos, dur) = (p.position(), p.duration());
+        if let Some(to) = crate::sponsor::tick(&s.host, pos, dur) {
+            p.seek_to(to);
+        }
         if (pos - s.saved_at).abs() >= SAVE_EVERY_S && pos > 1.0 {
             s.saved_at = pos;
             save = Some((s.id.clone(), pos, dur));
@@ -720,6 +734,7 @@ pub(crate) fn relayout() {
             c.time.setFrame(rect(76.0, y + 13.0, 110.0, 18.0));
             c.seek
                 .setFrame(rect(190.0, y + 12.0, (w - 190.0 - 308.0).max(40.0), 20.0));
+            crate::sponsor::layout(c.seek.frame(), y);
         }
     });
 }
@@ -754,6 +769,7 @@ pub(crate) fn stop() {
         // SAFETY: plain AppKit call, no options.
         unsafe { s.host.exitFullScreenModeWithOptions(None) };
     }
+    crate::sponsor::end();
     drop(s.player.take());
     s.host.removeFromSuperview();
     // Segment buffers freed by the player leave dirty pages; hand them back now and

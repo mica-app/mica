@@ -1,6 +1,7 @@
 //! mica-core (technical plan §2): the runtime, the one HTTP client with the host allowlist,
 //! typed settings and the command registry. Builds and tests without AppKit.
 
+pub mod addons;
 pub mod commands;
 pub mod http;
 pub mod look;

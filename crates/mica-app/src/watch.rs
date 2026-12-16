@@ -42,6 +42,21 @@ pub(crate) struct WatchViews {
 }
 
 impl Delegate {
+    /// DeArrow branding arrived: swap the open Watch page's title.
+    pub(crate) fn rebrand_watch(&self, ids: &[String]) {
+        {
+            let w = self.ivars().watch.borrow();
+            let Some(w) = w.as_ref().filter(|w| ids.contains(&w.page.id)) else {
+                return;
+            };
+            let Some(t) = crate::dearrow::title(&w.page.id) else {
+                return;
+            };
+            w.title.setStringValue(&NSString::from_str(&t));
+        }
+        self.layout_watch();
+    }
+
     pub(crate) fn open_watch(&self, page: WatchPage) {
         let mtm = self.mtm();
         let t = self.target();
@@ -58,7 +73,16 @@ impl Delegate {
         let next = page.related.first().map(|r| r.id.clone());
         player.addSubview(&crate::playback::start(mtm, &page.id, next));
 
-        let title = wrapping(mtm, &page.title, 20.0, true, pal().ink, 0);
+        crate::dearrow::want(&page.id);
+        let shown = crate::dearrow::title(&page.id);
+        let title = wrapping(
+            mtm,
+            shown.as_deref().unwrap_or(&page.title),
+            20.0,
+            true,
+            pal().ink,
+            0,
+        );
         let avatar = flip(mtm, Some(avatar_hue(&page.channel)), 20.0);
         if let Some(url) = &page.avatar {
             self.image_into(&avatar, url, url, 120);

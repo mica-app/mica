@@ -1004,6 +1004,7 @@ impl Delegate {
                 let r = self.ivars().route.borrow().clone();
                 self.show(r);
             }
+            "addon_dearrow" => self.views().grid.reloadData(),
             "theme" | "appearance" | "accent" | "text_size" => self.restyle_in_place(),
             "theme_preset" => {
                 let (old, scale) = (pal(), crate::fonts::scale());

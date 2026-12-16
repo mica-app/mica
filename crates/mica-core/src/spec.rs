@@ -269,7 +269,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["sponsorblock", "ads", "skip"],
         Toggle,
         Some("addon_sponsorblock"),
-        Pb,
+        Now,
         key
     ),
     row!(
@@ -290,7 +290,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["dearrow", "titles", "thumbnails", "clickbait"],
         Toggle,
         Some("addon_dearrow"),
-        Soon
+        Now
     ),
     row!(
         "search_suggestions_online",
@@ -881,14 +881,9 @@ pub const SPECS: &[SettingSpec] = &[
         "Sponsor segments: sponsors",
         "What to do with this kind of segment.",
         &["sponsorblock", "segment", "sponsors"],
-        Choice(&[
-            ("skip", "Skip"),
-            ("ask", "Ask first"),
-            ("mute", "Mute"),
-            ("ignore", "Ignore")
-        ]),
+        Choice(&[("skip", "Skip"), ("ignore", "Show only")]),
         Some("segment_sponsor"),
-        Pb
+        Now
     ),
     row!(
         "segment_self_promo",
@@ -896,14 +891,9 @@ pub const SPECS: &[SettingSpec] = &[
         "Sponsor segments: self promotion",
         "What to do with this kind of segment.",
         &["sponsorblock", "segment", "self promotion"],
-        Choice(&[
-            ("skip", "Skip"),
-            ("ask", "Ask first"),
-            ("mute", "Mute"),
-            ("ignore", "Ignore")
-        ]),
+        Choice(&[("skip", "Skip"), ("ignore", "Show only")]),
         Some("segment_self_promo"),
-        Pb
+        Now
     ),
     row!(
         "segment_interaction",
@@ -911,14 +901,9 @@ pub const SPECS: &[SettingSpec] = &[
         "Sponsor segments: interaction reminders",
         "What to do with this kind of segment.",
         &["sponsorblock", "segment", "interaction reminders"],
-        Choice(&[
-            ("skip", "Skip"),
-            ("ask", "Ask first"),
-            ("mute", "Mute"),
-            ("ignore", "Ignore")
-        ]),
+        Choice(&[("skip", "Skip"), ("ignore", "Show only")]),
         Some("segment_interaction"),
-        Pb
+        Now
     ),
     row!(
         "segment_intro",
@@ -926,14 +911,9 @@ pub const SPECS: &[SettingSpec] = &[
         "Sponsor segments: intros",
         "What to do with this kind of segment.",
         &["sponsorblock", "segment", "intros"],
-        Choice(&[
-            ("skip", "Skip"),
-            ("ask", "Ask first"),
-            ("mute", "Mute"),
-            ("ignore", "Ignore")
-        ]),
+        Choice(&[("skip", "Skip"), ("ignore", "Show only")]),
         Some("segment_intro"),
-        Pb
+        Now
     ),
     row!(
         "segment_outro",
@@ -941,14 +921,9 @@ pub const SPECS: &[SettingSpec] = &[
         "Sponsor segments: outros",
         "What to do with this kind of segment.",
         &["sponsorblock", "segment", "outros"],
-        Choice(&[
-            ("skip", "Skip"),
-            ("ask", "Ask first"),
-            ("mute", "Mute"),
-            ("ignore", "Ignore")
-        ]),
+        Choice(&[("skip", "Skip"), ("ignore", "Show only")]),
         Some("segment_outro"),
-        Pb
+        Now
     ),
     row!(
         "segment_off_topic",
@@ -956,14 +931,9 @@ pub const SPECS: &[SettingSpec] = &[
         "Sponsor segments: music off-topic",
         "What to do with this kind of segment.",
         &["sponsorblock", "segment", "music off-topic"],
-        Choice(&[
-            ("skip", "Skip"),
-            ("ask", "Ask first"),
-            ("mute", "Mute"),
-            ("ignore", "Ignore")
-        ]),
+        Choice(&[("skip", "Skip"), ("ignore", "Show only")]),
         Some("segment_off_topic"),
-        Pb
+        Now
     ),
     row!(
         "private_session",

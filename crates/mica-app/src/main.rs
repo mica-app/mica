@@ -5,6 +5,7 @@ mod background;
 mod channel;
 mod customize;
 mod data;
+mod dearrow;
 mod fonts;
 mod gallery;
 mod history;
@@ -23,6 +24,7 @@ mod player;
 mod settings;
 #[allow(dead_code)] // the in-memory stub is for tests and examples
 mod sink;
+mod sponsor;
 mod startup;
 mod state;
 mod theme;

@@ -517,7 +517,7 @@ settings! {
     SegSponsor: SegmentAction = "segment_sponsor", SegmentAction::Skip;
     SegSelfPromo: SegmentAction = "segment_self_promo", SegmentAction::Skip;
     SegInteraction: SegmentAction = "segment_interaction", SegmentAction::Skip;
-    SegIntro: SegmentAction = "segment_intro", SegmentAction::Ask;
+    SegIntro: SegmentAction = "segment_intro", SegmentAction::Ignore;
     SegOutro: SegmentAction = "segment_outro", SegmentAction::Ignore;
     SegOffTopic: SegmentAction = "segment_off_topic", SegmentAction::Ignore;
     /// Off by default: nothing typed leaves the Mac unless the user opts in.

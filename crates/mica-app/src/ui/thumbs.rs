@@ -25,7 +25,9 @@ impl Delegate {
         else {
             return;
         };
-        let img = self.ivars().cache.borrow_mut().get(&v.id);
+        crate::dearrow::want(&v.id);
+        let key = crate::dearrow::thumb_key(&v.id);
+        let img = self.ivars().cache.borrow_mut().get(&key);
         set_image(&thumb, img.as_deref());
         if let Some(l) = thumb.layer() {
             l.setCornerRadius(f64::from(crate::state::get::<
@@ -50,9 +52,12 @@ impl Delegate {
                 self.backing_scale().min(1.75)
             };
             let longest = if short { w_pt * 16.0 / 9.0 } else { w_pt } * scale;
-            let urls = images::card_sources(&v.id, short, w_pt * scale, v.thumbnail.as_deref());
+            let mut urls = images::card_sources(&v.id, short, w_pt * scale, v.thumbnail.as_deref());
             if !urls.is_empty() {
-                self.load_thumb(&v.id, urls, longest.ceil() as i32);
+                if let Some(u) = crate::dearrow::thumb_url(&v.id) {
+                    urls.insert(0, u);
+                }
+                self.load_thumb(&key, urls, longest.ceil() as i32);
             }
         }
         if let Some(badge) = thumb
@@ -94,8 +99,10 @@ impl Delegate {
             ],
             " · ",
         );
+        let shown = crate::dearrow::title(&v.id);
+        let shown = shown.as_deref().unwrap_or(v.title.as_str());
         for (field, text) in [
-            (title, v.title.as_str()),
+            (title, shown),
             (channel, v.channel.as_str()),
             (meta, meta_text.as_str()),
         ] {
@@ -116,7 +123,7 @@ impl Delegate {
         let length = v.length.as_deref().or(v.live.then_some("live"));
         let a11y = join(
             [
-                Some(v.title.as_str()),
+                Some(shown),
                 Some(v.channel.as_str()),
                 length,
                 Some(&meta_text),
@@ -199,6 +206,14 @@ impl Delegate {
                 images::first_working(
                     &urls,
                     |url| async move {
+                        if url.starts_with("https://dearrow-thumb.ajay.app/") {
+                            let http = crate::state::http()?;
+                            return http
+                                .get(&url, mica_core::Body::Image)
+                                .await
+                                .ok()
+                                .filter(|b| !b.is_empty() && current());
+                        }
                         let r = yt.yt.get_image(&url).await;
                         r.inspect_err(|e| eprintln!("mica: thumbnail: {}", data::err_kind(e)))
                             .ok()
@@ -221,6 +236,27 @@ impl Delegate {
             .await;
             crate::on_main(move |d| d.on_thumb(generation, id, img));
         });
+    }
+
+    /// DeArrow branding arrived for `ids`: redo the visible cards that show them.
+    pub(crate) fn apply_branding(&self, ids: &[String]) {
+        self.rebrand_watch(ids);
+        let items: Vec<(usize, VideoItem)> = self
+            .ivars()
+            .items
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| ids.contains(&v.id))
+            .map(|(i, v)| (i, v.clone()))
+            .collect();
+        for (i, v) in items {
+            let path =
+                NSIndexPath::indexPathForItem_inSection(self.collection_index(i) as NSInteger, 0);
+            if let Some(item) = self.views().grid.itemAtIndexPath(&path) {
+                self.configure(&item.view(), &v, i);
+            }
+        }
     }
 
     fn on_thumb(&self, generation: u64, id: String, img: Option<Surface>) {
@@ -265,7 +301,7 @@ impl Delegate {
         let grid = &self.views().grid;
         let items = self.ivars().items.borrow();
         for (i, v) in items.iter().enumerate() {
-            if v.id != id {
+            if crate::dearrow::thumb_key(&v.id) != id {
                 continue;
             }
             let ci = self.collection_index(i);

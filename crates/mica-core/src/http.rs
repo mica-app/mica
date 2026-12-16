@@ -142,6 +142,7 @@ impl Policy {
                 .is_some_and(|s| !s.is_empty() && s.split('.').all(|l| !l.is_empty()))
             || (h == "sponsor.ajay.app"
                 && (self.is_on(OptIn::SponsorBlock) || self.is_on(OptIn::DeArrow)))
+            || (h == "dearrow-thumb.ajay.app" && self.is_on(OptIn::DeArrow))
             || (h == "returnyoutubedislikeapi.com" && self.is_on(OptIn::Dislikes))
             || (h == "suggestqueries-clients6.youtube.com" && self.is_on(OptIn::SearchSuggestions))
     }
