@@ -64,6 +64,8 @@ Changed by the owner on 2026-12-16 after trying the page: the video was too big,
 - A column on the right holds Up next, with Chapters as its second tab. It stays in view while the page scrolls and scrolls by itself. When the video has scrolled out of view, a small live version sits on top of the column (the same player moved, never a second one); a click goes back up.
 - Title in full, then channel, Subscribe, Watch later and Copy link. No Download button until downloads work.
 - Leaving a playing video keeps it in the corner player; leaving a paused one frees the player.
+- The corner player works like YouTube's (owner, 2026-12-16): the picture fills the top; pointing at it shows open the video page, close, back 10 seconds, play, next and the time; a line under it can be clicked to seek; title and channel below. Drag it to any corner, pull its inner corner to resize, press I to switch between it and the video page. Corner and size are remembered.
+- Every vertical scroll area shows its scroll bar when the pointer nears the right edge, not only while scrolling, and it can be dragged.
 
 ### Lock in
 Asked for by the owner on 2026-12-16: lock chosen features, or the whole app, as they prefer.
