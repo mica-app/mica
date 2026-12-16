@@ -350,7 +350,9 @@ pub(crate) fn show(
         CORNER.with_borrow_mut(|c| {
             if let Some(c) = c {
                 c.shown = true;
-                c.overlay.layer().map(|l| l.setOpacity(1.0));
+                if let Some(l) = c.overlay.layer() {
+                    l.setOpacity(1.0);
+                }
             }
         });
     }

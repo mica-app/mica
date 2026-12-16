@@ -144,6 +144,8 @@ pub struct Player {
     /// (last position, ticks without progress while waiting).
     stuck: Cell<(f64, u32)>,
     lines: Cell<u32>,
+    /// A live stream: no length, the timeline is the part that can still be rewound.
+    live: Cell<bool>,
     #[cfg(feature = "test-hooks")]
     probe: Retained<objc2_av_foundation::AVPlayerItemVideoOutput>,
 }
@@ -260,6 +262,7 @@ impl Player {
                 buffer,
                 stuck: Cell::new((0.0, 0)),
                 lines: Cell::new(max_lines),
+                live: Cell::new(false),
                 #[cfg(feature = "test-hooks")]
                 probe,
             }
@@ -281,6 +284,47 @@ impl Player {
         // SAFETY: property read.
         let s = unsafe { self.item.duration().seconds() };
         if s.is_finite() { s.max(0.0) } else { 0.0 }
+    }
+
+    pub fn set_live(&self, on: bool) {
+        self.live.set(on);
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.live.get()
+    }
+
+    /// For a live stream: the first and last second that can be seeked to.
+    pub fn seekable(&self) -> Option<(f64, f64)> {
+        use objc2_av_foundation::NSValueAVFoundationExtensions;
+        // SAFETY: property reads.
+        let (a, b) = unsafe {
+            self.item
+                .seekableTimeRanges()
+                .iter()
+                .map(|v| {
+                    let r = v.CMTimeRangeValue();
+                    (r.start.seconds(), r.start.seconds() + r.duration.seconds())
+                })
+                .fold((f64::MAX, f64::MIN), |(a, b), (s, e)| (a.min(s), b.max(e)))
+        };
+        (a.is_finite() && b.is_finite() && b > a).then_some((a, b))
+    }
+
+    /// Seconds behind the live edge (0 when at it or when not live).
+    pub fn behind(&self) -> f64 {
+        match self.seekable() {
+            Some((_, end)) if self.live.get() => (end - self.position()).max(0.0),
+            _ => 0.0,
+        }
+    }
+
+    /// Jump to the live edge.
+    pub fn go_live(&self) {
+        if let Some((_, end)) = self.seekable() {
+            // SAFETY: plain call.
+            unsafe { self.player.seekToTime(CMTime::with_seconds(end, 600)) };
+        }
     }
 
     pub fn is_playing(&self) -> bool {
@@ -314,7 +358,13 @@ impl Player {
 
     pub fn seek_to(&self, secs: f64) {
         let d = self.duration();
-        let t = if d > 0.0 {
+        let t = if self.live.get() {
+            // Never outside what can be rewound; a stream without a range yet stays put.
+            match self.seekable() {
+                Some((a, b)) => secs.clamp(a, b),
+                None => return,
+            }
+        } else if d > 0.0 {
             secs.clamp(0.0, d)
         } else {
             secs.max(0.0)

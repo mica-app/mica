@@ -122,11 +122,12 @@ pub async fn playable_master(id: &str) -> Result<String, YtError> {
     Ok(text)
 }
 
-/// The master and the storyboard spec of a video.
-pub async fn playable_full(id: &str) -> Result<(String, Option<String>), YtError> {
+/// The master, the storyboard spec and whether it is a live stream.
+pub async fn playable_full(id: &str) -> Result<(String, Option<String>, bool), YtError> {
     let p = client()?.player(id).await?;
+    let live = p.details.as_ref().is_some_and(|d| d.is_live);
     let mica_yt::extractor::Master::Remote { text, .. } = p.master;
-    Ok((text, p.storyboard))
+    Ok((text, p.storyboard, live))
 }
 
 /// A small picture (thumbnail or storyboard sheet) from an image host.

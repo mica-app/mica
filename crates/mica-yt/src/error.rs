@@ -105,10 +105,17 @@ impl YtError {
             }
             "AGE_CHECK_REQUIRED" | "CONTENT_CHECK_REQUIRED" => YtError::AgeRestricted,
             "LIVE_STREAM_OFFLINE" => {
-                if has("premiere") {
-                    YtError::Premiere(reason)
+                // The reason says when it starts ("Premieres in 2 hours"); some responses
+                // carry that line only in the error screen's subreason.
+                let when = if reason.is_empty() {
+                    p.subreason.clone().unwrap_or_default()
                 } else {
-                    YtError::LiveUpcoming(reason)
+                    reason
+                };
+                if has("premiere") {
+                    YtError::Premiere(when)
+                } else {
+                    YtError::LiveUpcoming(when)
                 }
             }
             "UNPLAYABLE" | "ERROR" => {
@@ -191,6 +198,25 @@ mod tests {
         assert_eq!(
             YtError::from_playability(&p("UNPLAYABLE", "The page needs to be reloaded.")),
             Some(YtError::ClientRejected)
+        );
+    }
+
+    #[test]
+    fn an_unstarted_stream_keeps_the_line_that_says_when() {
+        let q = |reason: Option<&str>, sub: Option<&str>| Playability {
+            status: "LIVE_STREAM_OFFLINE".into(),
+            reason: reason.map(Into::into),
+            subreason: sub.map(Into::into),
+        };
+        assert_eq!(
+            YtError::from_playability(&q(Some("Premieres in 2 hours"), None)),
+            Some(YtError::Premiere("Premieres in 2 hours".into()))
+        );
+        assert_eq!(
+            YtError::from_playability(&q(None, Some("Live event will begin in 3 hours."))),
+            Some(YtError::LiveUpcoming(
+                "Live event will begin in 3 hours.".into()
+            ))
         );
     }
 

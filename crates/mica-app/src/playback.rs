@@ -159,12 +159,26 @@ define_class!(
         }
 
         #[unsafe(method(cycleSpeed:))]
-        fn cycle_speed(&self, _s: Option<&AnyObject>) {
+        fn cycle_speed(&self, s: Option<&NSButton>) {
             guard(|| {
-                if let Some(m) = MainThreadMarker::new() {
-                    cycle_speed(m)
+                if let Some(b) = s {
+                    speed_menu(b)
                 }
             })
+        }
+
+        #[unsafe(method(pickSpeed:))]
+        fn pick_speed(&self, item: Option<&NSMenuItem>) {
+            guard(|| {
+                if let (Some(m), Some(i)) = (MainThreadMarker::new(), item) {
+                    pick_speed(m, i.tag())
+                }
+            })
+        }
+
+        #[unsafe(method(goLive:))]
+        fn go_live(&self, _s: Option<&AnyObject>) {
+            guard(go_live)
         }
 
         #[unsafe(method(nextVideo:))]
@@ -237,6 +251,8 @@ struct Controls {
     pip: Retained<NSButton>,
     full: Retained<NSButton>,
     speed: Retained<NSButton>,
+    /// Live streams: jump to the live edge.
+    go_live: Retained<NSButton>,
     chapter: Retained<NSTextField>,
     /// Gaps drawn over the timeline at each chapter start.
     gaps: std::cell::RefCell<Vec<Retained<objc2_quartz_core::CALayer>>>,
@@ -261,6 +277,8 @@ struct Session {
     notice: Option<Notice>,
     player: Option<Player>,
     raw_master: Option<String>,
+    /// A live stream: no resume position, the timeline is the part that can be rewound.
+    live: bool,
     height: Height,
     timer: Option<Retained<NSTimer>>,
     rate: f64,
@@ -346,6 +364,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             notice: None,
             player: None,
             raw_master: None,
+            live: false,
             height: height_setting(),
             timer: None,
             rate: 0.5,
@@ -399,7 +418,7 @@ fn fetch(id: String) {
     crate::runtime().spawn(async move {
         let r = data::playable_full(&id).await;
         let (r, spec) = match r {
-            Ok((m, s)) => (Ok(m), s),
+            Ok((m, s, live)) => (Ok((m, live)), s),
             Err(e) => (Err(e), None),
         };
         crate::on_main(move |d| {
@@ -410,13 +429,16 @@ fn fetch(id: String) {
     });
 }
 
-fn begin(mtm: MainThreadMarker, id: &str, r: Result<String, YtError>) {
+fn begin(mtm: MainThreadMarker, id: &str, r: Result<(String, bool), YtError>) {
     if with(|s| s.id != id).unwrap_or(true) {
         return;
     }
     match r {
-        Ok(raw) => {
-            with(|s| s.raw_master = Some(raw));
+        Ok((raw, live)) => {
+            with(|s| {
+                s.raw_master = Some(raw);
+                s.live = live;
+            });
             if let Err(e) = launch(mtm, None) {
                 show_error(mtm, &e);
             }
@@ -427,9 +449,15 @@ fn begin(mtm: MainThreadMarker, id: &str, r: Result<String, YtError>) {
 
 /// Build the player for the current height at `at` (or the saved position).
 fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
-    let Some((id, raw, height, host)) =
-        with(|s| (s.id.clone(), s.raw_master.clone(), s.height, s.host.clone()))
-    else {
+    let Some((id, raw, height, host, live)) = with(|s| {
+        (
+            s.id.clone(),
+            s.raw_master.clone(),
+            s.height,
+            s.host.clone(),
+            s.live,
+        )
+    }) else {
         return Ok(());
     };
     with(|s| {
@@ -446,8 +474,9 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         .with_borrow_mut(Option::take)
         .filter(|(rid, _)| *rid == id)
         .map(|(_, t)| t);
-    let start = at.or(returned).unwrap_or_else(|| {
-        if state::get::<ResumePlayback>() {
+    // A live stream starts at its live edge, whatever was saved or asked for.
+    let start = at.or(returned).filter(|_| !live).unwrap_or_else(|| {
+        if state::get::<ResumePlayback>() && !live {
             state::read_now(|s| s.resume_position(&id))
                 .flatten()
                 .unwrap_or(0.0)
@@ -465,6 +494,7 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     };
     NSURLCache::sharedURLCache().setMemoryCapacity(0);
     let p = Player::new(mtm, master, start, lines);
+    p.set_live(live);
     if with(|s| std::mem::take(&mut s.hold)).unwrap_or(false) {
         p.toggle();
     }
@@ -553,6 +583,14 @@ fn build_controls(mtm: MainThreadMarker) {
     speed.setToolTip(Some(&NSString::from_str("Playback speed")));
     speed.setAccessibilityLabel(Some(&NSString::from_str("Playback speed")));
     let chapter = label(mtm, "", 13.0, false, 0xB8C0C4);
+    let go_live = text_button(mtm, "Go live", Some(t), sel!(goLive:));
+    go_live.setAttributedTitle(&crate::ui::attributed("Go live", 13.0, true, BADGE_INK));
+    go_live.setWantsLayer(true);
+    if let Some(l) = go_live.layer() {
+        l.setCornerRadius(13.0);
+        l.setBackgroundColor(Some(&color_a(0xFFFFFF, 0.18).CGColor()));
+    }
+    go_live.setHidden(true);
     let full = icon(crate::playicons::FULL, "Full screen", sel!(fullScreen:));
     let pip = icon(
         crate::playicons::PIP,
@@ -589,6 +627,7 @@ fn build_controls(mtm: MainThreadMarker) {
         &pip,
         &full,
         &speed,
+        &go_live,
         &chapter,
     ] {
         host.addSubview(v);
@@ -610,6 +649,7 @@ fn build_controls(mtm: MainThreadMarker) {
             pip,
             full,
             speed,
+            go_live,
             chapter,
             gaps: std::cell::RefCell::new(Vec::new()),
             gap_view,
@@ -819,7 +859,7 @@ pub(crate) fn preview_at(loc_in_window: Option<NSPoint>, dragged_to: Option<f64>
     };
     let info = with(|s| {
         let c = s.controls.as_ref()?;
-        let p = s.player.as_ref()?;
+        let p = s.player.as_ref().filter(|p| !p.is_live())?;
         let frac = match (dragged_to, loc_in_window) {
             (Some(f), _) => f,
             (None, Some(loc)) => {
@@ -924,13 +964,26 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         .flatten(),
         Act::Percent(n) => with(|s| {
             let p = s.player.as_ref()?;
-            p.seek_to(crate::keys::percent_position(n, p.duration()));
+            if p.is_live() {
+                let (a, b) = p.seekable()?;
+                p.seek_to(a + crate::keys::percent_position(n, b - a));
+            } else {
+                p.seek_to(crate::keys::percent_position(n, p.duration()));
+            }
             Some(format!("{}%", u32::from(n) * 10))
         })
         .flatten(),
         Act::Start | Act::End => {
             with(|s| {
-                if let Some(p) = &s.player {
+                let Some(p) = &s.player else { return };
+                if p.is_live() {
+                    // Start is the first second that can be rewound to, End is live.
+                    match (a == Act::Start, p.seekable()) {
+                        (true, Some((from, _))) => p.seek_to(from),
+                        (false, _) => p.go_live(),
+                        _ => {}
+                    }
+                } else {
                     p.seek_to(if a == Act::Start { 0.0 } else { p.duration() });
                 }
             });
@@ -1115,22 +1168,67 @@ pub(crate) fn gap_fractions(chapters: &[(u64, String)], duration: f64) -> Vec<f6
         .collect()
 }
 
-fn cycle_speed(mtm: MainThreadMarker) {
-    let say_it = with(|s| {
-        let p = s.player.as_ref()?;
-        let cur = p.speed().max(0.25);
-        let next = if cur >= 2.0 {
-            0.25
-        } else {
-            crate::keys::step_speed(cur, 1)
-        };
-        p.set_speed(next as f32);
-        Some(format!("Speed {next}x"))
-    })
-    .flatten();
-    if let Some(t) = say_it {
-        say(mtm, &t);
+/// "Normal", "0.5x": the speed's name in the menu.
+fn speed_name(r: f64) -> String {
+    if (r - 1.0).abs() < 0.01 {
+        "Normal".into()
+    } else {
+        format!("{r}x")
     }
+}
+
+/// The speed button opens a small menu of 0.25 to 2 with a tick on the current one.
+fn speed_menu(b: &NSButton) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some((cur, target)) =
+        with(|s| Some((s.player.as_ref()?.speed(), s.target.clone()))).flatten()
+    else {
+        return;
+    };
+    let menu = NSMenu::new(mtm);
+    let t: &AnyObject = &target;
+    for (i, r) in crate::keys::SPEEDS.iter().enumerate() {
+        // SAFETY: a valid selector, implemented by PlayTarget.
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(&speed_name(*r)),
+                Some(sel!(pickSpeed:)),
+                ns_string!(""),
+            )
+        };
+        item.setTag(i as isize);
+        // SAFETY: the target is the session's PlayTarget, which outlives the menu.
+        unsafe { item.setTarget(Some(t)) };
+        if (r - cur).abs() < 0.01 {
+            item.setState(NSControlStateValueOn);
+        }
+        menu.addItem(&item);
+    }
+    // No session borrow is held while the menu tracks.
+    menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(b));
+}
+
+fn pick_speed(mtm: MainThreadMarker, i: isize) {
+    let Some(&r) = usize::try_from(i)
+        .ok()
+        .and_then(|i| crate::keys::SPEEDS.get(i))
+    else {
+        return;
+    };
+    let ok = with(|s| s.player.as_ref().map(|p| p.set_speed(r as f32))).flatten();
+    if ok.is_some() {
+        refresh();
+        say(mtm, &format!("Speed {r}x"));
+    }
+}
+
+fn go_live() {
+    with(|s| s.player.as_ref().map(Player::go_live));
+    refresh();
+    sync_now_playing();
 }
 
 /// Switch between the video page and the corner player (key I).
@@ -1222,7 +1320,8 @@ pub(crate) fn play_next() -> bool {
 }
 
 pub(crate) fn save_progress(id: &str, p: &Player) {
-    if !state::may_remember() {
+    // A live stream has no place to come back to.
+    if !state::may_remember() || p.is_live() {
         return;
     }
     let (id, pos, dur) = (id.to_owned(), p.position(), p.duration());
@@ -1236,18 +1335,31 @@ pub(crate) fn toggle_pip() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    with(|s| {
-        let Some(p) = &s.player else { return };
+    let said = with(|s| {
+        let Some(p) = &s.player else {
+            return Some("Picture in picture starts once the video is playing");
+        };
         if s.pip.is_none() {
             s.pip = Pip::new(mtm, p.layer());
         }
         match &s.pip {
-            None => eprintln!("mica: picture in picture is not supported here"),
-            Some(pip) if pip.active() => pip.stop(),
-            Some(pip) if pip.possible() => pip.start(),
-            Some(_) => eprintln!("mica: picture in picture is not possible yet"),
+            None => Some("Picture in picture isn't available on this Mac"),
+            Some(pip) if pip.active() => {
+                pip.stop();
+                None
+            }
+            Some(pip) if pip.possible() => {
+                pip.start();
+                None
+            }
+            Some(_) => Some("Picture in picture can't start yet. Try again in a moment"),
         }
-    });
+    })
+    .flatten();
+    if let Some(t) = said {
+        eprintln!("mica: {t}");
+        say(mtm, t);
+    }
 }
 
 /// The PiP window's return button: reopen the Watch page at the same position.
@@ -1371,7 +1483,11 @@ fn on_seek_slider(v: f64) {
     with(|s| {
         s.dragging = dragging;
         if !dragging && let Some(p) = &s.player {
-            p.seek_to(v * p.duration());
+            match p.seekable().filter(|_| p.is_live()) {
+                Some((a, b)) => p.seek_to(a + v * (b - a)),
+                None if p.is_live() => {}
+                None => p.seek_to(v * p.duration()),
+            }
         }
     });
     if !dragging {
@@ -1398,10 +1514,13 @@ fn set_quality(i: usize) {
     };
     let (at, was_paused) = with(|s| {
         s.height = h;
-        s.player.take().map(|p| (p.position(), !p.is_playing()))
+        s.player
+            .take()
+            .map(|p| ((!p.is_live()).then(|| p.position()), !p.is_playing()))
     })
     .flatten()
     .unzip();
+    let at = at.flatten();
     if let Err(e) = launch(mtm, at) {
         show_error(mtm, &e);
     } else if was_paused == Some(true) {
@@ -1455,7 +1574,11 @@ fn open_browser() {
 pub(crate) fn error_line(e: &YtError) -> (&'static str, bool, bool) {
     // (line, retry, open in browser)
     match e {
-        YtError::Offline => ("You're offline. Downloads still play.", true, false),
+        YtError::Offline => (
+            "You're offline. Mica tries again when you're back.",
+            true,
+            false,
+        ),
         YtError::Timeout | YtError::Network(_) => ("YouTube is slow to answer.", true, false),
         YtError::RateLimited => (
             "YouTube asked Mica to slow down. Try again in a few minutes.",
@@ -1468,7 +1591,7 @@ pub(crate) fn error_line(e: &YtError) -> (&'static str, bool, bool) {
             true,
         ),
         YtError::AgeRestricted => (
-            "Needs a signed-in YouTube account (coming in 1.1).",
+            "This video needs a signed-in YouTube account. Open it in your browser.",
             false,
             true,
         ),
@@ -1488,9 +1611,22 @@ pub(crate) fn error_line(e: &YtError) -> (&'static str, bool, bool) {
     }
 }
 
+/// The reason YouTube gave for a stream that has not started, if it is short plain text.
+fn starts_line(reason: &str) -> Option<String> {
+    let t: String = reason.chars().filter(|c| !c.is_control()).collect();
+    let t = t.trim();
+    (!t.is_empty() && t.chars().count() <= 90).then(|| t.to_owned())
+}
+
 fn show_error(mtm: MainThreadMarker, e: &YtError) {
     eprintln!("mica: playback: {}", data::err_kind(e));
     let (line, retry, browser) = error_line(e);
+    // When it starts is in the text YouTube sent ("Premieres in 2 hours").
+    let when = match e {
+        YtError::LiveUpcoming(t) | YtError::Premiere(t) => starts_line(t),
+        _ => None,
+    };
+    let line = when.as_deref().unwrap_or(line);
     // The notice must not sit under the card's picture.
     crate::with_app(|d| d.watch_first_frame());
     with(|s| {
@@ -1514,6 +1650,17 @@ fn show_error(mtm: MainThreadMarker, e: &YtError) {
         s.notice = Some(Notice { line: l, buttons });
     });
     relayout();
+}
+
+/// "Live", or "Live · 45 s behind" once the picture is more than a few seconds back.
+fn live_text(behind: f64) -> String {
+    if behind < 10.0 {
+        "Live".into()
+    } else if behind < 60.0 {
+        format!("Live · {} s behind", behind.round() as u64)
+    } else {
+        format!("Live · {} behind", fmt_time(behind))
+    }
 }
 
 fn fmt_time(s: f64) -> String {
@@ -1556,7 +1703,7 @@ fn tick() {
         if let Some(to) = crate::sponsor::tick(&s.host, pos, dur) {
             p.seek_to(to);
         }
-        if (pos - s.saved_at).abs() >= SAVE_EVERY_S && pos > 1.0 {
+        if (pos - s.saved_at).abs() >= SAVE_EVERY_S && pos > 1.0 && !p.is_live() {
             s.saved_at = pos;
             save = Some((s.id.clone(), pos, dur));
         }
@@ -1654,23 +1801,35 @@ fn refresh() {
                 .setAccessibilityLabel(Some(&NSString::from_str(name)));
             crate::playicons::set_icon(m, &c.mute, crate::playicons::speaker(bars), BADGE_INK);
         }
-        c.time.setStringValue(&NSString::from_str(&format!(
-            "{} / {}",
-            fmt_time(pos),
-            fmt_time(dur)
-        )));
-        crate::corner::tick(
-            p.is_playing(),
-            &format!("{} / {}", fmt_time(pos), fmt_time(dur)),
-        );
-        if !s.dragging && dur > 0.0 {
-            c.seek.setDoubleValue(pos / dur);
+        let live = p.is_live();
+        let time = if live {
+            live_text(p.behind())
+        } else {
+            format!("{} / {}", fmt_time(pos), fmt_time(dur))
+        };
+        c.time.setStringValue(&NSString::from_str(&time));
+        crate::corner::tick(p.is_playing(), &time);
+        if live {
+            c.go_live.setHidden(MINI.get());
+            c.go_live.setEnabled(p.behind() > 5.0);
+            c.go_live
+                .setAlphaValue(if p.behind() > 5.0 { 1.0 } else { 0.55 });
+        }
+        if !s.dragging {
+            if live {
+                // The timeline is the part that can still be rewound.
+                if let Some((a, b)) = p.seekable() {
+                    c.seek.setDoubleValue(((pos - a) / (b - a)).clamp(0.0, 1.0));
+                }
+            } else if dur > 0.0 {
+                c.seek.setDoubleValue(pos / dur);
+            }
         }
     });
 }
 
 impl Controls {
-    fn views(&self) -> [&NSView; 13] {
+    fn views(&self) -> [&NSView; 14] {
         [
             &self.gap_view,
             &self.play,
@@ -1684,6 +1843,7 @@ impl Controls {
             &self.pip,
             &self.full,
             &self.speed,
+            &self.go_live,
             &self.chapter,
         ]
     }
@@ -1792,6 +1952,7 @@ pub(crate) fn relayout() {
             for v in [&c.play as &NSView, &c.time, &c.chapter] {
                 v.setHidden(mini);
             }
+            c.go_live.setHidden(mini || !s.live);
             c.next.setHidden(mini || s.next.is_none());
             for v in [
                 &c.volume as &NSView,
@@ -1810,28 +1971,34 @@ pub(crate) fn relayout() {
             } else {
                 // The timeline has a line of its own across the strip; the buttons sit
                 // under it.
+                // Go live sits at the right end of the timeline's line.
+                let room = if s.live { 88.0 } else { 0.0 };
                 c.seek
-                    .setFrame(rect(16.0, y + 10.0, (w - 32.0).max(40.0), 22.0));
+                    .setFrame(rect(16.0, y + 10.0, (w - 32.0 - room).max(40.0), 22.0));
+                c.go_live
+                    .setFrame(rect(w - 16.0 - 76.0, y + 11.0, 76.0, 24.0));
             }
             c.gap_view.setFrame(c.seek.frame());
             let row = y + 38.0;
             c.play.setFrame(rect(8.0, row, 36.0, 36.0));
             c.next.setFrame(rect(46.0, row, 36.0, 36.0));
-            let mut x = 84.0;
+            // Without a Next button the time moves left to close the gap.
+            let mut x = if s.next.is_none() { 46.0 } else { 84.0 };
             if !compact {
                 c.mute.setFrame(rect(x, row, 36.0, 36.0));
                 c.volume.setFrame(rect(x + 38.0, row + 8.0, 84.0, 20.0));
                 x += 130.0;
             }
-            c.time.setFrame(rect(x, row + 9.0, 110.0, 18.0));
+            let tw = if s.live { 172.0 } else { 110.0 };
+            c.time.setFrame(rect(x, row + 9.0, tw, 18.0));
             let right = if compact { w - 8.0 } else { w - 348.0 };
             c.chapter.setFrame(rect(
-                x + 114.0,
+                x + tw + 4.0,
                 row + 9.0,
-                (right - x - 122.0).max(0.0),
+                (right - x - tw - 12.0).max(0.0),
                 18.0,
             ));
-            c.chapter.setHidden(mini || compact);
+            c.chapter.setHidden(mini || compact || s.live);
             c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
             c.pip.setFrame(rect(w - 84.0, row, 36.0, 36.0));
             c.quality.setFrame(rect(w - 184.0, row + 5.0, 92.0, 26.0));
@@ -1968,9 +2135,11 @@ fn test_hooks() {
         let st = with(|s| {
             s.player.as_ref().map(|p| {
                 format!(
-                    "pos={:.1} dur={:.0} vol={:.2} muted={} speed={} playing={}",
+                    "pos={:.1} dur={:.0} live={} behind={:.0} vol={:.2} muted={} speed={} playing={}",
                     p.position(),
                     p.duration(),
+                    p.is_live(),
+                    p.behind(),
                     p.volume(),
                     p.muted(),
                     p.speed(),
@@ -2144,43 +2313,6 @@ fn sys_test(n: u32) {
             eprintln!("systest remote next handled: {ok}");
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_chapter_name_follows_the_position_and_gaps_skip_the_ends() {
-        let ch = vec![
-            (0, "Intro".to_owned()),
-            (60, "Verse".to_owned()),
-            (150, "End".to_owned()),
-        ];
-        assert_eq!(super::chapter_at(&ch, 0.0), Some("Intro"));
-        assert_eq!(super::chapter_at(&ch, 59.9), Some("Intro"));
-        assert_eq!(super::chapter_at(&ch, 60.0), Some("Verse"));
-        assert_eq!(super::chapter_at(&ch, 500.0), Some("End"));
-        assert_eq!(super::gap_fractions(&ch, 200.0), vec![0.3, 0.75]);
-        assert!(super::gap_fractions(&ch, 0.0).is_empty());
-    }
-
-    use super::*;
-
-    #[test]
-    fn autoplay_skips_videos_already_in_the_chain() {
-        let chain = vec!["a".to_owned(), "b".to_owned()];
-        assert_eq!(pick_autoplay(Some("a"), &chain), None);
-        assert_eq!(pick_autoplay(Some("c"), &chain).as_deref(), Some("c"));
-        assert_eq!(pick_autoplay(None, &chain), None);
-    }
-
-    #[test]
-    fn errors_map_to_the_plan_table() {
-        assert!(error_line(&YtError::AgeRestricted).0.contains("signed-in"));
-        assert!(!error_line(&YtError::Private).1);
-        assert!(error_line(&YtError::NoPlayableFormat).2);
-        assert!(error_line(&YtError::Offline).1);
-        assert_eq!(fmt_time(3735.0), "1:02:15");
     }
 }
 
@@ -2386,4 +2518,83 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
         .map(|r| r.class().name().to_string_lossy().into_owned())
         .unwrap_or_default();
     eprintln!("real {step} -> {} responder={resp}", st.unwrap_or_default());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_chapter_name_follows_the_position_and_gaps_skip_the_ends() {
+        let ch = vec![
+            (0, "Intro".to_owned()),
+            (60, "Verse".to_owned()),
+            (150, "End".to_owned()),
+        ];
+        assert_eq!(super::chapter_at(&ch, 0.0), Some("Intro"));
+        assert_eq!(super::chapter_at(&ch, 59.9), Some("Intro"));
+        assert_eq!(super::chapter_at(&ch, 60.0), Some("Verse"));
+        assert_eq!(super::chapter_at(&ch, 500.0), Some("End"));
+        assert_eq!(super::gap_fractions(&ch, 200.0), vec![0.3, 0.75]);
+        assert!(super::gap_fractions(&ch, 0.0).is_empty());
+    }
+
+    use super::*;
+
+    #[test]
+    fn autoplay_skips_videos_already_in_the_chain() {
+        let chain = vec!["a".to_owned(), "b".to_owned()];
+        assert_eq!(pick_autoplay(Some("a"), &chain), None);
+        assert_eq!(pick_autoplay(Some("c"), &chain).as_deref(), Some("c"));
+        assert_eq!(pick_autoplay(None, &chain), None);
+    }
+
+    #[test]
+    fn errors_map_to_the_plan_table() {
+        assert!(error_line(&YtError::AgeRestricted).0.contains("signed-in"));
+        assert!(!error_line(&YtError::Private).1);
+        assert!(error_line(&YtError::NoPlayableFormat).2);
+        assert!(error_line(&YtError::Offline).1);
+        assert_eq!(fmt_time(3735.0), "1:02:15");
+    }
+
+    #[test]
+    fn messages_name_only_what_mica_has() {
+        let all = [
+            YtError::Offline,
+            YtError::AgeRestricted,
+            YtError::LiveUpcoming("x".into()),
+            YtError::Premiere("x".into()),
+        ];
+        for e in all {
+            let line = error_line(&e).0;
+            assert!(
+                !line.contains("Downloads") && !line.contains("1.1"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stream_that_has_not_started_says_when() {
+        assert_eq!(
+            starts_line("Premieres in 2 hours").as_deref(),
+            Some("Premieres in 2 hours")
+        );
+        assert_eq!(starts_line("  \n "), None);
+        assert_eq!(starts_line(&"x".repeat(200)), None);
+    }
+
+    #[test]
+    fn live_time_says_how_far_behind() {
+        assert_eq!(live_text(3.0), "Live");
+        assert_eq!(live_text(45.0), "Live · 45 s behind");
+        assert_eq!(live_text(125.0), "Live · 2:05 behind");
+    }
+
+    #[test]
+    fn the_speed_menu_covers_quarter_to_double() {
+        let s = &crate::keys::SPEEDS;
+        assert_eq!((s[0], s[s.len() - 1]), (0.25, 2.0));
+        assert_eq!(speed_name(1.0), "Normal");
+        assert_eq!(speed_name(0.75), "0.75x");
+    }
 }

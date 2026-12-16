@@ -159,7 +159,7 @@ pub fn percent_position(digit: u8, duration: f64) -> f64 {
     duration * f64::from(digit.min(9)) / 10.0
 }
 
-const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 /// The next speed up (`dir` > 0) or down from `current`, staying within 0.25 to 2.
 pub fn step_speed(current: f64, dir: i32) -> f64 {
