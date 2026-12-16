@@ -96,6 +96,18 @@ pub async fn playable_master(id: &str) -> Result<String, YtError> {
     Ok(text)
 }
 
+/// The master and the storyboard spec of a video.
+pub async fn playable_full(id: &str) -> Result<(String, Option<String>), YtError> {
+    let p = client()?.player(id).await?;
+    let mica_yt::extractor::Master::Remote { text, .. } = p.master;
+    Ok((text, p.storyboard))
+}
+
+/// A small picture (thumbnail or storyboard sheet) from an image host.
+pub async fn image_bytes(url: &str) -> Result<Vec<u8>, YtError> {
+    client()?.yt.get_image(url).await
+}
+
 pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
     let v = client()?
         .yt

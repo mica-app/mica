@@ -64,6 +64,7 @@ pub struct Playable {
     pub expires_in_seconds: Option<u64>,
     pub captions: Vec<CaptionTrack>,
     pub details: Option<VideoDetails>,
+    pub storyboard: Option<String>,
 }
 
 /// No signed URLs or master text in logs.
@@ -185,6 +186,7 @@ impl Extractor {
             expires_in_seconds: sd.expires_in_seconds,
             captions: pr.captions,
             details: pr.details,
+            storyboard: pr.storyboard,
         })
     }
 

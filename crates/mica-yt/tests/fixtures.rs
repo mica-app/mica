@@ -215,6 +215,7 @@ fn debug_output_redacts_signed_urls() {
         expires_in_seconds: Some(1),
         captions: pr.captions.clone(),
         details: None,
+        storyboard: None,
     };
     let d = format!("{p:?}");
     assert!(

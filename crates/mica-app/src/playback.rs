@@ -354,9 +354,14 @@ fn height_setting() -> Height {
 
 fn fetch(id: String) {
     crate::runtime().spawn(async move {
-        let r = data::playable_master(&id).await;
+        let r = data::playable_full(&id).await;
+        let (r, spec) = match r {
+            Ok((m, s)) => (Ok(m), s),
+            Err(e) => (Err(e), None),
+        };
         crate::on_main(move |d| {
             let mtm = d.mtm();
+            crate::preview::set_storyboard(&id, spec.as_deref());
             begin(mtm, &id, r);
         });
     });
@@ -742,6 +747,49 @@ fn pic_rect(host: &NSView) -> NSRect {
 fn say(mtm: MainThreadMarker, text: &str) {
     if let Some(host) = with(|s| s.host.clone()) {
         crate::keyhud::flash(mtm, &host, text, pic_rect(&host));
+    }
+}
+
+/// Pointer moved or the knob is being dragged: show or hide the timeline picture.
+pub(crate) fn preview_at(loc_in_window: Option<NSPoint>, dragged_to: Option<f64>) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let info = with(|s| {
+        let c = s.controls.as_ref()?;
+        let p = s.player.as_ref()?;
+        let frac = match (dragged_to, loc_in_window) {
+            (Some(f), _) => f,
+            (None, Some(loc)) => {
+                let q = c.seek.convertPoint_fromView(loc, None);
+                let b = c.seek.bounds();
+                if q.x < 0.0
+                    || q.x > b.size.width
+                    || q.y < -6.0
+                    || q.y > b.size.height + 6.0
+                    || c.seek.isHidden()
+                {
+                    return None;
+                }
+                ((q.x - 8.0) / (b.size.width - 16.0)).clamp(0.0, 1.0)
+            }
+            _ => return None,
+        };
+        let at = frac * p.duration();
+        Some((
+            s.host.clone(),
+            c.seek.frame(),
+            frac,
+            p.duration(),
+            chapter_at(&s.chapters, at).map(str::to_owned),
+        ))
+    })
+    .flatten();
+    match info {
+        Some((host, seek, frac, dur, ch)) => {
+            crate::preview::show(&host, seek, frac, dur, ch.as_deref(), mtm)
+        }
+        None => crate::preview::hide(),
     }
 }
 
@@ -1159,6 +1207,11 @@ fn on_seek_slider(v: f64) {
                 NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
             )
         });
+    if dragging {
+        preview_at(None, Some(v));
+    } else {
+        crate::preview::hide();
+    }
     with(|s| {
         s.dragging = dragging;
         if !dragging && let Some(p) = &s.player {
@@ -1635,6 +1688,7 @@ pub(crate) fn relayout() {
 /// (plan §7 "Releasing memory").
 pub(crate) fn stop() {
     crate::keyhud::clear();
+    crate::preview::clear();
     crate::corner::clear();
     let Some(mut s) = SESSION.with_borrow_mut(Option::take) else {
         return;
@@ -1838,6 +1892,19 @@ fn test_hooks() {
             WINDOW_HIDDEN.get(),
             st.unwrap_or_default()
         );
+    }
+    if n == 24
+        && let Some(f) = std::env::var("MICA_TEST_PREVIEW")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+    {
+        preview_at(None, Some(f));
+    }
+    if n == 24
+        && std::env::var_os("MICA_TEST_FLICK").is_some()
+        && let Some((host, id)) = with(|s| (s.host.clone(), s.id.clone()))
+    {
+        crate::preview::rest_on(&host, &id);
     }
     let leave = std::env::var("MICA_PLAY_LEAVE_AFTER")
         .ok()

@@ -330,6 +330,8 @@ pub struct PlayerResponse {
     pub details: Option<VideoDetails>,
     pub streaming: Option<StreamingData>,
     pub captions: Vec<CaptionTrack>,
+    /// The storyboard spec (see `storyboard`), if the video has one.
+    pub storyboard: Option<String>,
 }
 
 // Typed view of `/youtubei/v1/player`: only the fields Mica reads, deserialized straight
@@ -368,8 +370,21 @@ struct RawPlayer<'a> {
     streaming_data: Option<RawStreaming<'a>>,
     #[serde(borrow)]
     captions: Option<RawCaptions<'a>>,
+    storyboards: Option<RawStoryboards>,
     #[serde(deserialize_with = "nd")]
     response_context: RespCtx,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawStoryboards {
+    player_storyboard_spec_renderer: RawSpec,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawSpec {
+    spec: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -556,6 +571,9 @@ impl PlayerResponse {
                 details,
                 streaming,
                 captions,
+                storyboard: raw
+                    .storyboards
+                    .and_then(|s| s.player_storyboard_spec_renderer.spec),
             },
             raw.response_context.visitor_data,
         ))
