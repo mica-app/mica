@@ -3,6 +3,7 @@
 mod appicon;
 mod background;
 mod channel;
+mod corner;
 mod customize;
 mod data;
 mod dearrow;
@@ -25,6 +26,7 @@ mod palette;
 mod palette_logic;
 mod playback;
 mod player;
+mod playicons;
 mod settings;
 mod shorts;
 #[allow(dead_code)] // the in-memory stub is for tests and examples

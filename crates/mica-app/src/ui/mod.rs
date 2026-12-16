@@ -38,6 +38,11 @@ mod views;
 mod widgets;
 
 use bar::{CONTENT_X, fade_in};
+
+/// Left edge of the content area, right of the bar.
+pub(crate) fn content_x() -> f64 {
+    CONTENT_X
+}
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
@@ -1236,6 +1241,7 @@ impl Delegate {
         } = v.root.bounds().size;
         self.refresh_skeleton();
         self.layout_bar(&v, w, h);
+        crate::corner::relayout();
         let sw = CONTENT_X;
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();

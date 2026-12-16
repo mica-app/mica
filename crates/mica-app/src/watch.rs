@@ -17,7 +17,7 @@ use crate::ui::{
 };
 use crate::watchside::SIDE_W;
 
-const UP_NEXT_THUMB: (f64, f64) = (168.0, 94.0);
+const UP_NEXT_THUMB: (f64, f64) = (156.0, 88.0);
 const TWO_COLUMNS_FROM: f64 = 980.0;
 const COLUMN_GAP: f64 = 24.0;
 
@@ -89,7 +89,9 @@ impl Delegate {
         player.setAccessibilityElement(true);
         player.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
         let next = page.related.first().map(|r| r.id.clone());
-        player.addSubview(&crate::playback::start(mtm, &page.id, next));
+        let host = crate::playback::adopt(&page.id)
+            .unwrap_or_else(|| crate::playback::start(mtm, &page.id, next));
+        player.addSubview(&host);
         crate::system::set_meta(&page.id, &page.title, &page.channel);
 
         crate::dearrow::want(&page.id);
@@ -102,7 +104,7 @@ impl Delegate {
             pal().ink,
             0,
         );
-        let avatar = flip(mtm, Some(avatar_hue(&page.channel)), 20.0);
+        let avatar = flip(mtm, Some(avatar_hue(&page.channel)), 14.0);
         if let Some(url) = &page.avatar {
             self.image_into(&avatar, url, url, 120);
         }
@@ -140,6 +142,14 @@ impl Delegate {
         let share = pill_button(mtm, "Copy link", t, sel!(copyLink:), false);
         share.setToolTip(Some(&NSString::from_str("Copy the video's link")));
         let pills = vec![save, share];
+        for b in pills.iter().chain([&subscribe]) {
+            if let Some(l) = b.layer() {
+                l.setCornerRadius(15.0);
+                if !std::ptr::eq(&**b, &*subscribe) {
+                    l.setBackgroundColor(Some(&color(pal().hov).CGColor()));
+                }
+            }
+        }
 
         let desc_meta = label(
             mtm,
@@ -180,7 +190,20 @@ impl Delegate {
         for p in &pills {
             doc.addSubview(p);
         }
+        v.watch_scroll.setAutomaticallyAdjustsContentInsets(false);
+        v.watch_scroll
+            .setContentInsets(objc2_foundation::NSEdgeInsets {
+                top: 0.0,
+                left: 0.0,
+                bottom: 0.0,
+                right: 0.0,
+            });
         v.watch_scroll.setDocumentView(Some(&doc));
+        v.watch_scroll
+            .contentView()
+            .scrollToPoint(NSPoint::new(0.0, 0.0));
+        v.watch_scroll
+            .reflectScrolledClipView(&v.watch_scroll.contentView());
         v.watch_scroll.setHidden(false);
         self.watch_scroll_observer();
 
@@ -349,6 +372,7 @@ impl Delegate {
             self.image_into_any(&thumb, &r.id, urls, px.ceil() as i32);
         }
         let title = wrapping(mtm, &r.title, 14.0, true, pal().ink, 2);
+        title.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         let channel = label(mtm, &r.channel, 12.5, false, pal().mute);
         let meta = label(
             mtm,
@@ -376,7 +400,19 @@ impl Delegate {
 
     /// Also clears any other page shown in the same scroll view (Help).
     pub(crate) fn close_watch(&self) {
-        crate::playback::stop();
+        let (title, channel) = self
+            .ivars()
+            .watch
+            .borrow()
+            .as_ref()
+            .map(|w| (w.page.title.clone(), w.page.channel.clone()))
+            .unzip();
+        let kept = title.zip(channel).is_some_and(|(t, c)| {
+            crate::playback::minimize(self.mtm(), &self.views().root, &t, &c)
+        });
+        if !kept {
+            crate::playback::stop();
+        }
         crate::watchside::clear();
         COLUMN.set(false);
         if let Some(o) = SCROLL_OBS.with_borrow_mut(Option::take) {
@@ -434,31 +470,31 @@ impl Delegate {
         w.title.setFrame(rect(x, y, vw, h));
         y += h + 12.0;
 
-        w.avatar.setFrame(rect(x, y, 40.0, 40.0));
+        w.avatar.setFrame(rect(x, y, 44.0, 44.0));
         let cw = w.channel.attributedTitle().size().width.ceil() + 4.0;
-        w.channel.setFrame(rect(x + 52.0, y + 1.0, cw, 20.0));
+        w.channel.setFrame(rect(x + 56.0, y + 3.0, cw, 20.0));
         w.subscribers
             .setFrame(rect(x + 52.0, y + 22.0, cw.max(120.0), 16.0));
-        let mut bx = x + 52.0 + cw.max(120.0) + 16.0;
+        let mut bx = x + 56.0 + cw.max(120.0) + 16.0;
         let btn_w: Vec<f64> = w
             .pills
             .iter()
             .map(|p| p.attributedTitle().size().width.ceil() + 32.0)
             .collect();
         let total = 112.0 + btn_w.iter().map(|b| b + 8.0).sum::<f64>();
-        let mut by = y + 2.0;
+        let mut by = y;
         if bx + total > x + vw {
             bx = x;
-            by = y + 48.0;
+            by = y + 52.0;
             y += 44.0;
         }
-        w.subscribe.setFrame(rect(bx, by, 112.0, 36.0));
+        w.subscribe.setFrame(rect(bx, by, 112.0, 44.0));
         bx += 120.0;
         for (p, pw) in w.pills.iter().zip(&btn_w) {
-            p.setFrame(rect(bx, by, *pw, 36.0));
+            p.setFrame(rect(bx, by, *pw, 44.0));
             bx += pw + 8.0;
         }
-        y += 56.0;
+        y += 60.0;
 
         w.desc_meta.setFrame(rect(x, y, vw, 20.0));
         y += 24.0;

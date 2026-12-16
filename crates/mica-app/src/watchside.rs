@@ -15,7 +15,7 @@ use crate::theme::*;
 use crate::ui::{FlipView, attributed, flip, pill_button, rect, text_button};
 
 pub(crate) const SIDE_W: f64 = 400.0;
-const TABS_H: f64 = 32.0;
+const TABS_H: f64 = 36.0;
 const CHAPTER_H: f64 = 32.0;
 
 struct Side {
@@ -150,8 +150,14 @@ pub(crate) fn build(
     let t0 = pill_button(mtm, "Up next", Some(t), sel!(tabNext:), false);
     let t1 = pill_button(mtm, "Chapters", Some(t), sel!(tabChapters:), false);
     t1.setHidden(chapters.is_empty());
-    let refresh = pill_button(mtm, "Refresh", Some(t), sel!(refreshNext:), false);
-    refresh.setToolTip(Some(&NSString::from_str("Show other videos")));
+    let refresh = crate::playicons::button(
+        mtm,
+        crate::playicons::REFRESH,
+        "Show other videos",
+        Some(t),
+        sel!(refreshNext:),
+        pal().ink,
+    );
     let scroll = NSScrollView::new(mtm);
     scroll.setHasVerticalScroller(true);
     scroll.setDrawsBackground(false);

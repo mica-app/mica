@@ -143,6 +143,8 @@ pub struct Player {
     buffer: Rc<Cell<f64>>,
     /// (last position, ticks without progress while waiting).
     stuck: Cell<(f64, u32)>,
+    #[cfg(feature = "test-hooks")]
+    probe: Retained<objc2_av_foundation::AVPlayerItemVideoOutput>,
 }
 
 impl Player {
@@ -190,6 +192,15 @@ impl Player {
                     Some(&NSOperationQueue::mainQueue()),
                     &block,
                 );
+            #[cfg(feature = "test-hooks")]
+            let probe = {
+                let o = objc2_av_foundation::AVPlayerItemVideoOutput::initWithPixelBufferAttributes(
+                    objc2_av_foundation::AVPlayerItemVideoOutput::alloc(),
+                    None,
+                );
+                item.addOutput(&o);
+                o
+            };
             player.play();
             Player {
                 player,
@@ -200,6 +211,8 @@ impl Player {
                 stalls,
                 buffer,
                 stuck: Cell::new((0.0, 0)),
+                #[cfg(feature = "test-hooks")]
+                probe,
             }
         }
     }
@@ -378,6 +391,47 @@ impl Player {
     pub fn set_volume(&self, v: f32) {
         // SAFETY: plain call.
         unsafe { self.player.setVolume(v.clamp(0.0, 1.0)) };
+    }
+
+    /// Test builds: is the layer ready to display, and the width, height and mean of the
+    /// bytes of the frame the player is on (a black picture reads near 0).
+    #[cfg(feature = "test-hooks")]
+    pub fn frame_probe(&self) -> String {
+        use objc2_core_video::*;
+        // SAFETY: reads of a frame the output hands over; the buffer is locked while read.
+        unsafe {
+            let ready = self.layer.isReadyForDisplay();
+            let t = self
+                .probe
+                .itemTimeForHostTime(objc2_quartz_core::CACurrentMediaTime());
+            let Some(buf) = self
+                .probe
+                .copyPixelBufferForItemTime_itemTimeForDisplay(t, std::ptr::null_mut())
+            else {
+                return format!("ready_for_display={ready} no frame yet");
+            };
+            CVPixelBufferLockBaseAddress(&buf, CVPixelBufferLockFlags::ReadOnly);
+            let (w, h, bpr) = (
+                CVPixelBufferGetWidth(&buf),
+                CVPixelBufferGetHeight(&buf),
+                CVPixelBufferGetBytesPerRow(&buf),
+            );
+            let base = CVPixelBufferGetBaseAddress(&buf).cast::<u8>();
+            let (mut sum, mut n) = (0u64, 0u64);
+            if !base.is_null() {
+                for y in (0..h).step_by(16) {
+                    for x in (0..w * 4).step_by(64) {
+                        sum += u64::from(*base.add(y * bpr + x));
+                        n += 1;
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(&buf, CVPixelBufferLockFlags::ReadOnly);
+            format!(
+                "ready_for_display={ready} frame={w}x{h} mean_byte={}",
+                sum.checked_div(n).unwrap_or(0)
+            )
+        }
     }
 
     #[cfg(feature = "test-hooks")]

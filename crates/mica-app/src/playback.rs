@@ -20,12 +20,11 @@ use crate::keys::Act;
 use crate::player::{self, Height, Player};
 use crate::system::{self, Pip};
 use crate::theme::*;
-use crate::ui::{FlipView, Route, flip, label, pill_button, rect};
+use crate::ui::{Route, label, pill_button, rect};
 use crate::{data, guard, state};
 
-const BAR_H: f64 = 44.0;
 /// The strip under the picture that holds the timeline and buttons.
-pub(crate) const STRIP_H: f64 = BAR_H;
+pub(crate) const STRIP_H: f64 = 82.0;
 const SAVE_EVERY_S: f64 = 5.0;
 const QUALITIES: [(&str, Height); 5] = [
     ("Auto", Height::Auto),
@@ -104,6 +103,24 @@ define_class!(
             })
         }
 
+        #[unsafe(method(nextVideo:))]
+        fn next_video(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                if let Some(m) = MainThreadMarker::new() {
+                    run_act(m, Act::NextVideo)
+                }
+            })
+        }
+
+        #[unsafe(method(toggleMute:))]
+        fn toggle_mute(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                if let Some(m) = MainThreadMarker::new() {
+                    run_act(m, Act::Mute)
+                }
+            })
+        }
+
         #[unsafe(method(fullScreen:))]
         fn full_screen(&self, _s: Option<&AnyObject>) {
             guard(toggle_full_screen)
@@ -146,6 +163,8 @@ define_class!(
 
 struct Controls {
     play: Retained<NSButton>,
+    next: Retained<NSButton>,
+    mute: Retained<NSButton>,
     seek: Retained<NSSlider>,
     time: Retained<NSTextField>,
     volume: Retained<NSSlider>,
@@ -165,7 +184,7 @@ struct Session {
     next: Option<String>,
     host: Retained<VideoHost>,
     /// The dark rounded backdrop of the picture; the strip under it stays clear.
-    pic: Retained<FlipView>,
+    pic: Retained<objc2_quartz_core::CALayer>,
     target: Retained<PlayTarget>,
     controls: Option<Controls>,
     notice: Option<Notice>,
@@ -230,8 +249,14 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
     // SAFETY: `init` on a freshly allocated view.
     let host: Retained<VideoHost> = unsafe { msg_send![VideoHost::alloc(mtm), init] };
     host.setWantsLayer(true);
-    let pic = flip(mtm, Some(0x0B0E10), CARD_RADIUS);
-    host.addSubview(&pic);
+    // A plain layer, not a view: AppKit puts view layers above foreign sublayers, so a
+    // backdrop view would end up over the video.
+    let pic = objc2_quartz_core::CALayer::layer();
+    pic.setBackgroundColor(Some(&color(0x0D0D0D).CGColor()));
+    pic.setCornerRadius(CARD_RADIUS);
+    if let Some(root) = host.layer() {
+        root.insertSublayer_atIndex(&pic, 0);
+    }
     // SAFETY: `init` on a freshly allocated object.
     let target: Retained<PlayTarget> = unsafe { msg_send![PlayTarget::alloc(mtm), init] };
     SESSION.with_borrow_mut(|s| {
@@ -385,17 +410,14 @@ fn build_controls(mtm: MainThreadMarker) {
         return;
     }
     let t: &AnyObject = &target;
-    let ink = ink_for(&host);
-    let btn = |title: &str, action| {
-        let b = pill_button(mtm, title, Some(t), action, false);
-        b.setAttributedTitle(&crate::ui::attributed(title, 13.0, true, ink));
-        if let Some(l) = b.layer() {
-            l.setBackgroundColor(Some(&color_a(0x000000, 0.0).CGColor()));
-        }
-        b
+    let ink = BADGE_INK;
+    let icon = |svg: &str, name: &str, action| {
+        crate::playicons::button(mtm, svg, name, Some(t), action, BADGE_INK)
     };
-    let play = btn("Pause", sel!(togglePlay:));
-    play.setAccessibilityLabel(Some(&NSString::from_str("Play or pause")));
+    let play = icon(crate::playicons::PAUSE, "Pause", sel!(togglePlay:));
+    play.setIdentifier(Some(ns_string!("pause")));
+    let next = icon(crate::playicons::NEXT, "Next video", sel!(nextVideo:));
+    let mute = icon(crate::playicons::VOLUME, "Mute", sel!(toggleMute:));
     // SAFETY: slider target and action are set once; the target outlives the slider.
     let (seek, volume) = unsafe {
         let seek = NSSlider::sliderWithValue_minValue_maxValue_target_action(
@@ -433,9 +455,12 @@ fn build_controls(mtm: MainThreadMarker) {
         quality.setTarget(Some(t));
         quality.setAction(Some(sel!(qualityMenu:)));
     }
-    let full = btn("Full screen", sel!(fullScreen:));
-    let pip = btn("PiP", sel!(togglePip:));
-    pip.setAccessibilityLabel(Some(&NSString::from_str("Picture in picture")));
+    let full = icon(crate::playicons::FULL, "Full screen", sel!(fullScreen:));
+    let pip = icon(
+        crate::playicons::PIP,
+        "Picture in picture",
+        sel!(togglePip:),
+    );
     let captions = NSPopUpButton::initWithFrame_pullsDown(
         NSPopUpButton::alloc(mtm),
         rect(0.0, 0.0, 100.0, 26.0),
@@ -451,6 +476,8 @@ fn build_controls(mtm: MainThreadMarker) {
     }
     for v in [
         &*play as &NSView,
+        &next,
+        &mute,
         &seek,
         &time,
         &volume,
@@ -468,6 +495,8 @@ fn build_controls(mtm: MainThreadMarker) {
     with(|s| {
         s.controls = Some(Controls {
             play,
+            next,
+            mute,
             seek,
             time,
             volume,
@@ -767,7 +796,35 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
 }
 
 /// Switch between the video page and the corner player (key I).
-fn toggle_mini() {}
+fn toggle_mini() {
+    match crate::corner::active() {
+        Some(id) => crate::with_app(|d| d.navigate(Route::Watch(id))),
+        None => crate::with_app(|d| d.navigate(Route::Home)),
+    }
+}
+
+/// Leaving the video page while playing: keep the player in the corner. False if there
+/// is nothing playing (the caller frees the player).
+pub(crate) fn minimize(mtm: MainThreadMarker, root: &NSView, title: &str, channel: &str) -> bool {
+    let Some((host, id)) = with(|s| {
+        let live = s.player.as_ref().is_some_and(Player::is_playing) && s.pip.is_none();
+        live.then(|| (s.host.clone(), s.id.clone()))
+    })
+    .flatten() else {
+        return false;
+    };
+    crate::corner::show(mtm, root, &host, &id, title, channel);
+    true
+}
+
+/// The video page for the video already playing in the corner takes the player back.
+pub(crate) fn adopt(id: &str) -> Option<Retained<VideoHost>> {
+    if crate::corner::active().as_deref() != Some(id) {
+        return None;
+    }
+    crate::corner::take()?;
+    with(|s| s.host.clone())
+}
 
 fn toggle() {
     with(|s| {
@@ -1168,12 +1225,41 @@ fn refresh() {
             return;
         };
         let (pos, dur) = (p.position(), p.duration());
-        c.play.setAttributedTitle(&crate::ui::attributed(
-            if p.is_playing() { "Pause" } else { "Play" },
-            13.0,
-            true,
-            ink_for(&s.host),
-        ));
+        let (want, name, svg) = if p.is_playing() {
+            ("pause", "Pause", crate::playicons::PAUSE)
+        } else {
+            ("play", "Play", crate::playicons::PLAY)
+        };
+        if c.play.identifier().is_none_or(|i| i.to_string() != want)
+            && let Some(m) = MainThreadMarker::new()
+        {
+            c.play.setIdentifier(Some(&NSString::from_str(want)));
+            c.play.setToolTip(Some(&NSString::from_str(name)));
+            c.play
+                .setAccessibilityLabel(Some(&NSString::from_str(name)));
+            crate::playicons::set_icon(m, &c.play, svg, BADGE_INK);
+        }
+        let muted = p.muted();
+        let want = if muted { "muted" } else { "sound" };
+        if c.mute.identifier().is_none_or(|i| i.to_string() != want)
+            && let Some(m) = MainThreadMarker::new()
+        {
+            c.mute.setIdentifier(Some(&NSString::from_str(want)));
+            let name = if muted { "Sound on" } else { "Mute" };
+            c.mute.setToolTip(Some(&NSString::from_str(name)));
+            c.mute
+                .setAccessibilityLabel(Some(&NSString::from_str(name)));
+            crate::playicons::set_icon(
+                m,
+                &c.mute,
+                if muted {
+                    crate::playicons::MUTED
+                } else {
+                    crate::playicons::VOLUME
+                },
+                BADGE_INK,
+            );
+        }
         c.time.setStringValue(&NSString::from_str(&format!(
             "{} / {}",
             fmt_time(pos),
@@ -1185,27 +1271,12 @@ fn refresh() {
     });
 }
 
-/// Text colour of the controls: on the page they sit on the ground, in full screen over
-/// the picture.
-fn ink_for(host: &NSView) -> u32 {
-    if host.isInFullScreenMode() {
-        BADGE_INK
-    } else {
-        pal().ink
-    }
-}
-
-fn restyle(c: &Controls, ink: u32) {
-    for (b, t) in [(&c.full, "Full screen"), (&c.pip, "PiP")] {
-        b.setAttributedTitle(&crate::ui::attributed(t, 13.0, true, ink));
-    }
-    c.time.setTextColor(Some(&color(ink)));
-}
-
 impl Controls {
-    fn views(&self) -> [&NSView; 8] {
+    fn views(&self) -> [&NSView; 10] {
         [
             &self.play,
+            &self.next,
+            &self.mute,
             &self.seek,
             &self.time,
             &self.volume,
@@ -1246,10 +1317,11 @@ pub(crate) fn relayout() {
         let (w, h) = (b.size.width, b.size.height);
         let full = s.host.isInFullScreenMode();
         let pic = pic_rect(&s.host);
-        s.pic.setFrame(pic);
-        if let Some(l) = s.pic.layer() {
-            l.setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
-        }
+        objc2_quartz_core::CATransaction::begin();
+        objc2_quartz_core::CATransaction::setDisableActions(true);
+        s.pic.setFrame(b);
+        s.pic.setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
+        objc2_quartz_core::CATransaction::commit();
         if let Some(p) = &s.player {
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
@@ -1264,7 +1336,6 @@ pub(crate) fn relayout() {
             s.idle = 0;
             s.shown = true;
             if let Some(c) = &s.controls {
-                restyle(c, ink_for(&s.host));
                 for v in c.views() {
                     crate::keyhud::set_opacity(v, 1.0);
                 }
@@ -1281,9 +1352,9 @@ pub(crate) fn relayout() {
             }
         }
         if let Some(c) = &s.controls {
-            let y = h - BAR_H;
-            // Docked at the top of the right column the strip keeps only play, time and
-            // the timeline.
+            let y = h - STRIP_H;
+            // Docked at the top of the right column the strip keeps only play, next,
+            // time and the timeline.
             let compact = w < 600.0;
             for v in [
                 &c.volume as &NSView,
@@ -1291,23 +1362,27 @@ pub(crate) fn relayout() {
                 &c.captions,
                 &c.pip,
                 &c.full,
+                &c.mute,
             ] {
                 v.setHidden(compact);
             }
-            c.play.setFrame(rect(8.0, y + 6.0, 64.0, 32.0));
-            c.full.setFrame(rect(w - 108.0, y + 6.0, 100.0, 32.0));
-            c.quality.setFrame(rect(w - 208.0, y + 9.0, 92.0, 26.0));
-            c.captions.setFrame(rect(w - 318.0, y + 9.0, 104.0, 26.0));
-            c.pip.setFrame(rect(w - 366.0, y + 6.0, 44.0, 32.0));
-            c.volume.setFrame(rect(w - 454.0, y + 12.0, 84.0, 20.0));
-            c.time.setFrame(rect(76.0, y + 13.0, 110.0, 18.0));
-            let seek_w = if compact {
-                w - 190.0 - 8.0
-            } else {
-                w - 190.0 - 462.0
-            };
+            // The timeline has a line of its own across the strip; the buttons sit under it.
             c.seek
-                .setFrame(rect(190.0, y + 12.0, seek_w.max(40.0), 20.0));
+                .setFrame(rect(16.0, y + 10.0, (w - 32.0).max(40.0), 22.0));
+            let row = y + 38.0;
+            c.play.setFrame(rect(8.0, row, 36.0, 36.0));
+            c.next.setFrame(rect(46.0, row, 36.0, 36.0));
+            let mut x = 84.0;
+            if !compact {
+                c.mute.setFrame(rect(x, row, 36.0, 36.0));
+                c.volume.setFrame(rect(x + 38.0, row + 8.0, 84.0, 20.0));
+                x += 130.0;
+            }
+            c.time.setFrame(rect(x, row + 9.0, 130.0, 18.0));
+            c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
+            c.pip.setFrame(rect(w - 84.0, row, 36.0, 36.0));
+            c.quality.setFrame(rect(w - 184.0, row + 5.0, 92.0, 26.0));
+            c.captions.setFrame(rect(w - 296.0, row + 5.0, 104.0, 26.0));
             crate::sponsor::layout(c.seek.frame(), y);
         }
     });
@@ -1317,6 +1392,7 @@ pub(crate) fn relayout() {
 /// (plan §7 "Releasing memory").
 pub(crate) fn stop() {
     crate::keyhud::clear();
+    crate::corner::clear();
     let Some(mut s) = SESSION.with_borrow_mut(Option::take) else {
         return;
     };
@@ -1437,6 +1513,32 @@ fn test_hooks() {
         .flatten();
         eprintln!("key state {}", st.unwrap_or_default());
     }
+    if n.is_multiple_of(10)
+        && n >= 20
+        && std::env::var_os("MICA_TEST_PROBE").is_some()
+        && let Some(l) = with(|s| s.player.as_ref().map(Player::frame_probe)).flatten()
+    {
+        let order = with(|s| {
+            // SAFETY: property read on the main thread.
+            let subs = s.host.layer().and_then(|l| unsafe { l.sublayers() })?;
+            let pl = s.player.as_ref()?.layer();
+            let at = |t: &objc2_quartz_core::CALayer| {
+                subs.iter()
+                    .position(|x| std::ptr::eq(&*x, t))
+                    .map_or(-1, |i| i as isize)
+            };
+            let pic = s.pic.clone();
+            Some(format!(
+                "sublayers={} player_layer_at={} backdrop_at={} player_frame_h={:.0}",
+                subs.len(),
+                at(p_as_calayer(pl)),
+                at(&pic),
+                pl.frame().size.height
+            ))
+        })
+        .flatten();
+        eprintln!("probe {l} {}", order.unwrap_or_default());
+    }
     if n == 24
         && let Some(y) = std::env::var("MICA_TEST_SCROLL")
             .ok()
@@ -1525,4 +1627,9 @@ mod tests {
         assert!(error_line(&YtError::Offline).1);
         assert_eq!(fmt_time(3735.0), "1:02:15");
     }
+}
+
+#[cfg(feature = "test-hooks")]
+fn p_as_calayer(l: &objc2_av_foundation::AVPlayerLayer) -> &objc2_quartz_core::CALayer {
+    l
 }
