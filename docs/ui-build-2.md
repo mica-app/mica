@@ -253,6 +253,11 @@ Owner, 2026-12-16 evening, from using the beta:
 
 Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The technical plan limits it to downloaded files, because an AVPlayer audio mix does not work on HLS. A spike checks other routes first. Off by default, costs nothing until used, with a limiter so it does not distort. Never cut: memory limits, privacy, no known crash, working updates.
 
+### First on 17 December (owner)
+
+- Search suggestions are on by default and work like YouTube's: words only, on every letter. The welcome screens and Settings > Privacy say that typed letters go to YouTube, with the switch to turn it off. Never in a private session.
+- Hiding Shorts: the switch moves to Settings > Home, removes Shorts from every row at once, and a second switch removes Shorts from the bar.
+
 ### Full screen, 16 December
 
 The owner found the search bar covered, small pictures blank and Up next gone in full screen; fixed the same night. Every build is tried in both sizes from now on (`full` and `window` in MICA_TEST_STEPS). Still to fix, from reading the code: moving a video that is in its own full screen to the corner leaves it stuck; Cmd-K and / open behind it; faded controls still take clicks and the pointer stays; the menu item uses the key window; 1080 limit stays after full screen; Up next touches the top edge. Real full screen has to be tried on a Mac whose screen is free.
