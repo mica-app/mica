@@ -8,6 +8,7 @@ pub mod extractor;
 pub mod feed;
 pub mod hls;
 pub mod innertube;
+pub mod rss;
 
 pub use error::YtError;
 pub use extractor::{Extractor, Master, Playable};

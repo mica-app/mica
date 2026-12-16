@@ -804,6 +804,17 @@ fn build_client(loopback: bool, allow: fn(&Url) -> bool) -> Result<reqwest::Clie
         .map_err(YtError::from_reqwest)
 }
 
+/// The answer to a conditional RSS request.
+#[derive(Debug)]
+pub enum RssFetch {
+    NotModified,
+    Fresh {
+        feed: crate::rss::RssFeed,
+        etag: Option<String>,
+        last_modified: Option<String>,
+    },
+}
+
 pub struct Innertube {
     /// Innertube and RSS: redirects only within [`api_url_allowed`].
     http: reqwest::Client,
@@ -906,6 +917,56 @@ impl Innertube {
         image_url_allowed(u) || (self.loopback && is_loopback(u))
     }
 
+    /// A channel's public RSS file. Sent without the visitor id (or anything else that
+    /// ties channels to one viewing session); `etag` and `last_modified` from the last
+    /// answer make the request conditional.
+    pub async fn get_rss(
+        &self,
+        channel_id: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<RssFetch, YtError> {
+        if !crate::rss::valid_channel_id(channel_id) {
+            return Err(YtError::InvalidInput("channel id"));
+        }
+        let header_ok =
+            |v: &&str| v.len() <= 200 && v.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+        let mut req = self.http.get(format!(
+            "{}/feeds/videos.xml?channel_id={channel_id}",
+            self.base
+        ));
+        if let Some(e) = etag.filter(header_ok) {
+            req = req.header("If-None-Match", e);
+        }
+        if let Some(m) = last_modified.filter(header_ok) {
+            req = req.header("If-Modified-Since", m);
+        }
+        let resp = req.send().await.map_err(YtError::from_reqwest)?;
+        let h = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .filter(header_ok)
+                .map(str::to_owned)
+        };
+        let (new_etag, new_modified) = (h("etag"), h("last-modified"));
+        match resp.status().as_u16() {
+            304 => return Ok(RssFetch::NotModified),
+            200..=299 => {}
+            429 => return Err(YtError::RateLimited),
+            s => return Err(YtError::Http(s)),
+        }
+        let body = read_capped(resp, crate::rss::MAX_BYTES).await?;
+        let feed = tokio::task::spawn_blocking(move || crate::rss::parse(&body))
+            .await
+            .map_err(|_| YtError::Parse("rss: parser stopped".into()))??;
+        Ok(RssFetch::Fresh {
+            feed,
+            etag: new_etag,
+            last_modified: new_modified,
+        })
+    }
+
     pub fn client(&self, key: &str) -> Option<&ClientDef> {
         self.clients.iter().find(|c| c.key == key)
     }
@@ -919,6 +980,11 @@ impl Innertube {
     /// The visitor id learned from YouTube. Memory only: never stored, never exported.
     pub fn visitor_data(&self) -> Option<String> {
         self.visitor_lock().clone()
+    }
+
+    #[doc(hidden)]
+    pub fn learn_visitor_for_test(&self, v: &str) {
+        self.learn_visitor(None, Some(v));
     }
 
     /// Forget the cached visitor id only if it is still the one that failed: another
