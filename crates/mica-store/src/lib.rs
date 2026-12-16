@@ -8,11 +8,13 @@
 mod data;
 pub mod export;
 pub mod import;
+mod pages;
 
 pub use data::{
     CachedBody, ChannelRow, ERROR_LOG_MAX, ErrorEntry, HTTP_CACHE_MAX_BYTES, HistoryRow,
     PlaylistRow, SEARCH_HISTORY_MAX, StoreSettings, VideoRow, WATCH_LATER,
 };
+pub use pages::{DueFeed, StoredPage};
 
 use rusqlite::Connection;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -79,7 +81,10 @@ fn io(what: &str, e: std::io::Error) -> StoreError {
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// `(name, SQL)` in order; migration N sets `user_version = N`.
-const MIGRATIONS: &[(&str, &str)] = &[("0001_init", include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_init", include_str!("../migrations/0001_init.sql")),
+    ("0002_pages", include_str!("../migrations/0002_pages.sql")),
+];
 
 /// The schema version this build writes.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -447,7 +452,7 @@ mod tests {
         let t = TempDb::new("m1");
         let s = Store::open(&t.path()).unwrap();
         s.read(|c| {
-            assert_eq!(user_version(c)?, 1);
+            assert_eq!(user_version(c)?, 2);
             let names = tables(c);
             for want in [
                 "setting",
@@ -467,6 +472,7 @@ mod tests {
                 "search_history",
                 "http_cache",
                 "error_log",
+                "page_store",
             ] {
                 assert!(names.iter().any(|n| n == want), "missing {want}");
             }
@@ -543,7 +549,7 @@ mod tests {
             Store::open(&t.path()),
             Err(StoreError::NewerVersion {
                 found: 99,
-                known: 1
+                known: 2
             })
         ));
         assert_eq!(std::fs::read(t.path()).unwrap(), before);

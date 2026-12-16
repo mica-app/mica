@@ -415,6 +415,8 @@ settings! {
     HistoryPaused: bool = "history_paused", false;
     SearchHistoryPaused: bool = "search_history_paused", false;
     IntroDone: bool = "intro_done", false;
+    /// Set at the first launch of the version where SponsorBlock became opt-in.
+    SponsorMigrated: bool = "sponsorblock_migrated", false;
     Layout: LayoutPreset = "layout_preset", LayoutPreset::Browse;
     AppIcon: AppIconName = "app_icon", AppIconName::ReelLess;
     /// A Takeout or OPML file chosen in the intro, waiting for the importer.
