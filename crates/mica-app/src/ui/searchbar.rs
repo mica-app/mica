@@ -118,7 +118,8 @@ impl SearchBar {
         self.root
             .setFrame(rect(x + (w - bw) / 2.0, TOP, bw, HEIGHT));
         let end = if self.go.isHidden() { 44.0 } else { 78.0 };
-        self.field.setFrame(rect(48.0, 13.0, bw - 48.0 - end - 8.0, 20.0));
+        self.field
+            .setFrame(rect(48.0, 13.0, bw - 48.0 - end - 8.0, 20.0));
         self.clear.setFrame(rect(bw - end, 8.0, 30.0, 30.0));
         self.go.setFrame(rect(bw - 44.0, 6.0, 34.0, 34.0));
         self.hint.setFrame(rect(bw - 70.0, 14.0, 52.0, 18.0));

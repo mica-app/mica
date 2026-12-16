@@ -89,7 +89,13 @@ impl Section {
 fn shown(s: &SettingSpec) -> bool {
     // The old sidebar and top bar are gone, and Home has rows instead of chips: their
     // rows do nothing in the new frame (the stored values stay).
-    let gone = ["sidebar", "toolbar", "chips_bar", "narrow_sidebar", "background"];
+    let gone = [
+        "sidebar",
+        "toolbar",
+        "chips_bar",
+        "narrow_sidebar",
+        "background",
+    ];
     // The Look card sets the surface, colour, picture and strength, and the surface sets
     // light or dark; the old theme, accent and layout presets are not read by the Stone
     // look; Home's rows have their own list; these three did nothing.

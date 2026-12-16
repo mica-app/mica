@@ -104,7 +104,9 @@ pub enum Link {
 }
 
 fn id_ok(s: &str, len: std::ops::RangeInclusive<usize>) -> bool {
-    len.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    len.contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// `https://www.youtube.com/watch?v=ID&t=30`, `youtu.be/ID`, `/shorts/ID`, `/channel/UC...`,
@@ -141,7 +143,8 @@ pub fn link(text: &str) -> Option<Link> {
                 "embed" | "live" => video(parts.next()?).map(Link::Video),
                 "channel" => {
                     let id = parts.next()?;
-                    (id.starts_with("UC") && id_ok(id, 24..=24)).then(|| Link::Channel(id.to_owned()))
+                    (id.starts_with("UC") && id_ok(id, 24..=24))
+                        .then(|| Link::Channel(id.to_owned()))
                 }
                 _ => None,
             }
@@ -239,9 +242,15 @@ mod tests {
     #[test]
     fn pasted_links_open_instead_of_searching() {
         let v = |id: &str| Some(Link::Video(id.into()));
-        assert_eq!(link("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43s"), v("dQw4w9WgXcQ"));
+        assert_eq!(
+            link("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43s"),
+            v("dQw4w9WgXcQ")
+        );
         assert_eq!(link("https://youtu.be/dQw4w9WgXcQ?t=43"), v("dQw4w9WgXcQ"));
-        assert_eq!(link("m.youtube.com/watch?feature=x&v=dQw4w9WgXcQ"), v("dQw4w9WgXcQ"));
+        assert_eq!(
+            link("m.youtube.com/watch?feature=x&v=dQw4w9WgXcQ"),
+            v("dQw4w9WgXcQ")
+        );
         assert_eq!(
             link("https://www.youtube.com/shorts/abcdefghijk"),
             Some(Link::Short("abcdefghijk".into()))
@@ -252,7 +261,10 @@ mod tests {
         );
         assert_eq!(link("football highlights"), None);
         assert_eq!(link("https://example.com/watch?v=dQw4w9WgXcQ"), None);
-        assert_eq!(act("youtu.be/dQw4w9WgXcQ", None), Act::Open(Link::Video("dQw4w9WgXcQ".into())));
+        assert_eq!(
+            act("youtu.be/dQw4w9WgXcQ", None),
+            Act::Open(Link::Video("dQw4w9WgXcQ".into()))
+        );
     }
 
     #[test]
