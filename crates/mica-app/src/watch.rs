@@ -541,7 +541,7 @@ impl Delegate {
             let host = if docked {
                 None
             } else {
-                w.player.subviews().firstObject()
+                w.player.subviews().lastObject()
             };
             (
                 w.player.frame().origin.y + w.player.frame().size.height,
@@ -756,7 +756,8 @@ impl Delegate {
             }
         }
         if !crate::watchside::is_docked()
-            && let Some(host) = w.player.subviews().firstObject()
+            // The poster is under the player, so the player is the last one.
+            && let Some(host) = w.player.subviews().lastObject()
         {
             host.setFrame(rect(0.0, 0.0, vw, ph + strip));
         }
