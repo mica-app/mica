@@ -100,7 +100,8 @@ const fn stone() -> Theme {
         "stone", "Stone", "Deep", true, 0x0B0B0B, 0xF5F5F5, 0xF5F5F5, true, "cinema", "amber",
         "rock", M, 12, R, S,
     );
-    th.dim = 0;
+    // The rock ignores dim; 30 is what a picture chosen later starts with.
+    th.dim = 30;
     th
 }
 
@@ -266,10 +267,17 @@ pub fn switch_to_stone_once(s: &Settings, existing_user: bool) {
         return;
     }
     if existing_user && let Some(t) = find("stone") {
-        let own_picture = s.get_raw("background") == Some(json!("picture"));
+        let keep: Vec<_> = (s.get_raw("background") == Some(json!("picture")))
+            .then(|| {
+                ["background", "background_dim", "background_blur"]
+                    .map(|k| (k, s.get_raw(k).unwrap_or_default()))
+            })
+            .into_iter()
+            .flatten()
+            .collect();
         apply(s, t);
-        if own_picture {
-            s.set_raw("background", json!("picture"));
+        for (k, v) in keep {
+            s.set_raw(k, v);
         }
     }
     s.set_raw("stone_switched", json!(true));
@@ -321,9 +329,16 @@ mod tests {
         let old = Settings::new(MemoryBackend::default());
         old.set_raw("theme_preset", json!("mist"));
         old.set_raw("background", json!("picture"));
+        old.set_raw("background_blur", json!("light"));
         switch_to_stone_once(&old, true);
         assert_eq!(current(&old).map(|t| t.id), Some("stone"));
         assert_eq!(old.get_raw("background"), Some(json!("picture")));
+        assert_eq!(
+            old.get_raw("background_dim"),
+            Some(json!(30)),
+            "unset dim stays 30"
+        );
+        assert_eq!(old.get_raw("background_blur"), Some(json!("light")));
         old.set_raw("theme_preset", json!("mist"));
         switch_to_stone_once(&old, true);
         assert_eq!(current(&old).map(|t| t.id), Some("mist"), "only once");

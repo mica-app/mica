@@ -479,7 +479,7 @@ settings! {
     BackgroundBuiltin: BackgroundStyle = "background_builtin", BackgroundStyle::Rock;
     /// Path of the picture chosen with "Choose picture…"; empty for none.
     BackgroundPicture: String = "background_picture", String::new();
-    BackgroundDim: u8 = "background_dim", 0, 0..=80;
+    BackgroundDim: u8 = "background_dim", 30, 0..=80;
     BackgroundBlurAmount: BackgroundBlur = "background_blur", BackgroundBlur::Off;
     ToolbarDownloads: bool = "toolbar_downloads", true;
     ToolbarCustomize: bool = "toolbar_customize", true;

@@ -184,7 +184,9 @@ pub fn sync(root: &NSView) {
 /// Tiled built-ins become a pattern colour; pictures and Blend are stretched contents.
 fn show(l: &CALayer, k: &Key, img: Option<&CFRetained<CGImage>>) {
     let gradient = k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Gradient;
-    let tiled = k.kind == BackgroundKind::Builtin && !gradient && k.style != BackgroundStyle::Blend;
+    let tiled = k.kind == BackgroundKind::Builtin
+        && !gradient
+        && !matches!(k.style, BackgroundStyle::Blend | BackgroundStyle::Rock);
     l.setBackgroundColor(None);
     // SAFETY: framework constants, only read.
     unsafe {
@@ -266,6 +268,9 @@ fn render(k: &Key) -> Option<CFRetained<CGImage>> {
     if k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Gradient {
         return gradient_image(k.grad);
     }
+    if k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Rock {
+        return rock_image();
+    }
     let builtin = k.kind == BackgroundKind::Builtin;
     let blurred = !builtin && k.blur != BackgroundBlur::Off;
     let (w, h) = match (builtin, k.style) {
@@ -313,6 +318,47 @@ fn render(k: &Key) -> Option<CFRetained<CGImage>> {
     let ctx = unsafe {
         CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), info)
     }?;
+    CGBitmapContextCreateImage(Some(&ctx))
+}
+
+const ROCK_PNG: &[u8] = include_bytes!("../assets/stone-dark.png");
+const ROCK_W: usize = 1600;
+const ROCK_H: usize = 1000;
+
+/// The rock as one grey channel (1600 x 1000, 1.6 MB), already darkened in floating point
+/// by docs/design/stone.py, so there is nothing to band. Dim does not apply to it.
+fn rock_image() -> Option<CFRetained<CGImage>> {
+    let data = objc2_core_foundation::CFData::from_bytes(ROCK_PNG);
+    // SAFETY: ImageIO reads the bytes we own; no options.
+    let src = unsafe { CGImageSource::with_data(&data, None) }?;
+    // SAFETY: as above.
+    let img = unsafe { src.image_at_index(0, None) }?;
+    // SAFETY: framework constant, only read.
+    let space = CGColorSpace::with_name(Some(unsafe {
+        objc2_core_graphics::kCGColorSpaceGenericGrayGamma2_2
+    }))?;
+    let mut px = vec![0u8; ROCK_W * ROCK_H];
+    // SAFETY: the buffer is w * h bytes and outlives the context.
+    let ctx = unsafe {
+        CGBitmapContextCreate(
+            px.as_mut_ptr().cast(),
+            ROCK_W,
+            ROCK_H,
+            8,
+            ROCK_W,
+            Some(&space),
+            CGImageAlphaInfo::None.0,
+        )
+    }?;
+    CGContext::set_interpolation_quality(
+        Some(&ctx),
+        objc2_core_graphics::CGInterpolationQuality::High,
+    );
+    CGContext::draw_image(
+        Some(&ctx),
+        CGRect::new(CGPoint::ZERO, CGSize::new(ROCK_W as f64, ROCK_H as f64)),
+        Some(&img),
+    );
     CGBitmapContextCreateImage(Some(&ctx))
 }
 
@@ -457,7 +503,7 @@ fn builtin_px(style: BackgroundStyle, p: Palette, x: usize, y: usize, w: usize, 
             }
         }
         BackgroundStyle::Gradient => p.bg,
-        // shortcut: the rock picture replaces this flat ground in the next commit.
+        // Rock is drawn by `rock_image`; this is only the colour tests compare against.
         BackgroundStyle::Rock => grain(p.bg, 0.02),
         BackgroundStyle::Slate => {
             grain(lerp(p.bg, 0x5E6E8A, if p.dark { 0.42 } else { 0.30 }), 0.06)
