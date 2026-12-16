@@ -257,6 +257,8 @@ define_class!(
                     side_index(name).map(Route::Page)
                 });
                 self.navigate(first.unwrap_or(Route::Home));
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
+                test_round_trip();
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
@@ -766,6 +768,32 @@ fn test_route(s: &str) -> Option<Route> {
         "page" => Route::Page(side_index(arg)?),
         _ => return None,
     })
+}
+
+/// `MICA_TEST_ROUND_TRIP=<page>:<away s>:<back s>`: go to a sidebar page after `away`
+/// seconds and back to Home after `back`, logging "round trip away/back" (memory control).
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_round_trip() {
+    let Ok(spec) = std::env::var("MICA_TEST_ROUND_TRIP") else {
+        return;
+    };
+    let mut p = spec.split(':');
+    let (Some(page), Some(away), Some(back)) = (
+        p.next().and_then(side_index),
+        p.next().and_then(|v| v.parse::<u64>().ok()),
+        p.next().and_then(|v| v.parse::<u64>().ok()),
+    ) else {
+        return;
+    };
+    for (secs, route, say) in [(away, Route::Page(page), "away"), (back, Route::Home, "back")] {
+        crate::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+            crate::on_main(move |d| {
+                eprintln!("round trip {say}");
+                d.navigate(route)
+            });
+        });
+    }
 }
 
 impl Delegate {
