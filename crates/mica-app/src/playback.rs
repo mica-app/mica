@@ -1751,7 +1751,8 @@ pub(crate) fn stop() {
 }
 
 /// Playback gate runs: `MICA_PLAY_LOG=1` prints position, buffer and stalls once a
-/// second; `MICA_PLAY_LEAVE_AFTER=<s>` goes Home after that many seconds of playback.
+/// second; `MICA_PLAY_LEAVE_AFTER=<s>` pauses and goes Home after that many seconds of playback
+/// (`MICA_PLAY_LEAVE_KEEP=1`: without pausing, so the video moves to the corner).
 #[cfg(feature = "test-hooks")]
 fn test_hooks() {
     thread_local!(static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
@@ -1912,6 +1913,12 @@ fn test_hooks() {
         .and_then(|v| v.parse::<u32>().ok());
     if leave.is_some_and(|l| n == l * 2) {
         eprintln!("play leaving");
+        // Leaving a playing video keeps it in the corner; the gate measures what is left
+        // once the player is gone, so it pauses first (as leaving a paused video does).
+        // MICA_PLAY_LEAVE_KEEP=1 leaves it playing, to measure the corner player.
+        if std::env::var_os("MICA_PLAY_LEAVE_KEEP").is_none() {
+            with(|s| s.player.as_ref().map(Player::pause));
+        }
         crate::with_app(|d| d.navigate(Route::Home));
     }
 }
