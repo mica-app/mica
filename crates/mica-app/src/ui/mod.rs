@@ -894,7 +894,7 @@ impl Delegate {
         mica_core::commands::UiState {
             screen,
             has_video: screen == Screen::Watch,
-            playing: false,
+            playing: screen == Screen::Watch && crate::playback::has_player(),
             can_go_back: !self.ivars().back.borrow().is_empty(),
             can_go_forward: !self.ivars().fwd.borrow().is_empty(),
         }

@@ -291,7 +291,7 @@ pub const COMMANDS: &[Command] = &[
         "playback.prev_chapter",
         "Previous chapter",
         ["Playback", "Previous chapter"],
-        ["p"],
+        ["shift+p"],
         playing
     ),
     c!(
@@ -327,6 +327,13 @@ pub const COMMANDS: &[Command] = &[
         "Captions",
         ["Playback", "Captions"],
         ["c"],
+        playing
+    ),
+    c!(
+        "playback.pip",
+        "Picture in picture",
+        ["Playback", "Picture in picture"],
+        ["p"],
         playing
     ),
     c!(

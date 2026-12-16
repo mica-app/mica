@@ -28,6 +28,7 @@ mod sink;
 mod sponsor;
 mod startup;
 mod state;
+mod system;
 mod theme;
 mod ui;
 mod watch;

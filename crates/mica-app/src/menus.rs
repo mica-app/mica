@@ -37,6 +37,8 @@ const IMPLEMENTED: &[&str] = &[
     "video.copy_link",
     "window.minimize",
     "help.intro",
+    "playback.pip",
+    "playback.captions",
 ];
 
 /// Sidebar destination for a `go.*` command.
@@ -74,6 +76,8 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "view.customize" => crate::customize::toggle(mtm),
         "view.theme" => crate::settings::show(mtm, Some(Pane::Appearance), Some("themes")),
         "help.intro" => crate::startup::replay_intro(mtm),
+        "playback.pip" => crate::playback::toggle_pip(),
+        "playback.captions" => crate::playback::toggle_captions(),
         "window.minimize" => {
             if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {
                 w.performMiniaturize(none);

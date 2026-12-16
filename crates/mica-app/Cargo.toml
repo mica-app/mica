@@ -33,6 +33,8 @@ objc2-web-kit = "0.3"
 objc2-avf-audio = "0.3"
 objc2-av-foundation = { version = "0.3", features = ["block2", "dispatch2", "objc2-core-media", "objc2-quartz-core", "objc2-core-graphics"] }
 objc2-core-media = "0.3"
+objc2-av-kit = "0.3"
+objc2-media-player = "0.3"
 objc2-core-audio = "0.3"
 
 [dev-dependencies]

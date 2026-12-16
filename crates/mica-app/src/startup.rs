@@ -22,9 +22,27 @@ use crate::{intro, launch};
 
 const KEY_IMPORT_PENDING: &str = "import_pending_path";
 
+/// `--data-dir=PATH` or `--data-dir PATH`; `Err` for the flag without a value.
+fn data_dir_flag(args: &[String]) -> Result<Option<&str>, ()> {
+    for (i, a) in args.iter().enumerate() {
+        if let Some(dir) = a.strip_prefix("--data-dir=") {
+            return Ok(Some(dir));
+        }
+        if a == "--data-dir" {
+            return args.get(i + 1).map(|d| Some(d.as_str())).ok_or(());
+        }
+    }
+    Ok(None)
+}
+
 fn data_dir(args: &[String]) -> Option<PathBuf> {
-    if let Some(dir) = args.iter().find_map(|a| a.strip_prefix("--data-dir=")) {
-        return Some(PathBuf::from(dir));
+    match data_dir_flag(args) {
+        Ok(Some(dir)) => return Some(PathBuf::from(dir)),
+        Ok(None) => {}
+        Err(()) => {
+            eprintln!("mica: --data-dir needs a folder");
+            std::process::exit(2);
+        }
     }
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/Mica"))
@@ -116,7 +134,7 @@ pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
     let reduce = flags.reduce_motion || reduce_motion();
 
     if args.iter().any(|a| a == "--force-first-launch") {
-        if args.iter().any(|a| a.starts_with("--data-dir=")) {
+        if matches!(data_dir_flag(&args), Ok(Some(_))) {
             sink.set(intro::KEY_INTRO_DONE, "false");
         } else {
             eprintln!("mica: --force-first-launch is ignored without --data-dir");
@@ -217,6 +235,15 @@ mod tests {
             assert_eq!(s.get(k).as_deref(), Some(v.as_str()), "{k}");
         }
         assert!(!intro::is_first_launch(&s));
+    }
+
+    #[test]
+    fn data_dir_accepts_both_forms() {
+        let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(data_dir_flag(&v(&["--data-dir", "/x y"])), Ok(Some("/x y")));
+        assert_eq!(data_dir_flag(&v(&["--data-dir=/x"])), Ok(Some("/x")));
+        assert_eq!(data_dir_flag(&v(&["--data-dir"])), Err(()));
+        assert_eq!(data_dir_flag(&v(&["-x"])), Ok(None));
     }
 
     #[test]

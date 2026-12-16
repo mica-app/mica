@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 
 use mica_core::settings::{
-    Autoplay, BackgroundPlay, DefaultQuality, HistoryPaused, PrivateSession, Quality,
-    ResumePlayback, SmartQuality,
+    Autoplay, BackgroundPlay, CaptionsDefault, DefaultQuality, HistoryPaused, PrivateSession,
+    Quality, ResumePlayback, SmartQuality,
 };
 use mica_yt::YtError;
 use objc2::rc::Retained;
@@ -17,6 +17,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use crate::player::{self, Height, Player};
+use crate::system::{self, Pip};
 use crate::theme::*;
 use crate::ui::{Route, label, pill_button, rect};
 use crate::{data, guard, state};
@@ -110,6 +111,28 @@ define_class!(
             guard(retry)
         }
 
+        #[unsafe(method(togglePip:))]
+        fn toggle_pip_action(&self, _s: Option<&AnyObject>) {
+            guard(toggle_pip)
+        }
+
+        #[unsafe(method(captionsMenu:))]
+        fn captions_menu(&self, b: Option<&NSPopUpButton>) {
+            guard(|| {
+                if let Some(b) = b {
+                    let i = b.indexOfSelectedItem().max(0) as usize;
+                    with(|s| {
+                        if let Some(p) = &s.player {
+                            p.set_caption(i.checked_sub(1));
+                            if i > 0 {
+                                s.last_caption = i - 1;
+                            }
+                        }
+                    });
+                }
+            })
+        }
+
         #[unsafe(method(openInBrowser:))]
         fn open_in_browser(&self, _s: Option<&AnyObject>) {
             guard(open_browser)
@@ -123,6 +146,8 @@ struct Controls {
     time: Retained<NSTextField>,
     volume: Retained<NSSlider>,
     quality: Retained<NSPopUpButton>,
+    captions: Retained<NSPopUpButton>,
+    pip: Retained<NSButton>,
     full: Retained<NSButton>,
 }
 
@@ -148,9 +173,14 @@ struct Session {
     key_monitor: Option<Retained<AnyObject>>,
     hide_obs: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     ended_handled: bool,
+    pip: Option<Pip>,
+    captions_checked: bool,
+    last_caption: usize,
 }
 
 thread_local! {
+    /// Where to resume when the PiP window's return button reopens the Watch page.
+    static RESUME_AT: RefCell<Option<(String, f64)>> = const { RefCell::new(None) };
     /// Videos played in the current autoplay chain; a manual open starts a new chain.
     static CHAIN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static AUTOPLAYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -173,6 +203,7 @@ fn with<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
 /// `next` is the first Up next video, for autoplay.
 pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Retained<VideoHost> {
     stop();
+    end_held(id);
     if !AUTOPLAYED.replace(false) {
         CHAIN.with_borrow_mut(Vec::clear);
     }
@@ -200,6 +231,9 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             key_monitor: None,
             hide_obs: None,
             ended_handled: false,
+            pip: None,
+            captions_checked: false,
+            last_caption: 0,
         });
     });
     #[cfg(feature = "test-hooks")]
@@ -269,7 +303,11 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     });
     let raw = raw.ok_or(YtError::NoPlayableFormat)?;
     let master = player::prepare(&raw, height)?;
-    let start = at.unwrap_or_else(|| {
+    let returned = RESUME_AT
+        .with_borrow_mut(Option::take)
+        .filter(|(rid, _)| *rid == id)
+        .map(|(_, t)| t);
+    let start = at.or(returned).unwrap_or_else(|| {
         if state::get::<ResumePlayback>() {
             state::read_now(|s| s.resume_position(&id))
                 .flatten()
@@ -294,9 +332,16 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         root.addSublayer(p.layer());
     }
     with(|s| {
+        if let Some(pip) = s.pip.take()
+            && pip.active()
+        {
+            pip.stop();
+        }
         s.player = Some(p);
         s.ended_handled = false;
+        s.captions_checked = false;
     });
+    system::install();
     build_controls(mtm);
     install_runtime(mtm);
     relayout();
@@ -361,7 +406,31 @@ fn build_controls(mtm: MainThreadMarker) {
         quality.setAction(Some(sel!(qualityMenu:)));
     }
     let full = btn("Full screen", sel!(fullScreen:));
-    for v in [&*play as &NSView, &seek, &time, &volume, &quality, &full] {
+    let pip = btn("PiP", sel!(togglePip:));
+    pip.setAccessibilityLabel(Some(&NSString::from_str("Picture in picture")));
+    let captions = NSPopUpButton::initWithFrame_pullsDown(
+        NSPopUpButton::alloc(mtm),
+        rect(0.0, 0.0, 100.0, 26.0),
+        false,
+    );
+    captions.addItemWithTitle(ns_string!("No captions"));
+    captions.setEnabled(false);
+    captions.setAccessibilityLabel(Some(&NSString::from_str("Captions")));
+    // SAFETY: as above.
+    unsafe {
+        captions.setTarget(Some(t));
+        captions.setAction(Some(sel!(captionsMenu:)));
+    }
+    for v in [
+        &*play as &NSView,
+        &seek,
+        &time,
+        &volume,
+        &quality,
+        &captions,
+        &pip,
+        &full,
+    ] {
         host.addSubview(v);
     }
     let idx = with(|s| QUALITIES.iter().position(|q| q.1 == s.height)).flatten();
@@ -375,6 +444,8 @@ fn build_controls(mtm: MainThreadMarker) {
             time,
             volume,
             quality,
+            captions,
+            pip,
             full,
         })
     });
@@ -404,7 +475,7 @@ fn install_runtime(mtm: MainThreadMarker) {
     };
     let hide = block2::RcBlock::new(|_n: NonNull<NSNotification>| {
         guard(|| {
-            if !state::get::<BackgroundPlay>() {
+            if !state::get::<BackgroundPlay>() && !pip_on() {
                 with(|s| {
                     if let Some(p) = &s.player
                         && p.is_playing()
@@ -446,12 +517,23 @@ fn on_key(ev: &NSEvent) -> bool {
     let ours = with(|s| s.host.window() == win && s.player.is_some()).unwrap_or(false);
     // Focused buttons, sliders and text fields keep their own keys.
     let focused = win
+        .as_ref()
         .and_then(|w| w.firstResponder())
         .is_some_and(|r| r.isKindOfClass(NSText::class()) || r.isKindOfClass(NSControl::class()));
+    let editing = win
+        .as_ref()
+        .and_then(|w| w.firstResponder())
+        .is_some_and(|r| r.isKindOfClass(NSText::class()));
+    if ev.keyCode() == 53 && !busy && ours && !editing && is_full_screen() {
+        toggle_full_screen();
+        return true;
+    }
     if busy || focused || !ours {
         return false;
     }
     match ev.keyCode() {
+        35 => toggle_pip(),
+        8 => toggle_captions(),
         49 => toggle(),
         123 => seek_by(-5.0),
         124 => seek_by(5.0),
@@ -468,6 +550,158 @@ fn toggle() {
         }
     });
     refresh();
+    sync_now_playing();
+}
+
+fn is_full_screen() -> bool {
+    with(|s| s.host.isInFullScreenMode()).unwrap_or(false)
+}
+
+fn pip_on() -> bool {
+    with(|s| s.pip.as_ref().is_some_and(Pip::active)).unwrap_or(false) || system::pip_active()
+}
+
+pub(crate) fn has_player() -> bool {
+    with(|s| s.player.is_some()).unwrap_or(false)
+}
+
+/// Run `f` on the player that is playing: the Watch page's, or the one in PiP.
+pub(crate) fn with_player<R>(f: impl FnOnce(&Player) -> R) -> Option<R> {
+    let mut f = Some(f);
+    SESSION
+        .with_borrow(|s| {
+            s.as_ref()
+                .and_then(|s| s.player.as_ref())
+                .and_then(|p| f.take().map(|f| f(p)))
+        })
+        .or_else(|| system::with_held(|h| f.take().map(|f| f(&h.player))).flatten())
+}
+
+pub(crate) fn sync_now_playing() {
+    with_player(system::publish);
+}
+
+/// Next from Up next (media key); false when there is none.
+pub(crate) fn play_next() -> bool {
+    let next = with(|s| s.next.clone())
+        .flatten()
+        .or_else(|| system::with_held(|h| h.next.clone()).flatten());
+    let Some(n) = next else { return false };
+    AUTOPLAYED.set(true);
+    crate::with_app(|d| d.navigate(Route::Watch(n)));
+    true
+}
+
+pub(crate) fn save_progress(id: &str, p: &Player) {
+    if state::get::<HistoryPaused>() || state::get::<PrivateSession>() {
+        return;
+    }
+    let (id, pos, dur) = (id.to_owned(), p.position(), p.duration());
+    if pos > 1.0 {
+        state::write(move |st| st.save_progress(&id, pos, dur));
+    }
+}
+
+/// Start or stop picture in picture on the Watch page's video.
+pub(crate) fn toggle_pip() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    with(|s| {
+        let Some(p) = &s.player else { return };
+        if s.pip.is_none() {
+            s.pip = Pip::new(mtm, p.layer());
+        }
+        match &s.pip {
+            None => eprintln!("mica: picture in picture is not supported here"),
+            Some(pip) if pip.active() => pip.stop(),
+            Some(pip) if pip.possible() => pip.start(),
+            Some(_) => eprintln!("mica: picture in picture is not possible yet"),
+        }
+    });
+}
+
+/// The PiP window's return button: reopen the Watch page at the same position.
+pub(crate) fn pip_restore() {
+    let Some((id, pos)) = system::with_held(|h| {
+        h.player.pause();
+        (h.id.clone(), h.player.position())
+    }) else {
+        return;
+    };
+    RESUME_AT.with_borrow_mut(|r| *r = Some((id.clone(), pos)));
+    crate::with_app(|d| d.navigate(Route::Watch(id)));
+}
+
+/// Opening another video ends a PiP left over from the last one; the same video is left
+/// to the restore that is already under way.
+fn end_held(id: &str) {
+    if system::with_held(|h| h.id == id).unwrap_or(true) {
+        return;
+    }
+    if let Some(h) = system::take_held() {
+        save_progress(&h.id, &h.player);
+        if h.pip.active() {
+            h.pip.stop();
+        }
+        drop(h);
+        system::teardown();
+    }
+}
+
+/// Captions on, or off again (the last track chosen, else the first).
+pub(crate) fn toggle_captions() {
+    with(|s| {
+        let Some(p) = &s.player else { return };
+        if p.captions().is_empty() {
+            return;
+        }
+        p.set_caption(if p.caption_selected().is_some() {
+            None
+        } else {
+            Some(s.last_caption)
+        });
+    });
+    show_captions();
+}
+
+/// Fill the captions menu once the stream is ready, and apply "Captions on by default".
+fn captions_tick() {
+    with(|s| {
+        let (Some(p), Some(c)) = (&s.player, &s.controls) else {
+            return;
+        };
+        if s.captions_checked || !p.is_ready() {
+            return;
+        }
+        s.captions_checked = true;
+        let names = p.captions();
+        c.captions.removeAllItems();
+        if names.is_empty() {
+            c.captions.addItemWithTitle(ns_string!("No captions"));
+            c.captions.setEnabled(false);
+            return;
+        }
+        c.captions.addItemWithTitle(ns_string!("Captions off"));
+        for n in &names {
+            c.captions.addItemWithTitle(&NSString::from_str(n));
+        }
+        c.captions.setEnabled(true);
+        // The stream marks a default track that AVPlayer shows on its own; the setting decides.
+        p.set_caption(state::get::<CaptionsDefault>().then_some(0));
+    });
+    show_captions();
+}
+
+fn show_captions() {
+    with(|s| {
+        if let (Some(p), Some(c)) = (&s.player, &s.controls)
+            && c.captions.isEnabled()
+        {
+            c.captions
+                .selectItemAtIndex(p.caption_selected().map_or(0, |i| i as isize + 1));
+        }
+    });
 }
 
 fn seek_by(d: f64) {
@@ -477,6 +711,7 @@ fn seek_by(d: f64) {
         }
     });
     refresh();
+    sync_now_playing();
 }
 
 fn on_seek_slider(v: f64) {
@@ -494,6 +729,9 @@ fn on_seek_slider(v: f64) {
             p.seek_to(v * p.duration());
         }
     });
+    if !dragging {
+        sync_now_playing();
+    }
 }
 
 /// Seek to an absolute time (the skip notice's Undo).
@@ -641,6 +879,12 @@ fn fmt_time(s: f64) -> String {
 /// Every 0.5 s: controls, the stall nudge (each second), progress saving, autoplay.
 fn tick() {
     refresh();
+    captions_tick();
+    with(|s| {
+        if let Some(p) = &s.player {
+            system::sync(p);
+        }
+    });
     #[cfg(feature = "test-hooks")]
     test_hooks();
     let mut autoplay = None;
@@ -730,10 +974,12 @@ pub(crate) fn relayout() {
             c.play.setFrame(rect(8.0, y + 6.0, 64.0, 32.0));
             c.full.setFrame(rect(w - 108.0, y + 6.0, 100.0, 32.0));
             c.quality.setFrame(rect(w - 208.0, y + 9.0, 92.0, 26.0));
-            c.volume.setFrame(rect(w - 300.0, y + 12.0, 84.0, 20.0));
+            c.captions.setFrame(rect(w - 318.0, y + 9.0, 104.0, 26.0));
+            c.pip.setFrame(rect(w - 366.0, y + 6.0, 44.0, 32.0));
+            c.volume.setFrame(rect(w - 454.0, y + 12.0, 84.0, 20.0));
             c.time.setFrame(rect(76.0, y + 13.0, 110.0, 18.0));
             c.seek
-                .setFrame(rect(190.0, y + 12.0, (w - 190.0 - 308.0).max(40.0), 20.0));
+                .setFrame(rect(190.0, y + 12.0, (w - 190.0 - 462.0).max(40.0), 20.0));
             crate::sponsor::layout(c.seek.frame(), y);
         }
     });
@@ -745,14 +991,8 @@ pub(crate) fn stop() {
     let Some(mut s) = SESSION.with_borrow_mut(Option::take) else {
         return;
     };
-    if let Some(p) = &s.player
-        && !state::get::<HistoryPaused>()
-        && !state::get::<PrivateSession>()
-    {
-        let (id, pos, dur) = (s.id.clone(), p.position(), p.duration());
-        if pos > 1.0 {
-            state::write(move |st| st.save_progress(&id, pos, dur));
-        }
+    if let Some(p) = &s.player {
+        save_progress(&s.id, p);
     }
     if let Some(t) = s.timer.take() {
         t.invalidate();
@@ -770,7 +1010,29 @@ pub(crate) fn stop() {
         unsafe { s.host.exitFullScreenModeWithOptions(None) };
     }
     crate::sponsor::end();
-    drop(s.player.take());
+    // Leaving Watch with PiP open keeps the video going in its window.
+    let held = match (s.player.take(), s.pip.take()) {
+        (Some(player), Some(pip)) if pip.active() => {
+            system::hold(system::Held {
+                player,
+                pip,
+                id: s.id.clone(),
+                next: s.next.clone(),
+            });
+            true
+        }
+        _ => false,
+    };
+    if !held {
+        system::teardown();
+    }
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("MICA_SYS_TEST").is_some() {
+        eprintln!(
+            "systest after leaving (held={held}): {}",
+            system::describe()
+        );
+    }
     s.host.removeFromSuperview();
     // Segment buffers freed by the player leave dirty pages; hand them back now and
     // again once the next screen has loaded.
@@ -810,12 +1072,67 @@ fn test_hooks() {
     {
         eprintln!("{l}");
     }
+    if std::env::var_os("MICA_SYS_TEST").is_some() {
+        sys_test(n);
+    }
     let leave = std::env::var("MICA_PLAY_LEAVE_AFTER")
         .ok()
         .and_then(|v| v.parse::<u32>().ok());
     if leave.is_some_and(|l| n == l * 2) {
         eprintln!("play leaving");
         crate::with_app(|d| d.navigate(Route::Home));
+    }
+}
+
+/// `MICA_SYS_TEST=1`: exercises Now Playing, the media key handlers, captions and the
+/// PiP controller (created, never started: its window would pop up) at fixed ticks.
+#[cfg(feature = "test-hooks")]
+fn sys_test(n: u32) {
+    let say = |what: &str| eprintln!("systest {what}: {}", system::describe());
+    match n {
+        20 => {
+            say("initial");
+            let (names, sel) = with(|s| {
+                s.player
+                    .as_ref()
+                    .map(|p| (p.captions(), p.caption_selected()))
+            })
+            .flatten()
+            .unwrap_or_default();
+            eprintln!("systest captions: {names:?} selected={sel:?}");
+            let pip = with(|s| {
+                let p = s.player.as_ref()?;
+                s.pip = Pip::new(MainThreadMarker::new()?, p.layer());
+                s.pip.as_ref().map(|x| (x.possible(), x.active()))
+            })
+            .flatten();
+            eprintln!("systest pip controller (possible, active): {pip:?}");
+        }
+        22 => {
+            system::test_remote("pause");
+            say("after remote pause");
+        }
+        24 => {
+            system::test_remote("play");
+            say("after remote play");
+        }
+        26 => {
+            system::test_remote("skip+");
+            say("after remote skip +10");
+        }
+        28 => {
+            toggle_captions();
+            let sel = with(|s| s.player.as_ref().map(Player::caption_selected)).flatten();
+            eprintln!("systest captions after C: {sel:?}");
+            toggle_captions();
+            let sel = with(|s| s.player.as_ref().map(Player::caption_selected)).flatten();
+            eprintln!("systest captions after C again: {sel:?}");
+        }
+        30 => {
+            let ok = system::test_remote("next");
+            eprintln!("systest remote next handled: {ok}");
+        }
+        _ => {}
     }
 }
 

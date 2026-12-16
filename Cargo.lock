@@ -692,6 +692,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",
+ "objc2-av-kit",
  "objc2-avf-audio",
  "objc2-core-audio",
  "objc2-core-foundation",
@@ -701,6 +702,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-image-io",
  "objc2-io-surface",
+ "objc2-media-player",
  "objc2-quartz-core",
  "objc2-web-kit",
  "serde",
@@ -861,6 +863,22 @@ dependencies = [
  "objc2-image-io",
  "objc2-media-toolbox",
  "objc2-quartz-core",
+]
+
+[[package]]
+name = "objc2-av-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15b375b013b8a710c67770ca8b45993f0fc22ad7a4ff88e95101b1efbc0b7de4"
+dependencies = [
+ "bitflags",
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -1067,6 +1085,21 @@ checksum = "2a1e6550c4caed348956ce3370c9ffeca70bb1dbed4fa96112e7c6170e074586"
 dependencies = [
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-media-player"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85f2a98483f6e76313cb85a5a185eaa3cda86a177b13a8852d56cbd0085bf635"
+dependencies = [
+ "bitflags",
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-foundation",
 ]
 
 [[package]]

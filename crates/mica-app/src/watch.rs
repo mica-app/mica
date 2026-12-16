@@ -72,6 +72,7 @@ impl Delegate {
         player.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
         let next = page.related.first().map(|r| r.id.clone());
         player.addSubview(&crate::playback::start(mtm, &page.id, next));
+        crate::system::set_meta(&page.id, &page.title, &page.channel);
 
         crate::dearrow::want(&page.id);
         let shown = crate::dearrow::title(&page.id);

@@ -14,8 +14,9 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
 use objc2_av_foundation::{
-    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer,
-    AVPlayerItem, AVPlayerItemPlaybackStalledNotification, AVPlayerLayer,
+    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest,
+    AVMediaCharacteristicLegible, AVMediaSelectionGroup, AVPlayer, AVPlayerItem,
+    AVPlayerItemPlaybackStalledNotification, AVPlayerItemStatus, AVPlayerLayer,
     AVPlayerTimeControlStatus, AVURLAsset,
 };
 use objc2_core_foundation::CGSize;
@@ -123,7 +124,9 @@ pub fn prepare(raw_master: &str, height: Height) -> Result<String, YtError> {
         Height::Auto => (1080, false),
         Height::Fixed(h) => (h, true),
     };
-    let f = hls::filter(raw_master, Cap::new(lines))?;
+    let mut cap = Cap::new(lines);
+    cap.keep_subtitles = true;
+    let f = hls::filter(raw_master, cap)?;
     Ok(best_first(&f.text, fixed))
 }
 
@@ -256,6 +259,79 @@ impl Player {
         };
         // SAFETY: plain call.
         unsafe { self.player.seekToTime(CMTime::with_seconds(t, 600)) };
+    }
+
+    pub fn play(&self) {
+        // SAFETY: plain call.
+        unsafe { self.player.play() };
+    }
+
+    pub fn pause(&self) {
+        // SAFETY: plain call.
+        unsafe { self.player.pause() };
+    }
+
+    /// Playback rate: 0 while paused.
+    pub fn rate(&self) -> f64 {
+        // SAFETY: property read.
+        f64::from(unsafe { self.player.rate() })
+    }
+
+    pub fn is_ready(&self) -> bool {
+        // SAFETY: property read.
+        unsafe { self.item.status() == AVPlayerItemStatus::ReadyToPlay }
+    }
+
+    #[allow(deprecated)] // the async loader needs a callback; the item is ready by now
+    fn legible(&self) -> Option<Retained<AVMediaSelectionGroup>> {
+        // SAFETY: reads from the item's asset, only called once the item is ready.
+        unsafe {
+            let c = AVMediaCharacteristicLegible?;
+            self.item
+                .asset()
+                .mediaSelectionGroupForMediaCharacteristic(c)
+        }
+    }
+
+    /// Names of the caption tracks in the stream (empty if it has none). Needs `is_ready`.
+    pub fn captions(&self) -> Vec<String> {
+        // SAFETY: property reads.
+        unsafe {
+            self.legible()
+                .map(|g| {
+                    g.options()
+                        .iter()
+                        .map(|o| o.displayName().to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+    }
+
+    /// Index of the caption track on screen, `None` when off.
+    pub fn caption_selected(&self) -> Option<usize> {
+        // SAFETY: property reads.
+        unsafe {
+            let g = self.legible()?;
+            let cur = self
+                .item
+                .currentMediaSelection()
+                .selectedMediaOptionInMediaSelectionGroup(&g)?;
+            g.options().iter().position(|o| o == cur)
+        }
+    }
+
+    /// Show caption track `i`, or turn captions off.
+    pub fn set_caption(&self, i: Option<usize>) {
+        // SAFETY: plain calls with an option taken from the same group.
+        unsafe {
+            let Some(g) = self.legible() else { return };
+            let opt = i.and_then(|i| g.options().iter().nth(i));
+            if i.is_none() || opt.is_some() {
+                self.item
+                    .selectMediaOption_inMediaSelectionGroup(opt.as_deref(), &g);
+            }
+        }
     }
 
     pub fn seek_by(&self, delta: f64) {
