@@ -330,6 +330,22 @@ impl Store {
         })
     }
 
+    /// Unfinished videos with a saved position, newest first: the video, where it stopped
+    /// and how long it is, both in seconds.
+    pub fn carry_on(&self, limit: i64) -> Result<Vec<(VideoRow, f64, f64)>> {
+        self.read(|c| {
+            let mut s = c.prepare(&format!(
+                "SELECT {VIDEO_COLS}, p.position_s, p.duration_s FROM progress p
+                 JOIN video v ON v.id = p.video_id
+                 WHERE p.finished = 0 AND p.deleted = 0 AND p.position_s >= 5
+                 ORDER BY p.updated_at DESC LIMIT ?1"
+            ))?;
+            collect(s.query_map([page(limit)], |r| {
+                Ok((video_from(r, 0)?, r.get(9)?, r.get(10)?))
+            })?)
+        })
+    }
+
     pub fn history(&self, limit: i64) -> Result<Vec<HistoryRow>> {
         self.history_where("", "", limit)
     }
@@ -808,6 +824,18 @@ mod tests {
         s.save_progress("aaaaaaaaaaa", 595.0, 600.0).unwrap();
         assert_eq!(s.resume_position("aaaaaaaaaaa").unwrap(), None);
         assert_eq!(s.resume_position("bbbbbbbbbbb").unwrap(), None);
+    }
+
+    #[test]
+    fn carry_on_lists_unfinished_videos_with_position_and_length() {
+        let (_t, s) = store("carry_on");
+        s.add_history(&vid("aaaaaaaaaaa", "UCa", 1), 0.0).unwrap();
+        s.save_progress("aaaaaaaaaaa", 120.0, 600.0).unwrap();
+        let c = s.carry_on(10).unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].1, c[0].2), (120.0, 600.0));
+        s.save_progress("aaaaaaaaaaa", 595.0, 600.0).unwrap();
+        assert!(s.carry_on(10).unwrap().is_empty());
     }
 
     #[test]

@@ -28,6 +28,7 @@ mod bar;
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 mod demo;
 pub(crate) mod hero;
+mod home_view;
 pub(crate) mod restyle;
 pub(crate) mod rows;
 mod shelf;
@@ -156,6 +157,7 @@ pub struct Ivars {
     /// The Library tab opened last, for the Library item of the bar.
     pub(crate) library_tab: Cell<&'static str>,
     /// Channels matching the search on screen, for the row above its results.
+    pub(crate) home: RefCell<Option<home_view::HomeUi>>,
     pub(crate) search_channels: RefCell<Vec<mica_yt::feed::ChannelItem>>,
     /// The channel on screen (channel page or watch page), for Subscribe.
     pub(crate) channel_row: RefCell<Option<mica_store::ChannelRow>>,
@@ -349,6 +351,15 @@ define_class!(
                 let c = &self.ivars().bar_hidden;
                 c.set(!c.get());
                 self.relayout();
+            })
+        }
+
+        #[unsafe(method(homeLength:))]
+        fn home_length(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(i) = sender.map(|b| b.tag() as usize) {
+                    self.home_set_length(i);
+                }
             })
         }
 
@@ -673,6 +684,7 @@ impl Delegate {
             bar_hidden: Cell::new(false),
             subs_new: Cell::new(0),
             library_tab: Cell::new("Carry on"),
+            home: RefCell::new(None),
             search_channels: RefCell::new(Vec::new()),
             channel_row: RefCell::new(None),
             head_page: RefCell::new(None),
@@ -903,6 +915,7 @@ impl Delegate {
             old.retry.isHidden(),
             old.scroll.contentView().bounds().origin.y,
         );
+        self.home_close();
         let v = Rc::new(self.build_views(self.mtm()));
         window.setBackgroundColor(Some(&color(pal().bg)));
         window.setContentView(Some(&v.root));
@@ -937,7 +950,7 @@ impl Delegate {
     /// Screens that are only a grid of the loaded items, so a palette change can keep them.
     fn keeps_data(&self, r: &Route) -> bool {
         match r {
-            Route::Home | Route::Search(_) | Route::Playlist(_) => true,
+            Route::Search(_) | Route::Playlist(_) => true,
             Route::Channel(_) => self.ivars().head_page.borrow().is_some(),
             Route::Page(i) => {
                 crate::pages::has_head(*i) || data::TOPICS.iter().any(|t| t.0 == SIDE[*i])
@@ -1007,6 +1020,31 @@ impl Delegate {
         self.watch_settings();
         self.start_memory_meter();
 
+        // `MICA_TEST_NAV=1`: go to each place and back 20 times; the timing marks go to stderr.
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        if std::env::var_os("MICA_TEST_NAV").is_some() {
+            crate::runtime().spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                for _ in 0..20 {
+                    for name in [
+                        "Shorts",
+                        "Subscriptions",
+                        "Carry on",
+                        "Watch later",
+                        "History",
+                        "Playlists",
+                        "Music",
+                        "Home",
+                    ] {
+                        crate::on_main(move |d| d.go_named(name));
+                        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                        crate::on_main(|d| d.go(-1));
+                        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                    }
+                }
+                eprintln!("mica: nav test done");
+            });
+        }
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         if let Ok(mode) = std::env::var("MICA_TEST_HOME") {
             // Later, so the network client exists when the pictures are asked for.
@@ -1188,7 +1226,9 @@ impl Delegate {
         let ch = h - top - above;
         v.scroll.setFrame(rect(sw, top + above, cw, ch));
         v.layout.invalidateLayout();
-        if self.shelf_slot() != self.ivars().shelf_slot_seen.get() {
+        if matches!(route, Route::Home) {
+            self.home_layout();
+        } else if self.shelf_slot() != self.ivars().shelf_slot_seen.get() {
             v.grid.reloadData();
         }
         self.size_cache(cw, ch);
@@ -1396,9 +1436,16 @@ impl Delegate {
         self.ivars().head_page.take();
         self.purge_images();
         self.ivars().search_channels.borrow_mut().clear();
+        let route_now = route.clone();
+        if matches!(route, Route::Home) {
+            self.home_close();
+            self.home_open();
+        } else {
+            self.home_close();
+        }
         v.head
             .setHidden(!(matches!(route, Route::Channel(_)) || self.page_head(&route)));
-        v.scroll.setHidden(false);
+        v.scroll.setHidden(matches!(route_now, Route::Home));
         self.style_nav();
         self.refresh_subs_new();
         self.relayout();
@@ -1420,7 +1467,9 @@ impl Delegate {
             Route::Page(i) => self.show_page(i),
             Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
         }
-        fade_in(&v.scroll);
+        if !matches!(route_now, Route::Home) {
+            fade_in(&v.scroll);
+        }
         fade_in(&v.head);
         fade_in(&v.watch_scroll);
     }
@@ -1445,6 +1494,7 @@ impl Delegate {
         let generation = self.ivars().generation.get();
         self.show_status("Loading videos…", false);
         self.show_stored_page("home", generation);
+        self.home_load_store_lists();
         state::with_store(
             |s| s.subscriptions(),
             move |d, subs| {
@@ -1453,7 +1503,12 @@ impl Delegate {
                 }
                 if subs.as_ref().is_some_and(|s| !s.is_empty()) {
                     // Keeps "new since last time" and Subscriptions by date current.
-                    crate::feedsync::refresh(|d, _| d.refresh_subs_new());
+                    crate::feedsync::refresh(|d, _| {
+                        d.refresh_subs_new();
+                        if *d.ivars().route.borrow() == Route::Home {
+                            d.home_load_store_lists();
+                        }
+                    });
                 }
                 use mica_core::settings::{HomeSubscriptions, HomeTopics};
                 let sources: Vec<data::HomeSource> = match subs {
@@ -1487,7 +1542,9 @@ impl Delegate {
                     return;
                 };
                 // A fresh answer that came first wins.
-                if generation != d.ivars().generation.get() || !d.ivars().items.borrow().is_empty()
+                if generation != d.ivars().generation.get()
+                    || d.home_fresh()
+                    || !d.ivars().items.borrow().is_empty()
                 {
                     return;
                 }
@@ -1528,6 +1585,10 @@ impl Delegate {
     /// Two sources first; the rest load as the grid nears its end. Each page parse leaves
     /// 2–3 MB of malloc residue (open bug), so five at launch broke the idle gate (50 MB).
     pub(crate) fn load_home_from(&self, mut sources: Vec<data::HomeSource>) {
+        if *self.ivars().route.borrow() == Route::Home {
+            self.load_home_view(sources);
+            return;
+        }
         let rest = sources.split_off(sources.len().min(2));
         *self.ivars().more_topics.borrow_mut() = rest;
         let shorts = state::get::<mica_core::settings::ShortsOnHome>();
@@ -1645,6 +1706,12 @@ impl Delegate {
 
     fn show_videos(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
         if generation != self.ivars().generation.get() {
+            return;
+        }
+        if *self.ivars().route.borrow() == Route::Home
+            && let Ok(items) = r
+        {
+            self.home_set_mix(items, true);
             return;
         }
         match r {

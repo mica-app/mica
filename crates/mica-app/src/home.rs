@@ -1,8 +1,6 @@
 //! What Home shows, decided from lists already loaded: the large picture (carry on), new since last time,
 //! "How long have you got?", Shorts, then topics. Pure, so it is tested without a window.
 //! The views come from `rows.rs` and `hero.rs` (part B); this module only picks the rows.
-// shortcut: not called until B's rows and hero land on main; remove this allow with the call.
-#![allow(dead_code)]
 
 use mica_yt::feed::VideoItem;
 
