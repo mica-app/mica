@@ -244,6 +244,13 @@ Owner, 2026-12-16: 1.0 this week, not 19 January. Target: 1.0 on Sunday 20 Decem
 
 Order of cutting if a day slips: transcripts and translation, viewing stats, live chat. The owner asked again on 2026-12-16 for sharper picture, smoother motion and a sound booster, so they are no longer first to go.
 
+Owner, 2026-12-16 evening, from using the beta:
+
+- Click on the picture plays or pauses, double click is full screen, with the round play or pause sign. The speaker shows one to three bars with the volume.
+- Opening a video shows a skeleton of the video page at once, and the change from page to video is one smooth movement.
+- Suggestions and Home follow what the person watches, worked out on this Mac only, with a switch in Settings to turn it off (and nothing kept when it is off).
+- An option in Settings to change the layout from Mica's to one that people coming from YouTube know: side list, grid of cards, search at the top. Layout only: no YouTube name, logo or red. After 1.0's must-haves.
+
 Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The technical plan limits it to downloaded files, because an AVPlayer audio mix does not work on HLS. A spike checks other routes first. Off by default, costs nothing until used, with a limiter so it does not distort. Never cut: memory limits, privacy, no known crash, working updates.
 
 ## What we learn goes here
