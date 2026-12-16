@@ -502,7 +502,8 @@ pub const SPECS: &[SettingSpec] = &[
             ("lines", "Fine lines"),
             ("linen", "Linen weave"),
             ("stars", "Starfield"),
-            ("gradient", "Theme gradient")
+            ("gradient", "Theme gradient"),
+            ("rock", "Dark rock")
         ]),
         Some("background_builtin"),
         Now
@@ -1655,6 +1656,7 @@ mod tests {
         "sidebar_collapsed",
         "focus_mode",
         "intro_done",
+        "stone_switched",
         "import_pending_path",
         "background_picture",
         "shortcut_overrides",

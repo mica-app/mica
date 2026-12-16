@@ -337,7 +337,8 @@ choice!(BackgroundStyle {
     Lines,
     Linen,
     Stars,
-    Gradient
+    Gradient,
+    Rock
 });
 choice!(BackgroundBlur { Off, Light, Strong });
 choice!(ClickAction { Page, Play, Queue });
@@ -397,7 +398,9 @@ settings! {
     Appearance: AppearanceMode = "appearance", AppearanceMode::Dark;
     Accent: AccentName = "accent", AccentName::Amber;
     /// The applied gallery theme (see `themes`); empty for none.
-    ThemePreset: String = "theme_preset", String::new();
+    ThemePreset: String = "theme_preset", "stone".to_string();
+    /// Set once the one-time switch to Stone has run (see startup).
+    StoneSwitched: bool = "stone_switched", false;
     Font: FontName = "font", FontName::Inter;
     /// Base text size in points.
     TextSize: u8 = "text_size", 14, 12..=18;
@@ -470,11 +473,11 @@ settings! {
     Transparency: FollowSystem = "transparency", FollowSystem::System;
     Backdrop: WindowBackground = "window_background", WindowBackground::Solid;
     // Background (own block: custom backgrounds behind the content).
-    Background: BackgroundKind = "background", BackgroundKind::Off;
-    BackgroundBuiltin: BackgroundStyle = "background_builtin", BackgroundStyle::Grain;
+    Background: BackgroundKind = "background", BackgroundKind::Builtin;
+    BackgroundBuiltin: BackgroundStyle = "background_builtin", BackgroundStyle::Rock;
     /// Path of the picture chosen with "Choose picture…"; empty for none.
     BackgroundPicture: String = "background_picture", String::new();
-    BackgroundDim: u8 = "background_dim", 30, 0..=80;
+    BackgroundDim: u8 = "background_dim", 0, 0..=80;
     BackgroundBlurAmount: BackgroundBlur = "background_blur", BackgroundBlur::Off;
     ToolbarDownloads: bool = "toolbar_downloads", true;
     ToolbarCustomize: bool = "toolbar_customize", true;

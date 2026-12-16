@@ -457,6 +457,8 @@ fn builtin_px(style: BackgroundStyle, p: Palette, x: usize, y: usize, w: usize, 
             }
         }
         BackgroundStyle::Gradient => p.bg,
+        // shortcut: the rock picture replaces this flat ground in the next commit.
+        BackgroundStyle::Rock => grain(p.bg, 0.02),
         BackgroundStyle::Slate => {
             grain(lerp(p.bg, 0x5E6E8A, if p.dark { 0.42 } else { 0.30 }), 0.06)
         }
@@ -527,6 +529,7 @@ mod tests {
             BackgroundStyle::Lines,
             BackgroundStyle::Linen,
             BackgroundStyle::Stars,
+            BackgroundStyle::Rock,
         ] {
             let c = builtin_px(s, p, 3, 5, 100, 100);
             let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);

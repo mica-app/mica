@@ -94,6 +94,16 @@ const fn t(
     }
 }
 
+/// The default: black stone ground, white text and selection, the rock behind the content.
+const fn stone() -> Theme {
+    let mut th = t(
+        "stone", "Stone", "Deep", true, 0x0B0B0B, 0xF5F5F5, 0xF5F5F5, true, "cinema", "amber",
+        "rock", M, 12, R, S,
+    );
+    th.dim = 0;
+    th
+}
+
 /// A theme whose window background is a soft three-stop gradient; `bg` is the middle stop.
 #[allow(clippy::too_many_arguments)]
 const fn g(
@@ -147,6 +157,7 @@ const R: &str = "regular";
 
 #[rustfmt::skip]
 pub static HAND: &[Theme] = &[
+    stone(),
     t("mist", "Mist", "Calm", false, 0xF1F3F4, 0x22292E, 0x2F6F86, false, "classic", "teal", "", M, 12, R, S),
     t("sage", "Sage", "Calm", false, 0xEDF1EA, 0x222A22, 0x4A6E44, false, "paper", "green", "grain", M, 14, R, S),
     t("sand", "Sand", "Calm", false, 0xF4F0E6, 0x2B2821, 0x7A5F2E, false, "paper", "amber", "linen", M, 14, "roomy", S),
@@ -248,6 +259,22 @@ pub fn apply(s: &Settings, t: &Theme) {
     s.touch(KEY);
 }
 
+/// The first launch of the version with Stone moves people who already have Mica to Stone,
+/// once; their own background picture stays. New users already have Stone as the default.
+pub fn switch_to_stone_once(s: &Settings, existing_user: bool) {
+    if s.get_raw("stone_switched") == Some(json!(true)) {
+        return;
+    }
+    if existing_user && let Some(t) = find("stone") {
+        let own_picture = s.get_raw("background") == Some(json!("picture"));
+        apply(s, t);
+        if own_picture {
+            s.set_raw("background", json!("picture"));
+        }
+    }
+    s.set_raw("stone_switched", json!(true));
+}
+
 /// The look settings a theme writes, back to their defaults (not shortcuts, sidebar or
 /// anything else in a look file).
 pub fn reset(s: &Settings) {
@@ -283,6 +310,24 @@ mod tests {
     use serde_json::Value;
 
     use super::tokens;
+
+    #[test]
+    fn stone_is_the_default_and_existing_users_switch_once() {
+        let fresh = Settings::new(MemoryBackend::default());
+        assert_eq!(current(&fresh).map(|t| t.id), Some("stone"));
+        assert_eq!(fresh.get_raw("background"), Some(json!("builtin")));
+        assert_eq!(fresh.get_raw("background_builtin"), Some(json!("rock")));
+
+        let old = Settings::new(MemoryBackend::default());
+        old.set_raw("theme_preset", json!("mist"));
+        old.set_raw("background", json!("picture"));
+        switch_to_stone_once(&old, true);
+        assert_eq!(current(&old).map(|t| t.id), Some("stone"));
+        assert_eq!(old.get_raw("background"), Some(json!("picture")));
+        old.set_raw("theme_preset", json!("mist"));
+        switch_to_stone_once(&old, true);
+        assert_eq!(current(&old).map(|t| t.id), Some("mist"), "only once");
+    }
 
     #[test]
     fn there_are_enough_themes_in_eight_groups_with_unique_ids() {
