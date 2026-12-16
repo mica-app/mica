@@ -107,6 +107,8 @@ fn launch(exe: &Path, tmp: &Path, env: &[(&str, &str)]) -> Result<App, String> {
         .arg("--data-dir")
         .arg(tmp.join("data"))
         .env("MICA_TEST_WINDOW", "1")
+        // The bundle sets this through LSEnvironment; a direct start needs it too.
+        .env("MallocSpaceEfficient", "1")
         .env("MICA_TEST_MUTE", "1")
         .env("MICA_TEST_SIZE", "1440x900")
         .envs(env.iter().copied())

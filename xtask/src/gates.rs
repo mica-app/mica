@@ -82,6 +82,7 @@ pub fn start(app: &Path, target: &Path) -> Result<(), String> {
             .arg("--data-dir")
             .arg(&data)
             .env("MICA_TEST_WINDOW", "1")
+            .env("MallocSpaceEfficient", "1")
             .env(START_FILE_ENV, &report)
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -1383,7 +1383,8 @@ fn tick() {
     with(|s| {
         s.ticks += 1;
         // The page and comments leave freed heap behind; give it back once they are in.
-        if s.ticks == 8 || s.ticks.is_multiple_of(10) {
+        // (A release every 5 s while playing was measured useless and is gone.)
+        if s.ticks == 8 {
             crate::release_free_memory_soon();
         }
         let Some(p) = &s.player else { return };
