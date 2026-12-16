@@ -240,6 +240,9 @@ struct Controls {
     chapter: Retained<NSTextField>,
     /// Gaps drawn over the timeline at each chapter start.
     gaps: std::cell::RefCell<Vec<Retained<objc2_quartz_core::CALayer>>>,
+    /// Click-through view over the timeline that carries the gaps: the slider redraws its
+    /// own layers on every value change and took foreign ones with it.
+    gap_view: Retained<NSView>,
 }
 
 struct Notice {
@@ -569,11 +572,16 @@ fn build_controls(mtm: MainThreadMarker) {
         captions.setTarget(Some(t));
         captions.setAction(Some(sel!(captionsMenu:)));
     }
+    let gap_view = crate::ui::skeleton::shape(mtm, 0.0);
+    if let Some(l) = gap_view.layer() {
+        l.setBackgroundColor(None);
+    }
     for v in [
         &*play as &NSView,
         &next,
         &mute,
         &seek,
+        &gap_view,
         &time,
         &volume,
         &quality,
@@ -604,6 +612,7 @@ fn build_controls(mtm: MainThreadMarker) {
             speed,
             chapter,
             gaps: std::cell::RefCell::new(Vec::new()),
+            gap_view,
         })
     });
 }
@@ -1636,8 +1645,9 @@ fn refresh() {
 }
 
 impl Controls {
-    fn views(&self) -> [&NSView; 12] {
+    fn views(&self) -> [&NSView; 13] {
         [
+            &self.gap_view,
             &self.play,
             &self.next,
             &self.mute,
@@ -1678,8 +1688,10 @@ fn auto_hide() {
 
 fn layout_gaps(c: &Controls, chapters: &[(u64, String)], dur: f64) {
     let fr = gap_fractions(chapters, dur);
-    c.seek.setWantsLayer(true);
-    let Some(root) = c.seek.layer() else { return };
+    let Some(root) = c.gap_view.layer() else {
+        return;
+    };
+    c.gap_view.setFrame(c.seek.frame());
     let mut gaps = c.gaps.borrow_mut();
     for g in gaps.drain(..) {
         g.removeFromSuperlayer();
@@ -1775,6 +1787,7 @@ pub(crate) fn relayout() {
                 c.seek
                     .setFrame(rect(16.0, y + 10.0, (w - 32.0).max(40.0), 22.0));
             }
+            c.gap_view.setFrame(c.seek.frame());
             let row = y + 38.0;
             c.play.setFrame(rect(8.0, row, 36.0, 36.0));
             c.next.setFrame(rect(46.0, row, 36.0, 36.0));
@@ -1966,7 +1979,20 @@ fn test_hooks() {
             ))
         })
         .flatten();
-        eprintln!("probe {l} {}", order.unwrap_or_default());
+        let gaps = with(|s| {
+            s.controls.as_ref().map(|c| {
+                // SAFETY: property read on the main thread.
+                c.gap_view
+                    .layer()
+                    .and_then(|l| unsafe { l.sublayers() })
+                    .map_or(0, |a| a.len())
+            })
+        })
+        .flatten();
+        eprintln!(
+            "probe {l} {} gap_layers={gaps:?}",
+            order.unwrap_or_default()
+        );
     }
     if n == 24
         && let Some(y) = std::env::var("MICA_TEST_SCROLL")
