@@ -747,6 +747,13 @@ fn on_key(ev: &NSEvent) -> bool {
     if busy || editing || !ours {
         return false;
     }
+    // The page under the corner player owns Space, the arrows, Home and End.
+    if MINI.get()
+        && matches!(ev.keyCode(), 49 | 115 | 119 | 123..=126)
+        && !crate::corner::pointer_over()
+    {
+        return false;
+    }
     let on_button = responder
         .as_ref()
         .is_some_and(|r| r.isKindOfClass(NSButton::class()));
@@ -1069,7 +1076,8 @@ fn await_first_frame() {
     unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.03, true, &block) };
 }
 
-/// Has the picture of the playing video been drawn.
+/// Has the picture of the playing video been drawn (navigation timing in test builds).
+#[cfg(feature = "test-hooks")]
 pub(crate) fn first_frame_ready() -> bool {
     with(|s| s.player.as_ref().is_some_and(Player::ready_for_display)).unwrap_or(false)
 }
@@ -1155,6 +1163,11 @@ pub(crate) fn adopt(id: &str) -> Option<Retained<VideoHost>> {
 fn toggle() {
     with(|s| {
         if let Some(p) = &s.player {
+            // Space on a video that has ended plays it again.
+            if p.ended() {
+                p.seek_to(0.0);
+                s.ended_handled = false;
+            }
             p.toggle();
         }
     });
@@ -1376,13 +1389,16 @@ fn set_quality(i: usize) {
     let Some(&(_, h)) = QUALITIES.get(i) else {
         return;
     };
-    let at = with(|s| {
+    let (at, was_paused) = with(|s| {
         s.height = h;
-        s.player.take().map(|p| p.position())
+        s.player.take().map(|p| (p.position(), !p.is_playing()))
     })
-    .flatten();
+    .flatten()
+    .unzip();
     if let Err(e) = launch(mtm, at) {
         show_error(mtm, &e);
+    } else if was_paused == Some(true) {
+        with(|s| s.player.as_ref().map(Player::pause));
     }
 }
 
@@ -1764,9 +1780,10 @@ pub(crate) fn relayout() {
             // Docked at the top of the right column the strip keeps only play, next,
             // time and the timeline.
             let compact = w < 600.0;
-            for v in [&c.play as &NSView, &c.next, &c.time, &c.chapter] {
+            for v in [&c.play as &NSView, &c.time, &c.chapter] {
                 v.setHidden(mini);
             }
+            c.next.setHidden(mini || s.next.is_none());
             for v in [
                 &c.volume as &NSView,
                 &c.quality,
@@ -1850,7 +1867,7 @@ pub(crate) fn stop() {
         crate::sponsor::end();
     }
     // Leaving Watch with PiP open keeps the video going in its window.
-    let held = match (s.player.take(), s.pip.take()) {
+    let held = crate::timed("player drop", || match (s.player.take(), s.pip.take()) {
         (Some(player), Some(pip)) if pip.active() => {
             system::hold(system::Held {
                 player,
@@ -1861,7 +1878,7 @@ pub(crate) fn stop() {
             true
         }
         _ => false,
-    };
+    });
     if held {
         crate::sponsor::detach();
     } else {
@@ -2058,14 +2075,13 @@ fn test_hooks() {
     let leave = std::env::var("MICA_PLAY_LEAVE_AFTER")
         .ok()
         .and_then(|v| v.parse::<u32>().ok());
-    if leave.is_some_and(|l| n == l * 2) {
+    // Pause one tick before leaving, as a person does: reading the position in the
+    // same breath as a pause blocks for tens of milliseconds and would hide real timings.
+    if leave.is_some_and(|l| n == l * 2) && std::env::var_os("MICA_PLAY_LEAVE_KEEP").is_none() {
+        with(|s| s.player.as_ref().map(Player::pause));
+    }
+    if leave.is_some_and(|l| n == l * 2 + 1) {
         eprintln!("play leaving");
-        // Leaving a playing video keeps it in the corner; the gate measures what is left
-        // once the player is gone, so it pauses first (as leaving a paused video does).
-        // MICA_PLAY_LEAVE_KEEP=1 leaves it playing, to measure the corner player.
-        if std::env::var_os("MICA_PLAY_LEAVE_KEEP").is_none() {
-            with(|s| s.player.as_ref().map(Player::pause));
-        }
         crate::with_app(|d| d.navigate(Route::Home));
     }
 }

@@ -34,6 +34,7 @@ pub(crate) mod motion;
 pub(crate) mod restyle;
 pub(crate) mod rows;
 pub(crate) mod searchbar;
+pub(crate) mod searchdrop;
 mod shelf;
 pub(crate) mod skeleton;
 mod thumbs;
@@ -49,6 +50,30 @@ pub(crate) fn content_x() -> f64 {
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
+
+struct Paging {
+    generation: u64,
+    /// A search (else a topic page) continues with this token.
+    search: bool,
+    token: Option<String>,
+    busy: bool,
+}
+
+thread_local! {
+    static PAGING: RefCell<Option<Paging>> = const { RefCell::new(None) };
+}
+
+/// Remember where the list on screen continues (`None` when it has no next page).
+pub(crate) fn set_paging(generation: u64, search: bool, token: Option<String>) {
+    PAGING.with_borrow_mut(|p| {
+        *p = token.map(|t| Paging {
+            generation,
+            search,
+            token: Some(t),
+            busy: false,
+        })
+    });
+}
 
 const CARD_ID: &str = "card";
 const SHELF_ID: &str = "shorts-shelf";
@@ -259,12 +284,17 @@ define_class!(
                     side_index(name).map(Route::Page)
                 });
                 self.navigate(first.unwrap_or(Route::Home));
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
+                test_tour();
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 {
                     crate::settings::test_open(self.mtm());
+                    if let Ok(spec) = std::env::var("MICA_TEST_SEARCH") {
+                        searchdrop::test_script(spec);
+                    }
                     crate::palette::test_open(self.mtm());
                     crate::customize::test_open(self.mtm());
                 }
@@ -362,6 +392,7 @@ define_class!(
                     let at = self.unfiltered_index(i).unwrap_or(i);
                     self.configure(&item.view(), &video, at);
                 }
+                self.more_page(i);
                 self.more_home(i);
                 item
             })
@@ -411,11 +442,6 @@ define_class!(
                 c.set(!c.get());
                 self.relayout();
             })
-        }
-
-        #[unsafe(method(homeSearch:))]
-        fn home_search(&self, _s: Option<&AnyObject>) {
-            guard(|| crate::palette::toggle(self.mtm()))
         }
 
         #[unsafe(method(homeLength:))]
@@ -508,19 +534,15 @@ define_class!(
             guard(|| self.go(1))
         }
 
-        /// Search is the ⌘K bar.
+        /// / and ⌘F: the cursor goes into the page's search bar.
         #[unsafe(method(focusSearch:))]
         fn focus_search(&self, _s: Option<&AnyObject>) {
-            guard(|| {
-                if !self.filter_focus() {
-                    crate::palette::toggle(self.mtm())
-                }
-            })
+            guard(|| self.open_search())
         }
 
         #[unsafe(method(searchClear:))]
         fn search_clear(&self, _s: Option<&AnyObject>) {
-            guard(|| self.filter_clear())
+            guard(|| searchdrop::clear(self))
         }
 
         #[unsafe(method(openWatchTarget:))]
@@ -782,6 +804,36 @@ fn test_route(s: &str) -> Option<Route> {
         "page" => Route::Page(side_index(arg)?),
         _ => return None,
     })
+}
+
+/// `MICA_TEST_TOUR=<s>=<route>,...`: goes to each route (`home`, `settings`, or what
+/// `MICA_TEST_ROUTE` takes) that many seconds after launch, logging "tour <route>".
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_tour() {
+    let Ok(spec) = std::env::var("MICA_TEST_TOUR") else {
+        return;
+    };
+    for step in spec.split(',') {
+        let Some((secs, name)) = step.split_once('=') else {
+            continue;
+        };
+        let route = match name {
+            "home" => Some(Route::Home),
+            "settings" => Some(Route::Settings),
+            other => test_route(other),
+        };
+        let (Ok(secs), Some(route)) = (secs.parse::<u64>(), route) else {
+            continue;
+        };
+        let name = name.to_owned();
+        crate::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+            crate::on_main(move |d| {
+                eprintln!("tour {name}");
+                d.navigate(route)
+            });
+        });
+    }
 }
 
 impl Delegate {
@@ -1311,7 +1363,11 @@ impl Delegate {
         toast.setHidden(true);
         let meter = label(mtm, "", 12.0, false, pal().mute);
         meter.setAlignment(NSTextAlignment::Center);
-        meter.setAccessibilityLabel(Some(ns_string!("Memory used by Mica")));
+        let counts = ns_string!(
+            "Memory used by Mica itself. The video decoder is a separate system process and is not counted."
+        );
+        meter.setToolTip(Some(counts));
+        meter.setAccessibilityLabel(Some(counts));
         let browser = pill_button(mtm, "Open in browser", t, sel!(openInBrowser:), false);
         browser.setHidden(true);
         let another = pill_button(mtm, "Try another way", t, sel!(laterNote:), true);
@@ -1456,6 +1512,9 @@ impl Delegate {
         if !self.may_open(&route) {
             return;
         }
+        // A page opened while the launch animation still runs ends it, so the page is
+        // never drawn under it.
+        crate::launch::dismiss();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         let t0 = std::time::Instant::now();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -1586,7 +1645,7 @@ impl Delegate {
     /// Build the screen for `route`. The previous screen's data and images go: only the
     /// route values stay in the back list.
     fn show(&self, route: Route) {
-        crate::settings::leave();
+        crate::timed("settings leave", crate::settings::leave);
         *self.ivars().route.borrow_mut() = route.clone();
         let v = self.views();
         let refreshing = self.ivars().refreshing.get();
@@ -1599,7 +1658,7 @@ impl Delegate {
         self.ivars().playlist_ids.borrow_mut().clear();
         self.set_empty_line("No videos here.");
         if !refreshing {
-            v.grid.reloadData();
+            crate::timed("grid reload", || v.grid.reloadData());
         }
         if crate::shorts::active() {
             v.watch_scroll.setHasVerticalScroller(true);
@@ -1607,21 +1666,21 @@ impl Delegate {
                 .setVerticalScrollElasticity(NSScrollElasticity::Automatic);
         }
         crate::shorts::stop();
-        self.close_watch();
+        crate::timed("close watch", || self.close_watch());
         v.browser.setHidden(true);
         v.another.setHidden(true);
         v.show_log.setHidden(true);
         if !refreshing {
             crate::channel::clear_head(&v.head);
             self.ivars().head_page.take();
-            self.purge_images();
+            crate::timed("purge images", || self.purge_images());
         }
         self.ivars().search_channels.borrow_mut().clear();
         let route_now = route.clone();
         if matches!(route, Route::Home) {
-            self.home_open();
+            crate::timed("home open", || self.home_open());
         } else {
-            self.home_leave();
+            self.home_leave(&route_now);
         }
         v.head
             .setHidden(!(matches!(route, Route::Channel(_)) || self.page_head(&route)));
@@ -1629,9 +1688,9 @@ impl Delegate {
             .setHidden(matches!(route_now, Route::Home | Route::Settings));
         self.style_nav();
         self.refresh_subs_new();
-        self.relayout();
+        crate::timed("relayout", || self.relayout());
         match route {
-            Route::Home => self.load_home(),
+            Route::Home => crate::timed("load home", || self.load_home()),
             Route::Search(q) => {
                 self.remember_search(&q);
                 self.load_search(q);
@@ -1648,7 +1707,7 @@ impl Delegate {
             }
             Route::Page(i) => self.show_page(i),
             Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
-            Route::Settings => crate::settings::enter(self),
+            Route::Settings => crate::timed("settings enter", || crate::settings::enter(self)),
         }
         if !refreshing {
             if !matches!(route_now, Route::Home) {
@@ -1666,7 +1725,19 @@ impl Delegate {
         }
         let topic = data::TOPICS.iter().find(|(n, _)| *n == name).map(|t| t.1);
         if let Some(id) = topic {
-            self.load_grid(async move { data::topic(id).await.map(|f| f.videos) });
+            let generation = self.ivars().generation.get();
+            self.show_status("Loading videos…", false);
+            crate::runtime().spawn(async move {
+                slow_net().await;
+                let r = data::topic(id).await;
+                crate::on_main(move |d| match r {
+                    Ok(f) => {
+                        set_paging(generation, false, f.continuation.clone());
+                        d.on_videos(generation, Ok(f.videos));
+                    }
+                    Err(e) => d.on_videos(generation, Err(e)),
+                });
+            });
         } else {
             self.show_status(&format!("{name} arrives later in this build."), false);
         }
@@ -1677,6 +1748,9 @@ impl Delegate {
         self.ivars().more_topics.borrow_mut().clear();
         self.prune_history();
         let generation = self.ivars().generation.get();
+        if self.home_restore_kept() {
+            return;
+        }
         self.show_status("Loading videos…", false);
         self.show_stored_page("home", generation);
         self.home_load_store_lists();
@@ -1795,6 +1869,69 @@ impl Delegate {
                 _ => Ok(shorts_filtered(data::interleave(feeds), shorts)),
             }
         });
+    }
+
+    /// A search or topic list loads its next page when the grid nears its end.
+    fn more_page(&self, shown: usize) {
+        if shown + 6 < self.ivars().items.borrow().len() {
+            return;
+        }
+        let generation = self.ivars().generation.get();
+        let job = PAGING.with_borrow_mut(|p| {
+            let p = p
+                .as_mut()
+                .filter(|p| p.generation == generation && !p.busy)?;
+            let t = p.token.take()?;
+            p.busy = true;
+            Some((p.search, t))
+        });
+        let Some((search, token)) = job else { return };
+        crate::runtime().spawn(async move {
+            let r = data::more(search, &token).await;
+            crate::on_main(move |d| d.on_page_more(generation, token, r));
+        });
+    }
+
+    fn on_page_more(
+        &self,
+        generation: u64,
+        token: String,
+        r: Result<mica_yt::feed::Feed, YtError>,
+    ) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        match r {
+            Ok(f) => {
+                PAGING.with_borrow_mut(|p| {
+                    if let Some(p) = p.as_mut() {
+                        p.busy = false;
+                        p.token = f.continuation.clone();
+                    }
+                });
+                {
+                    let mut items = self.ivars().items.borrow_mut();
+                    let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
+                    items.extend(f.videos.into_iter().filter(|v| !seen.contains(&v.id)));
+                }
+                self.views().grid.reloadData();
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
+                eprintln!(
+                    "mica: next page loaded, {} videos now",
+                    self.ivars().items.borrow().len()
+                );
+            }
+            Err(e) => {
+                eprintln!("mica: next page: {}", data::err_kind(&e));
+                // The same page is asked for again the next time the end comes near.
+                PAGING.with_borrow_mut(|p| {
+                    if let Some(p) = p.as_mut() {
+                        p.busy = false;
+                        p.token = Some(token);
+                    }
+                });
+            }
+        }
     }
 
     /// Append the next topic channel to Home when the grid nears its end.

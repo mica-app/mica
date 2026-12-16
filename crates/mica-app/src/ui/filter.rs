@@ -9,10 +9,7 @@ impl Delegate {
     /// Pages that list videos and carry the bar in the strip above them.
     pub(crate) fn filterable(&self, r: &Route) -> bool {
         match r {
-            Route::Page(i) => !matches!(
-                SIDE[*i],
-                "Home" | "Shorts" | "Help" | "History" | "Playlists"
-            ),
+            Route::Page(i) => !matches!(SIDE[*i], "Home" | "Shorts" | "Help"),
             Route::Channel(_) | Route::Search(_) => true,
             _ => false,
         }
@@ -68,15 +65,27 @@ impl Delegate {
             return 0.0;
         }
         if self.ivars().page_search.borrow().is_none() {
-            let b = searchbar::build(self.mtm(), self.target(), None, "Filter this page");
-            // SAFETY: the delegate outlives the field.
-            unsafe { b.field.setDelegate(Some(ProtocolObject::from_ref(self))) };
+            let b = searchbar::build(self.mtm(), self.target(), None, "Search YouTube");
             self.views().root.addSubview(&b.root);
             *self.ivars().page_search.borrow_mut() = Some(b);
         }
+        let results = matches!(route, Route::Search(_));
         if let Some(b) = self.ivars().page_search.borrow().as_ref() {
+            searchdrop::attach(
+                self.mtm(),
+                b,
+                if results {
+                    searchdrop::Mode::Results
+                } else {
+                    searchdrop::Mode::Filter
+                },
+            );
             b.root.setHidden(false);
             b.place(x, w);
+            if let Route::Search(q) = &route {
+                searchdrop::show_query(b, q);
+            }
+            searchdrop::focus_if_asked(self, b);
         }
         searchbar::STRIP
     }
@@ -94,22 +103,11 @@ impl Delegate {
     }
 
     fn filter_set(&self, text: &str) {
-        if let Some(b) = self.ivars().page_search.borrow().as_ref() {
-            b.set_clear_visible(!text.is_empty());
-        }
         *self.ivars().filter_q.borrow_mut() = text.to_owned();
         self.views().grid.reloadData();
         let none = !text.trim().is_empty() && self.shown_count() == 0;
         let line = format!("Nothing here matches “{}”.", text.trim());
         self.show_status(if none { &line } else { "" }, false);
-    }
-
-    /// The clear button: empty the field and show everything.
-    pub(crate) fn filter_clear(&self) {
-        if let Some(b) = self.ivars().page_search.borrow().as_ref() {
-            b.field.setStringValue(ns_string!(""));
-        }
-        self.filter_set("");
     }
 
     /// A new page starts with nothing filtered.
@@ -122,20 +120,36 @@ impl Delegate {
         }
     }
 
-    /// ⌘F and /: put the cursor in the page's bar. False when the page has none.
-    pub(crate) fn filter_focus(&self) -> bool {
+    /// ⌘F and /: the cursor goes into this page's bar; a page without one opens the
+    /// search page with the cursor in it.
+    pub(crate) fn open_search(&self) {
+        if self.search_focus() {
+            return;
+        }
+        searchdrop::focus_next();
+        self.navigate(Route::Search(String::new()));
+    }
+
+    pub(crate) fn search_focus(&self) -> bool {
         let route = self.ivars().route.borrow().clone();
-        if !self.filterable(&route) {
-            return false;
+        let field = if route == Route::Home {
+            self.home_search_field()
+        } else if self.filterable(&route) {
+            self.ivars()
+                .page_search
+                .borrow()
+                .as_ref()
+                .map(|b| b.field.clone())
+        } else {
+            None
+        };
+        match (field, self.ivars().window.get()) {
+            (Some(f), Some(w)) => {
+                w.makeFirstResponder(Some(&f));
+                true
+            }
+            _ => false,
         }
-        if let (Some(b), Some(w)) = (
-            self.ivars().page_search.borrow().as_ref(),
-            self.ivars().window.get(),
-        ) {
-            w.makeFirstResponder(Some(&b.field));
-            return true;
-        }
-        false
     }
 
     /// `MICA_TEST_SET=filter=text`: type into the page's bar.

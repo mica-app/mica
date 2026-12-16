@@ -15,6 +15,7 @@ pub(crate) struct SearchBar {
     pub(crate) root: Retained<FlipView>,
     pub(crate) field: Retained<NSTextField>,
     pub(crate) clear: Retained<NSButton>,
+    go: Retained<NSButton>,
     hint: Retained<NSTextField>,
 }
 
@@ -89,10 +90,23 @@ pub(crate) fn build(
         root.addSubview(&hit);
         field.setAccessibilityElement(false);
     }
+    let go = text_button(mtm, "", None, sel!(searchGo:));
+    go.setImage(
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            ns_string!("magnifyingglass"),
+            Some(ns_string!("Search")),
+        )
+        .as_deref(),
+    );
+    go.setContentTintColor(Some(&color_a(ink, 0.85)));
+    go.setAccessibilityLabel(Some(ns_string!("Search")));
+    go.setHidden(true);
+    root.addSubview(&go);
     SearchBar {
         root,
         field,
         clear,
+        go,
         hint,
     }
 }
@@ -103,9 +117,19 @@ impl SearchBar {
         let bw = WIDTH.min(w - 2.0 * PAD).max(240.0);
         self.root
             .setFrame(rect(x + (w - bw) / 2.0, TOP, bw, HEIGHT));
-        self.field.setFrame(rect(48.0, 13.0, bw - 100.0, 20.0));
-        self.clear.setFrame(rect(bw - 44.0, 8.0, 30.0, 30.0));
+        let end = if self.go.isHidden() { 44.0 } else { 78.0 };
+        self.field
+            .setFrame(rect(48.0, 13.0, bw - 48.0 - end - 8.0, 20.0));
+        self.clear.setFrame(rect(bw - end, 8.0, 30.0, 30.0));
+        self.go.setFrame(rect(bw - 44.0, 6.0, 34.0, 34.0));
         self.hint.setFrame(rect(bw - 70.0, 14.0, 52.0, 18.0));
+    }
+
+    /// A search button at the bar's end, for a bar that searches YouTube.
+    pub(crate) fn enable_go(&self, target: Option<&AnyObject>) {
+        // SAFETY: the target outlives the bar (it is kept for the whole run).
+        unsafe { self.go.setTarget(target) };
+        self.go.setHidden(false);
     }
 
     pub(crate) fn text(&self) -> String {

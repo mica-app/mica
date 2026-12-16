@@ -73,6 +73,7 @@ fn measure(exe: &Path, tmp: &Path) -> Result<Vec<(&'static str, f64, f64)>, Stri
     let idle = {
         let a = launch(exe, tmp, &[])?;
         std::thread::sleep(SETTLE);
+        dump_detail(a.0.id(), "idle");
         footprint_mb(a.0.id())?
     };
     let video = std::env::var("MICA_GATE_VIDEO").unwrap_or_else(|_| VIDEO.into());
@@ -94,11 +95,32 @@ fn measure(exe: &Path, tmp: &Path) -> Result<Vec<(&'static str, f64, f64)>, Stri
     wait_for(tmp, "play leaving", Duration::from_secs(60))?;
     std::thread::sleep(Duration::from_secs(10));
     let after = footprint_mb(a.0.id())?;
+    dump_detail(a.0.id(), "after");
     Ok(vec![
         ("idle on Home", idle, IDLE_MAX_MB),
         ("playing, with its decoder", playing, PLAY_MAX_MB),
         ("10 s after leaving the video", after, AFTER_MAX_MB),
     ])
+}
+
+/// `MICA_GATE_DUMP=<folder>` keeps the full `footprint` and `vmmap -summary` of a reading, to
+/// see which category holds the memory.
+fn dump_detail(pid: u32, name: &str) {
+    let Some(dir) = std::env::var_os("MICA_GATE_DUMP") else {
+        return;
+    };
+    for (tool, args, ext) in [
+        ("/usr/bin/footprint", vec![pid.to_string()], "footprint"),
+        (
+            "/usr/bin/vmmap",
+            vec!["-summary".into(), pid.to_string()],
+            "vmmap",
+        ),
+    ] {
+        if let Ok(o) = Command::new(tool).args(&args).output() {
+            let _ = std::fs::write(Path::new(&dir).join(format!("{name}.{ext}")), o.stdout);
+        }
+    }
 }
 
 fn launch(exe: &Path, tmp: &Path, env: &[(&str, &str)]) -> Result<App, String> {

@@ -10,6 +10,20 @@ use std::collections::HashSet;
 
 const FIELD_H: f64 = 8.0;
 
+/// Home's lists as they were when a video opened, so coming back needs no new requests
+/// (each return used to fetch and parse every source again, which put 10 MB of transient
+/// heap on the memory reading and the network on the main thread's path).
+struct Kept {
+    at: std::time::Instant,
+    input: home::Input,
+    feeds: Vec<Vec<VideoItem>>,
+    loaded: HashSet<String>,
+}
+
+const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+thread_local!(static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) });
+
 pub(crate) struct HomeUi {
     rows: Rows,
     hero: Rc<RefCell<Hero>>,
@@ -128,12 +142,8 @@ impl Delegate {
         }));
         let header = flip(mtm, None, 0.0);
         header.addSubview(hero.borrow().view());
-        let search = searchbar::build(
-            mtm,
-            self.target(),
-            Some(sel!(homeSearch:)),
-            "Search Mica, or add a category to Home",
-        );
+        let search = searchbar::build(mtm, self.target(), None, "Search YouTube");
+        searchdrop::attach(mtm, &search, searchdrop::Mode::Home);
         header.addSubview(&search.root);
         // The scroll view's clip view paints a panel by default; the stone must show through.
         rows.scroll_view().contentView().setDrawsBackground(false);
@@ -285,10 +295,21 @@ impl Delegate {
         }
     }
 
-    /// Leaving Home frees its views and pictures.
+    /// The Home bar's field, for / and ⌘F.
+    pub(crate) fn home_search_field(&self) -> Option<Retained<NSTextField>> {
+        self.ivars()
+            .home
+            .borrow()
+            .as_ref()
+            .map(|u| u.search.field.clone())
+    }
+
     /// Leaving Home: hide it at once and take it apart half a second later (the teardown
     /// does not belong in the frames of the animation); coming straight back reuses it.
-    pub(super) fn home_leave(&self) {
+    pub(super) fn home_leave(&self, next: &Route) {
+        if !matches!(next, Route::Watch(_) | Route::Shorts(_)) {
+            KEPT.take();
+        }
         let Some(ui) = self
             .ivars()
             .home
@@ -301,13 +322,52 @@ impl Delegate {
         ui.setHidden(true);
         let block = block2::RcBlock::new(|_t: std::ptr::NonNull<NSTimer>| {
             crate::with_app(|d| {
-                if *d.ivars().route.borrow() != Route::Home {
-                    d.home_close();
+                let now = d.ivars().route.borrow().clone();
+                if now != Route::Home {
+                    d.home_close_for(&now);
                 }
             });
         });
         // SAFETY: the block only touches main-thread state.
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.5, false, &block) };
+    }
+
+    /// Take Home apart. Going to a video keeps its lists for the way back.
+    fn home_close_for(&self, next: &Route) {
+        let video = matches!(next, Route::Watch(_) | Route::Shorts(_));
+        if video
+            && state::may_remember()
+            && let Some(ui) = self.ivars().home.borrow_mut().as_mut()
+            && ui.fresh
+        {
+            let kept = Kept {
+                at: std::time::Instant::now(),
+                input: std::mem::take(&mut ui.input),
+                feeds: std::mem::take(&mut ui.feeds),
+                loaded: std::mem::take(&mut ui.loaded),
+            };
+            KEPT.set(Some(kept));
+        }
+        self.home_close();
+    }
+
+    /// Show the lists kept when a video opened, if they are recent. True when it did.
+    pub(super) fn home_restore_kept(&self) -> bool {
+        let Some(k) = KEPT.take().filter(|k| k.at.elapsed() < KEEP_FOR) else {
+            return false;
+        };
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return false };
+            ui.input = k.input;
+            ui.feeds = k.feeds;
+            ui.loaded = k.loaded;
+            ui.fresh = true;
+        }
+        self.home_apply();
+        self.home_load_store_lists();
+        self.home_check_visible();
+        true
     }
 
     pub(super) fn home_close(&self) {
@@ -689,8 +749,8 @@ impl Delegate {
             ui.input.mix = shorts_filtered(data::interleave(ui.feeds.clone()), mode);
             ui.input.mix.clone()
         };
-        self.store_page("home", &mix);
-        self.home_apply();
+        crate::timed("store page", || self.store_page("home", &mix));
+        crate::timed("home apply", || self.home_apply());
     }
 
     /// Topic rows in the order of the categories setting; a removed category's row goes.

@@ -97,8 +97,67 @@ fn fatal(msg: &str) -> ! {
 
 /// Run an Objective-C callback body. A panic must not unwind into AppKit frames (review
 /// E-7): it is logged by file and line only, and the process aborts.
+#[cfg_attr(feature = "test-hooks", track_caller)]
 pub fn guard<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "test-hooks")]
+    let _slow = SlowCallback::start();
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| fatal("panic in a callback"))
+}
+
+/// Test builds only: logs an outermost callback that held the main thread for more than
+/// 12 ms, with the file and line of its `guard`.
+#[cfg(feature = "test-hooks")]
+struct SlowCallback(Option<(std::time::Instant, &'static std::panic::Location<'static>)>);
+
+#[cfg(feature = "test-hooks")]
+thread_local!(static GUARD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+#[cfg(feature = "test-hooks")]
+impl SlowCallback {
+    #[track_caller]
+    fn start() -> Self {
+        Self::at(std::panic::Location::caller())
+    }
+
+    fn at(at: &'static std::panic::Location<'static>) -> Self {
+        let depth = GUARD_DEPTH.replace(GUARD_DEPTH.get() + 1);
+        Self((depth == 0).then(|| (std::time::Instant::now(), at)))
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+impl Drop for SlowCallback {
+    fn drop(&mut self) {
+        GUARD_DEPTH.set(GUARD_DEPTH.get() - 1);
+        if let Some((t, at)) = self.0 {
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            if ms > 12.0 {
+                eprintln!(
+                    "mica: slow callback {ms:.1}ms at {}:{}",
+                    at.file(),
+                    at.line()
+                );
+            }
+        }
+    }
+}
+
+/// Test builds log a step that takes over 4 ms (to find what a slow callback spends it on).
+#[cfg(feature = "test-hooks")]
+pub fn timed<R>(what: &str, f: impl FnOnce() -> R) -> R {
+    let t = std::time::Instant::now();
+    let r = f();
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    if ms > 4.0 {
+        eprintln!("mica:   step {what} {ms:.1}ms");
+    }
+    r
+}
+
+#[cfg(not(feature = "test-hooks"))]
+#[inline(always)]
+pub fn timed<R>(_what: &str, f: impl FnOnce() -> R) -> R {
+    f()
 }
 
 /// Panic messages can carry response text; log only the file and line.
@@ -115,8 +174,13 @@ thread_local! {
 
 /// Run `f` with the app delegate on the main thread (dispatch2 main queue wakes the
 /// AppKit run loop; no polling).
+#[cfg_attr(feature = "test-hooks", track_caller)]
 fn on_main(f: impl FnOnce(&ui::Delegate) + Send + 'static) {
+    #[cfg(feature = "test-hooks")]
+    let at = std::panic::Location::caller();
     DispatchQueue::main().exec_async(move || {
+        #[cfg(feature = "test-hooks")]
+        let _slow = SlowCallback::at(at);
         guard(|| {
             autoreleasepool(|_| {
                 APP.with(|a| {
@@ -138,6 +202,11 @@ fn with_app(f: impl FnOnce(&ui::Delegate)) {
     })
 }
 
+/// Like `with_app`, returning what `f` gives (`None` off the main thread or before launch).
+fn with_app_ref<R>(f: impl FnOnce(&ui::Delegate) -> R) -> Option<R> {
+    APP.with(|a| a.get().map(|d| f(d)))
+}
+
 /// Hand freed malloc pages back to the system after a burst of work, at most once per
 /// 2 s and off the main thread (plan §9 (d), review G-3).
 fn release_free_memory_soon() {
@@ -153,7 +222,10 @@ fn release_free_memory_soon() {
                 fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
             }
             // SAFETY: a null zone means every zone; goal 0 means as much as possible.
-            unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
+            let freed = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+            #[cfg(feature = "test-hooks")]
+            eprintln!("mica: relief freed {} KB", freed / 1024);
+            freed
         })
         .await;
     });
