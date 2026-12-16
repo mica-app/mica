@@ -491,7 +491,7 @@ Not requested: camera, microphone, contacts, location, Apple Events, JIT (`cs.al
 
 **Update signing:** Sparkle 2 verifies each update with EdDSA (Ed25519) signatures plus Apple code signing. **Rule signing:** separate Ed25519 key (§6), so a leaked rules key cannot ship code.
 
-**Signing keys live on an offline hardware token** (security review 2026-12-06): the Sparkle EdDSA key, both rules keys and the code-signing identity are generated on and kept on a hardware token (e.g. a YubiKey with PIV/OpenPGP, or an offline machine that never connects to a network) and used only on an offline signing machine; CI never holds them. Encrypted backups as in §13.
+**Superseded for the Sparkle key and the code-signing certificate (owner, 2026-12-16):** both live in the login Keychain of the owner's Mac (certificate "Mica Release", valid to 2056; Sparkle key under the account `mica`, so always pass `--account mica`), with encrypted backups made by `scripts/backup-keys.sh` and kept off the Mac. CI still never holds them. The rules keys are not created yet. Original text: **Signing keys live on an offline hardware token** (security review 2026-12-06): the Sparkle EdDSA key, both rules keys and the code-signing identity are generated on and kept on a hardware token (e.g. a YubiKey with PIV/OpenPGP, or an offline machine that never connects to a network) and used only on an offline signing machine; CI never holds them. Encrypted backups as in §13.
 
 **Sparkle EdDSA rotation procedure** (Sparkle 2 supports this because an update signed with the *current* key may carry a *new* `SUPublicEDKey` in its Info.plist):
 1. Generate the new key pair on the hardware token; record the new public key.
