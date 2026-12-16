@@ -5,20 +5,19 @@
 
 use super::*;
 
-/// Where the content starts: cards sit 128 pt from the window edge, as on the approved page
-/// (the grid adds `PAD` itself).
-pub(crate) const CONTENT_X: f64 = 128.0 - PAD;
-/// Room above pages that have no title row of their own, for the Back pill.
-pub(crate) const TOP_PAD: f64 = 56.0;
+/// Where the content starts: cards sit 136 pt from the window edge, clear of the bar (the
+/// grid adds `PAD` itself).
+pub(crate) const CONTENT_X: f64 = 136.0 - PAD;
 
-const BAR_X: f64 = 16.0;
-const BAR_W: f64 = 92.0;
+const BAR_X: f64 = 12.0;
+const BAR_W: f64 = 104.0;
 const BAR_PAD: f64 = 8.0;
-const ITEM_W: f64 = 76.0;
+const ITEM_W: f64 = BAR_W - 2.0 * BAR_PAD;
 const ITEM_H: f64 = 66.0;
 const RULE_H: f64 = 13.0;
-const BACK_H: f64 = 40.0;
-const BACK_W: f64 = 92.0;
+/// Back docks above the bar: same width and glass, 10 pt gap.
+const BACK_H: f64 = 46.0;
+const BACK_GAP: f64 = 10.0;
 
 /// Name, icon. Order is the bar's order; index 5 sits below the line.
 pub(crate) const DESTS: [(&str, &str); 6] = [
@@ -77,7 +76,7 @@ pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar
     for (i, (name, _)) in DESTS.iter().enumerate() {
         let host = flip(mtm, None, 19.0);
         let icon = flip(mtm, None, 0.0);
-        let label = label(mtm, name, 11.0, false, pal().mute);
+        let label = label(mtm, name, 10.5, false, pal().mute);
         label.setAlignment(NSTextAlignment::Center);
         let hit = text_button(mtm, "", target, sel!(barClicked:));
         hit.setTransparent(true);
@@ -106,10 +105,10 @@ pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar
     let back = text_button(mtm, "", target, sel!(goBack:));
     style_glass(&back, BACK_H / 2.0);
     let arrow = icons::view(mtm, icons::BACK, 18.0, &color(pal().ink).CGColor());
-    arrow.setFrameOrigin(NSPoint::new(10.0, 11.0));
+    arrow.setFrameOrigin(NSPoint::new(22.0, 14.0));
     back.addSubview(&arrow);
     let text = label_ink(mtm, "Back");
-    text.setFrame(rect(34.0, 11.0, 50.0, 18.0));
+    text.setFrame(rect(46.0, 14.0, 50.0, 18.0));
     back.addSubview(&text);
     back.setAccessibilityLabel(Some(ns_string!("Back")));
     back.setToolTip(Some(ns_string!("Back (⌘[)")));
@@ -165,7 +164,7 @@ impl Delegate {
         let b = &v.bar;
         let hidden = self.ivars().bar_hidden.get();
         b.root.setHidden(hidden);
-        let y = ((h - BAR_H) / 2.0).max(TOP_PAD);
+        let y = ((h - BAR_H) / 2.0).max(0.0);
         b.root.setFrame(rect(BAR_X, y, BAR_W, BAR_H));
         let mut iy = BAR_PAD;
         for (i, it) in b.items.iter().enumerate() {
@@ -177,7 +176,7 @@ impl Delegate {
             it.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ITEM_H));
             it.icon
                 .setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0, 23.0, 23.0));
-            it.label.setFrame(rect(-8.0, 40.0, ITEM_W + 16.0, 16.0));
+            it.label.setFrame(rect(0.0, 40.0, ITEM_W, 16.0));
             it.hit.setFrame(rect(0.0, 0.0, ITEM_W, ITEM_H));
             it.badge
                 .setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0, 18.0, 18.0));
@@ -185,7 +184,13 @@ impl Delegate {
         }
         let route = self.ivars().route.borrow().clone();
         b.back.setHidden(!route.wants_back());
-        b.back.setFrame(rect(128.0, 16.0, BACK_W, BACK_H));
+        // Above the bar when there is room, else beside its top.
+        let room = y - BACK_GAP - BACK_H;
+        b.back.setFrame(if room >= 6.0 {
+            rect(BAR_X, room, BAR_W, BACK_H)
+        } else {
+            rect(BAR_X + BAR_W + 8.0, 10.0, BAR_W, BACK_H)
+        });
         let _ = w;
     }
 
@@ -214,7 +219,7 @@ impl Delegate {
                 23.0,
                 &color(fg).CGColor(),
             ));
-            it.label.setFont(Some(&font(11.0, sel)));
+            it.label.setFont(Some(&font(10.5, sel)));
             it.label.setTextColor(Some(&color(fg)));
             it.hit.setAccessibilitySelected(sel);
             let count = (DESTS[i].0 == "Subscriptions" && new > 0).then_some(new);

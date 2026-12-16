@@ -1,5 +1,5 @@
-//! History as the prototype draws it: videos grouped under day headings, with a 320 pt
-//! side panel to search, pause and clear (DESIGN.md §4 layout, plan §4 `HistoryVC`).
+//! History: videos grouped under day headings. Search, Pause and Clear sit in the tabs row
+//! of Library (`pages::layout_page_head`).
 
 use mica_store::HistoryRow;
 use objc2::rc::Retained;
@@ -9,15 +9,12 @@ use objc2_foundation::{NSDate, NSDateFormatter, NSString, NSTimeZone};
 
 use crate::state;
 use crate::theme::*;
-use crate::ui::{Delegate, FlipView, flip, label, pill_button, rect, wrapping};
-
-const PANEL_W: f64 = 320.0;
+use crate::ui::{Delegate, FlipView, flip, label, pill_button, rect};
 
 pub(crate) struct HistoryViews {
     doc: Retained<FlipView>,
     /// Day headings and rows, in order; `true` marks a heading.
     list: Vec<(bool, Retained<NSView>)>,
-    panel: Vec<Retained<NSView>>,
 }
 
 /// Days since 1970 in local time, for grouping.
@@ -87,65 +84,68 @@ impl Delegate {
             list.push((false, crate::ui::retained_view(&row)));
         }
         let paused = state::get::<mica_core::settings::HistoryPaused>();
-        let title = label(mtm, "History", 24.0, true, pal().ink);
         let search = NSSearchField::new(mtm);
-        search.setPlaceholderString(Some(&NSString::from_str("Search watch history")));
+        search.setPlaceholderString(Some(&NSString::from_str("Search history")));
         search.setAccessibilityLabel(Some(&NSString::from_str("Search watch history")));
         // SAFETY: the delegate outlives the field; `historySearch:` is one of its methods.
         unsafe {
             search.setTarget(t);
             search.setAction(Some(sel!(historySearch:)));
         }
+        search.setIdentifier(Some(&NSString::from_str("hctl-search")));
         let pause = pill_button(
             mtm,
-            if paused {
-                "Turn history on"
-            } else {
-                "Pause history"
-            },
+            if paused { "Turn on" } else { "Pause" },
             t,
             sel!(toggleHistoryPause:),
             false,
         );
-        let clear = pill_button(
-            mtm,
-            "Clear all watch history",
-            t,
-            sel!(clearHistory:),
-            false,
-        );
-        let note = wrapping(
-            mtm,
-            if paused {
-                "History is paused: videos you open are not saved."
-            } else if rows.is_empty() {
-                "Videos you open appear here."
-            } else {
-                "History stays on this Mac."
-            },
-            13.0,
-            false,
-            pal().mute,
-            0,
-        );
-        let panel: Vec<Retained<NSView>> = vec![
-            crate::ui::retained_view(&title),
-            crate::ui::retained_view(&search),
-            crate::ui::retained_view(&pause),
-            crate::ui::retained_view(&clear),
-            crate::ui::retained_view(&note),
-        ];
-        for (_, v) in &list {
-            doc.addSubview(v);
+        pause.setAccessibilityLabel(Some(&NSString::from_str(if paused {
+            "Turn history on"
+        } else {
+            "Pause history"
+        })));
+        pause.setIdentifier(Some(&NSString::from_str("hctl-pause")));
+        let clear = pill_button(mtm, "Clear", t, sel!(clearHistory:), false);
+        clear.setAccessibilityLabel(Some(&NSString::from_str("Clear all watch history")));
+        clear.setIdentifier(Some(&NSString::from_str("hctl-clear")));
+        // The controls sit in the tabs row of the Library head.
+        let head = self.views().head.clone();
+        for id in ["hctl-search", "hctl-pause", "hctl-clear"] {
+            if let Some(old) = head
+                .subviews()
+                .iter()
+                .find(|v| v.identifier().is_some_and(|i| i.to_string() == id))
+            {
+                old.removeFromSuperview();
+            }
         }
-        for v in &panel {
+        for v in [&*search as &NSView, &pause, &clear] {
+            head.addSubview(v);
+        }
+        self.layout_page_head(head.frame().size.width);
+        if rows.is_empty() {
+            let v = self.views();
+            v.watch_scroll.setHidden(true);
+            v.scroll.setHidden(true);
+            self.show_status(
+                if paused {
+                    "History is paused: videos you open are not saved."
+                } else {
+                    "Nothing here yet. Videos you open appear in History."
+                },
+                false,
+            );
+            return;
+        }
+        for (_, v) in &list {
             doc.addSubview(v);
         }
         let v = self.views();
         v.scroll.setHidden(true);
         v.watch_scroll.setDocumentView(Some(&doc));
         v.watch_scroll.setHidden(false);
-        *self.ivars().history.borrow_mut() = Some(HistoryViews { doc, list, panel });
+        *self.ivars().history.borrow_mut() = Some(HistoryViews { doc, list });
         self.layout_history();
         self.show_status("", false);
     }
@@ -154,35 +154,8 @@ impl Delegate {
         let guard = self.ivars().history.borrow();
         let Some(h) = guard.as_ref() else { return };
         let width = self.views().watch_scroll.contentSize().width;
-        let two = width >= 900.0;
-        let list_w = if two {
-            width - 3.0 * PAD - PANEL_W
-        } else {
-            width - 2.0 * PAD
-        };
-        let (px, mut py) = if two {
-            (width - PAD - PANEL_W, 24.0)
-        } else {
-            (PAD, 24.0)
-        };
-        let pw = if two { PANEL_W } else { list_w };
-        for (i, v) in h.panel.iter().enumerate() {
-            let hgt = match i {
-                0 => 32.0,
-                1 => 28.0,
-                2 | 3 => 36.0,
-                _ => crate::ui::text_height(v, pw).max(18.0),
-            };
-            let w = if matches!(i, 2 | 3) {
-                v.downcast_ref::<NSButton>()
-                    .map_or(pw, |b| b.attributedTitle().size().width.ceil() + 32.0)
-            } else {
-                pw
-            };
-            v.setFrame(rect(px, py, w, hgt));
-            py += hgt + 12.0;
-        }
-        let mut y = if two { 24.0 } else { py + 16.0 };
+        let list_w = width - 2.0 * PAD;
+        let mut y = 12.0;
         for (is_head, v) in &h.list {
             if *is_head {
                 y += 8.0;
@@ -194,7 +167,7 @@ impl Delegate {
                 y += hgt + 12.0;
             }
         }
-        h.doc.setFrame(rect(0.0, 0.0, width, y.max(py) + 40.0));
+        h.doc.setFrame(rect(0.0, 0.0, width, y + 40.0));
     }
 }
 
