@@ -253,6 +253,10 @@ Owner, 2026-12-16 evening, from using the beta:
 
 Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The technical plan limits it to downloaded files, because an AVPlayer audio mix does not work on HLS. A spike checks other routes first. Off by default, costs nothing until used, with a limiter so it does not distort. Never cut: memory limits, privacy, no known crash, working updates.
 
+### Full screen, 16 December
+
+The owner found the search bar covered, small pictures blank and Up next gone in full screen; fixed the same night. Every build is tried in both sizes from now on (`full` and `window` in MICA_TEST_STEPS). Still to fix, from reading the code: moving a video that is in its own full screen to the corner leaves it stuck; Cmd-K and / open behind it; faded controls still take clicks and the pointer stays; the menu item uses the key window; 1080 limit stays after full screen; Up next touches the top edge. Real full screen has to be tried on a Mac whose screen is free.
+
 ### Review 1, 16 December: using Mica like YouTube
 
 Before 1.0, in this order. Tonight: volume, mute and speed carry over; keys of the small player stay out of browsing; unavailable videos; description opens, with links and timestamps; results pages can be searched again; pasted YouTube links open; more results load on scrolling; no blank page while a video loads; slow navigation. Next: removing single videos from Watch later and History, playlists, right-click menus, comment replies and sorting, share and save, live streams, Up next in narrow windows. Then: retry of failed pictures and after the internet returns, and messages that name features Mica does not have (downloads while offline, age-restricted "in 1.1").
