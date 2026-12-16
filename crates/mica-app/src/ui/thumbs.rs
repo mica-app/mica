@@ -2,10 +2,16 @@
 
 use super::motion;
 use super::*;
+use objc2_quartz_core::{CABasicAnimation, CAMediaTiming, CATransition, kCATransitionFade};
 
 /// The current page's generation, readable from background tasks so a thumbnail for a
 /// page the user has left is dropped before it is decoded (review G-3).
 pub(crate) static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Running picture downloads by key, so one for a card that left can be stopped.
+    static TASKS: RefCell<HashMap<String, tokio::task::AbortHandle>> = RefCell::new(HashMap::new());
+}
 
 impl Delegate {
     /// Free every decoded image: the screen they belonged to is gone (plan §9 (5)).
@@ -61,8 +67,13 @@ impl Delegate {
         };
         crate::dearrow::want(&v.id);
         let key = crate::dearrow::thumb_key(&v.id);
-        let img = self.ivars().cache.borrow_mut().get(&key);
+        let small_key = format!("{key}#s");
+        let img = {
+            let mut c = self.ivars().cache.borrow_mut();
+            c.get(&key).or_else(|| c.get(&small_key))
+        };
         set_image(&thumb, img.as_deref());
+        pulse(&thumb, img.is_none());
         if let Some(l) = thumb.layer() {
             l.setCornerRadius(f64::from(crate::state::get::<
                 mica_core::settings::ThumbRadius,
@@ -93,6 +104,14 @@ impl Delegate {
             if !urls.is_empty() {
                 if let Some(u) = crate::dearrow::thumb_url(&v.id) {
                     urls.insert(0, u);
+                }
+                // A card wider than the small picture shows `mqdefault` (about 10 KB) as soon
+                // as it is here and swaps to the larger one when that arrives.
+                let small = (!short && urls.len() > 1 && !urls[0].ends_with("/mqdefault.jpg"))
+                    .then(|| urls.iter().find(|u| u.ends_with("/mqdefault.jpg")).cloned())
+                    .flatten();
+                if let Some(sm) = small {
+                    self.want_small(&thumb, &key, &small_key, sm);
                 }
                 if cell.is_some() {
                     self.image_into_any(&thumb, &key, urls, longest.ceil() as i32);
@@ -230,6 +249,48 @@ impl Delegate {
         drop(gone);
     }
 
+    /// Ask for the small picture of a card whose view waits for the large one.
+    fn want_small(&self, view: &NSView, key: &str, small_key: &str, url: String) {
+        if crate::yt().is_none() {
+            return;
+        }
+        view.setIdentifier(Some(&NSString::from_str(key)));
+        self.ivars()
+            .waiting
+            .borrow_mut()
+            .entry(small_key.to_owned())
+            .or_default()
+            .push(view.retain());
+        self.load_thumb(small_key, vec![url], 320);
+    }
+
+    /// A card went away: stop the downloads nobody is waiting for any more (stopped, not
+    /// just ignored when they finish).
+    pub(crate) fn cancel_picture(&self, key: &str) {
+        let small = format!("{key}#s");
+        for k in [key, small.as_str()] {
+            let wanted = {
+                let mut w = self.ivars().waiting.borrow_mut();
+                if let Some(list) = w.get_mut(k) {
+                    list.retain(|v| {
+                        sup(v).is_some() && v.identifier().is_some_and(|i| i.to_string() == key)
+                    });
+                    !list.is_empty()
+                } else {
+                    false
+                }
+            };
+            if wanted {
+                continue;
+            }
+            self.ivars().waiting.borrow_mut().remove(k);
+            if let Some(h) = TASKS.with(|t| t.borrow_mut().remove(k)) {
+                h.abort();
+                self.ivars().inflight.borrow_mut().remove(k);
+            }
+        }
+    }
+
     /// Fetch and decode one thumbnail with at most 6 in flight, trying `urls` in order
     /// until one fetches and decodes; a page the user has left is dropped before its
     /// bytes are decoded (review G-3).
@@ -241,8 +302,22 @@ impl Delegate {
         let (id, generation) = (id.to_owned(), self.ivars().generation.get());
         let current = move || GENERATION.load(Ordering::Acquire) == generation;
         let key = id.clone();
-        crate::runtime().spawn(async move {
+        let task_key = id.clone();
+        let handle = crate::runtime().spawn(async move {
             let img = async {
+                // Saved pictures first, with no wait for a download slot: slow downloads
+                // for other cards must not hold them up.
+                for u in urls
+                    .iter()
+                    .filter(|u| !u.starts_with("https://dearrow-thumb"))
+                {
+                    if let Some(b) = disk_get(u).await
+                        && current()
+                        && let Some(img) = decode_task(b, max_px, key.clone()).await
+                    {
+                        return Some(img);
+                    }
+                }
                 let _permit = crate::thumb_permits().acquire().await.ok()?;
                 if !current() {
                     return None;
@@ -258,38 +333,28 @@ impl Delegate {
                                 .ok()
                                 .filter(|b| !b.is_empty() && current());
                         }
-                        let r = yt.yt.get_image(&url).await;
-                        r.inspect_err(|e| eprintln!("mica: thumbnail: {}", data::err_kind(e)))
-                            .ok()
-                            .filter(|_| current())
-                    },
-                    |bytes| {
-                        let key = key.clone();
-                        async move {
-                            match tokio::task::spawn_blocking(move || {
-                                let bake = hero::bake_for(&key);
-                                images::decode_with(
-                                    &bytes,
-                                    max_px,
-                                    bake.as_ref().map(|b| b as images::Bake),
-                                )
-                            })
-                            .await
-                            {
-                                Ok(img) => img,
-                                Err(_) => {
-                                    eprintln!("mica: thumbnail: decode panicked");
-                                    None
-                                }
-                            }
+                        if let Some(b) = disk_get(&url).await {
+                            return current().then_some(b);
                         }
+                        slow_pictures(None).await;
+                        let r = yt.yt.get_image(&url).await;
+                        let bytes = r
+                            .inspect_err(|e| eprintln!("mica: thumbnail: {}", data::err_kind(e)))
+                            .ok();
+                        if let Some(b) = &bytes {
+                            slow_pictures(Some(b.len())).await;
+                            disk_put(url, b.clone());
+                        }
+                        bytes.filter(|_| current())
                     },
+                    |bytes| decode_task(bytes, max_px, key.clone()),
                 )
                 .await
             }
             .await;
             crate::on_main(move |d| d.on_thumb(generation, id, img));
         });
+        TASKS.with(|t| t.borrow_mut().insert(task_key, handle.abort_handle()));
     }
 
     /// DeArrow branding arrived for `ids`: redo the visible cards that show them.
@@ -314,12 +379,21 @@ impl Delegate {
     }
 
     fn on_thumb(&self, generation: u64, id: String, img: Option<Surface>) {
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        if std::env::var_os("MICA_TEST_PICLOG").is_some() {
+            println!(
+                "PIC arrived {id} img={} gen_ok={}",
+                img.is_some(),
+                generation == self.ivars().generation.get()
+            );
+        }
         if generation != self.ivars().generation.get() {
             if let Some(img) = img {
                 img.purge();
             }
             return;
         }
+        TASKS.with(|t| t.borrow_mut().remove(&id));
         let settled = {
             let mut f = self.ivars().inflight.borrow_mut();
             f.remove(&id);
@@ -347,15 +421,25 @@ impl Delegate {
                     .put(id.clone(), img.clone(), cost),
             );
         }
+        let (base, is_small) = match id.strip_suffix("#s") {
+            Some(b) => (b.to_owned(), true),
+            None => (id.clone(), false),
+        };
         for v in waiting.into_iter().flatten() {
-            if v.identifier().is_some_and(|k| k.to_string() == id) {
+            if v.identifier().is_some_and(|k| k.to_string() == base)
+                && (!is_small || !has_picture(&v))
+            {
                 set_image(&v, Some(&img));
             }
+        }
+        if !is_small {
+            // The small picture is no longer needed once the large one is here.
+            drop(self.ivars().cache.borrow_mut().remove(&format!("{id}#s")));
         }
         let grid = &self.views().grid;
         let items = self.ivars().items.borrow();
         for (i, v) in items.iter().enumerate() {
-            if crate::dearrow::thumb_key(&v.id) != id {
+            if crate::dearrow::thumb_key(&v.id) != base {
                 continue;
             }
             let ci = self.collection_index(i);
@@ -363,6 +447,7 @@ impl Delegate {
             if let Some(t) = grid
                 .itemAtIndexPath(&path)
                 .and_then(|item| thumb(&item.view()))
+                && (!is_small || !has_picture(&t))
             {
                 set_image(&t, Some(&img));
             }
@@ -503,7 +588,18 @@ pub(crate) fn thumb(card: &NSView) -> Option<Retained<NSView>> {
 pub(crate) fn set_image(view: &NSView, img: Option<&Surface>) {
     if let Some(l) = view.layer() {
         // SAFETY: an IOSurface is a valid `contents` object for CALayer.
+        let had = unsafe { l.contents() }.is_some();
+        if had && img.is_some() && !crate::startup::reduce_motion() {
+            // A larger picture replacing a smaller one fades in over 260 ms.
+            let t = CATransition::animation();
+            // SAFETY: framework constant, only read.
+            t.setType(unsafe { kCATransitionFade });
+            t.setDuration(motion::CHANGE_SECS);
+            l.addAnimation_forKey(&t, Some(&NSString::from_str("swap")));
+        }
+        // SAFETY: an IOSurface is a valid `contents` object for CALayer.
         unsafe { l.setContents(img.map(Surface::as_contents)) };
+        l.removeAnimationForKey(&NSString::from_str("pulse"));
         if l.name().is_some_and(|n| n.to_string() == FADE_IN_LAYER) {
             // A picture appears only when fully decoded, fading in over 280 ms.
             l.removeAllAnimations();
@@ -517,6 +613,103 @@ pub(crate) fn set_image(view: &NSView, img: Option<&Surface>) {
             }
         }
     }
+}
+
+fn sup(v: &NSView) -> Option<Retained<NSView>> {
+    // SAFETY: main thread; the superview is read at once.
+    unsafe { v.superview() }
+}
+
+/// Whether a picture view already shows a picture.
+fn has_picture(v: &NSView) -> bool {
+    // SAFETY: main thread; only checks that contents are set.
+    v.layer().is_some_and(|l| unsafe { l.contents() }.is_some())
+}
+
+/// A picture that is missing pulses softly by opacity (still under Reduce Motion), so the
+/// card reads as loading, not broken.
+pub(crate) fn pulse(view: &NSView, on: bool) {
+    let Some(l) = view.layer() else { return };
+    let key = NSString::from_str("pulse");
+    if !on || crate::startup::reduce_motion() {
+        l.removeAnimationForKey(&key);
+        return;
+    }
+    let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
+    // SAFETY: plain numbers for a numeric key path.
+    unsafe {
+        a.setFromValue(Some(&NSNumber::new_f64(1.0)));
+        a.setToValue(Some(&NSNumber::new_f64(0.6)));
+    }
+    a.setDuration(0.9);
+    a.setAutoreverses(true);
+    a.setRepeatCount(f32::INFINITY);
+    l.addAnimation_forKey(&a, Some(&key));
+}
+
+async fn decode_task(bytes: Vec<u8>, max_px: i32, key: String) -> Option<Surface> {
+    match tokio::task::spawn_blocking(move || {
+        let bake = hero::bake_for(&key);
+        images::decode_with(&bytes, max_px, bake.as_ref().map(|b| b as images::Bake))
+    })
+    .await
+    {
+        Ok(img) => img,
+        Err(_) => {
+            eprintln!("mica: thumbnail: decode panicked");
+            None
+        }
+    }
+}
+
+async fn disk_get(url: &str) -> Option<Vec<u8>> {
+    let url = url.to_owned();
+    let r = tokio::task::spawn_blocking({
+        let url = url.clone();
+        move || crate::picstore::store()?.get(&url)
+    })
+    .await
+    .ok()
+    .flatten();
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    if std::env::var_os("MICA_TEST_PICLOG").is_some() {
+        println!(
+            "PIC disk {} {url}",
+            if r.is_some() { "hit" } else { "miss" }
+        );
+    }
+    r
+}
+
+/// Keep a downloaded picture for next time, if remembering is allowed.
+fn disk_put(url: String, bytes: Vec<u8>) {
+    let allowed = crate::state::may_remember();
+    if !allowed {
+        return;
+    }
+    drop(tokio::task::spawn_blocking(move || {
+        if let Some(s) = crate::picstore::store() {
+            s.put(&url, &bytes, true);
+        }
+    }));
+}
+
+/// Test builds: `MICA_TEST_SLOW_PICS_MS=n` delays every picture request by n ms and
+/// `MICA_TEST_SLOW_PICS_BPS=n` limits the download rate to n bytes a second.
+async fn slow_pictures(downloaded: Option<usize>) {
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    {
+        let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+        let ms = match downloaded {
+            None => var("MICA_TEST_SLOW_PICS_MS"),
+            Some(n) => var("MICA_TEST_SLOW_PICS_BPS").map(|bps| n as u64 * 1000 / bps.max(1)),
+        };
+        if let Some(ms) = ms {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
+    }
+    #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+    let _ = downloaded;
 }
 
 /// Layer name that makes [`set_image`] fade a picture in.

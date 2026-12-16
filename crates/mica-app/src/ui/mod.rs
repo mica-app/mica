@@ -613,6 +613,7 @@ define_class!(
         fn clear_history(&self, _s: Option<&AnyObject>) {
             guard(|| {
                 if crate::pages::confirm_clear_history(self.mtm()) {
+                    crate::picstore::clear();
                     state::with_store(
                         |s| s.delete_history(None),
                         |d, r| {

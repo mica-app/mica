@@ -25,6 +25,7 @@ mod mousemon;
 mod pages;
 mod palette;
 mod palette_logic;
+mod picstore;
 mod playback;
 mod player;
 mod playicons;

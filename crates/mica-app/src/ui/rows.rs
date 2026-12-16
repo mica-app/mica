@@ -687,8 +687,12 @@ impl Rows {
                 if let Some(v) = r.assigned.remove(&i) {
                     v.removeFromSuperview();
                     if let Some(t) = thumb(&v) {
+                        let key = t.identifier().map(|k| k.to_string());
                         set_image(&t, None);
                         t.setIdentifier(None);
+                        if let Some(k) = key {
+                            crate::with_app(|d| d.cancel_picture(&k));
+                        }
                     }
                     r.free.push(v);
                 }
@@ -1043,7 +1047,10 @@ fn release_row(r: &mut Row) {
             set_image(&t, None);
             t.setIdentifier(None);
             if let Some(k) = key {
-                crate::with_app(|d| d.drop_picture(&k));
+                crate::with_app(|d| {
+                    d.cancel_picture(&k);
+                    d.drop_picture(&k);
+                });
             }
         }
     }

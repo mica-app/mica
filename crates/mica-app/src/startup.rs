@@ -48,6 +48,11 @@ fn data_dir(args: &[String]) -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library/Application Support/Mica"))
 }
 
+/// The data folder (the throwaway one with `--data-dir`).
+pub fn data_folder() -> Option<PathBuf> {
+    data_dir(&std::env::args().collect::<Vec<_>>())
+}
+
 /// The app's database, opened on first use; `None` (logged once) if it cannot be opened,
 /// in which case settings stay in memory for this run.
 pub fn store() -> Option<&'static Arc<Store>> {

@@ -1012,6 +1012,7 @@ impl Controller {
                     "Everything you have watched is deleted from this Mac. This cannot be undone.",
                 ) {
                     crate::state::write(|s| s.delete_history(None));
+                    crate::picstore::clear();
                 }
             }
             "clear_searches" => {
@@ -1032,6 +1033,7 @@ impl Controller {
                     return;
                 }
                 crate::state::write(|s| s.clear_http_cache());
+                crate::picstore::clear();
                 // The write runs on the store's thread; show the size once it has had a moment.
                 unsafe {
                     self.performSelector_withObject_afterDelay(sel!(refreshCache:), None, 0.4)
