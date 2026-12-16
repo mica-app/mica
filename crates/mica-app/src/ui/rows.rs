@@ -655,6 +655,7 @@ impl Rows {
     /// Create the cards that should be visible and recycle those that should not.
     /// Returns true when `budget` stopped it before every wanted card was built.
     fn refresh_row(st: &Rc<RefCell<State>>, id: &str, fade: bool, budget: usize) -> bool {
+        crate::preview::leave();
         let mut need_more = None;
         let mut left = false;
         {
@@ -758,6 +759,7 @@ impl Rows {
     /// below, and take them back from the rest (cards to the pool, pictures emptied). The
     /// next row is built two cards per frame so it is ready before it is needed.
     fn update_active(st: &Rc<RefCell<State>>) {
+        crate::preview::leave();
         let mut work: Vec<(String, bool)> = Vec::new();
         {
             let Ok(mut s) = st.try_borrow_mut() else {
@@ -862,23 +864,12 @@ impl Rows {
             None
         });
         match card {
-            Some(c) if sup(&btn).as_deref() != Some(&*c) => {
-                btn.removeFromSuperview();
-                let w = c.frame().size.width;
-                btn.sizeToFit();
-                let bw = btn.frame().size.width.max(96.0);
-                btn.setFrame(rect(w - bw - 10.0, 10.0, bw, 32.0));
-                btn.setToolTip(Some(&NSString::from_str("Save to Watch later")));
-                c.addSubview(&btn);
-                if let Some(l) = btn.layer() {
-                    l.setOpacity(1.0);
-                    if !crate::startup::reduce_motion() {
-                        motion::animate(&l, "opacity", 0.0, 1.0, motion::POINT_SECS);
-                    }
-                }
-            }
+            Some(c) if sup(&btn).as_deref() != Some(&*c) => hover_card(&btn, &c),
             Some(_) => {}
-            None => btn.removeFromSuperview(),
+            None => {
+                btn.removeFromSuperview();
+                crate::preview::leave();
+            }
         }
     }
 
@@ -995,6 +986,31 @@ impl Rows {
         }
     }
 
+    /// Hover a card as if the pointer rested on it (test hooks).
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    pub(crate) fn test_hover(&self, row: &str, idx: usize) {
+        let (btn, card) = {
+            let mut s = self.st.borrow_mut();
+            if s.hover.is_none()
+                && let Some(t) = s.target.clone()
+            {
+                let t: &AnyObject = &t;
+                let b = pill_button(self.mtm, "Watch later", Some(t), sel!(watchLater:), false);
+                b.setWantsLayer(true);
+                s.hover = Some(b);
+            }
+            let card = s
+                .rows
+                .iter()
+                .find(|r| r.sec.id == row)
+                .and_then(|r| r.assigned.get(&idx).cloned());
+            (s.hover.clone(), card)
+        };
+        if let (Some(b), Some(c)) = (btn, card) {
+            hover_card(&b, &c);
+        }
+    }
+
     /// Send a key code as if pressed (test hooks).
     #[cfg(any(debug_assertions, feature = "test-hooks"))]
     pub(crate) fn press(&self, code: u16) -> bool {
@@ -1017,6 +1033,32 @@ impl Rows {
 fn sup(v: &NSView) -> Option<Retained<NSView>> {
     // SAFETY: main thread; the superview is read at once.
     unsafe { v.superview() }
+}
+
+/// Put the Watch later button on a card and start its stills.
+fn hover_card(btn: &NSButton, c: &NSView) {
+    btn.removeFromSuperview();
+    let w = c.frame().size.width;
+    btn.sizeToFit();
+    let bw = btn.frame().size.width.max(96.0);
+    btn.setFrame(rect(w - bw - 10.0, 10.0, bw, 32.0));
+    btn.setToolTip(Some(&NSString::from_str("Save to Watch later")));
+    c.addSubview(btn);
+    // The card's three stills flick over its picture once the pointer rests.
+    crate::preview::leave();
+    if let (Some(t), Some(id)) = (
+        thumb(c),
+        c.identifier()
+            .and_then(|i| i.to_string().split_once('\t').map(|x| x.1.to_owned())),
+    ) {
+        crate::preview::rest_on(&t, &id);
+    }
+    if let Some(l) = btn.layer() {
+        l.setOpacity(1.0);
+        if !crate::startup::reduce_motion() {
+            motion::animate(&l, "opacity", 0.0, 1.0, motion::POINT_SECS);
+        }
+    }
 }
 
 /// Scroll a row sideways to `x` with the motion curve (a cut under Reduce Motion).

@@ -148,6 +148,7 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
     let swapped = std::cell::Cell::new(false);
     let probed = std::cell::Cell::new(0u8);
     let keyed = std::cell::Cell::new(false);
+    let hovered = std::cell::Cell::new(false);
     let live3 = live.clone();
     let live2 = live.clone();
     let tick = {
@@ -155,6 +156,9 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
         block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
             guard(|| {
                 let el = t0.elapsed().as_secs_f64();
+                if el > 6.0 && !hovered.replace(true) {
+                    live3.test_hover("new", 1);
+                }
                 if el > 8.0 && probed.get() == 0 {
                     probed.set(1);
                     probe(&live3, "top");
