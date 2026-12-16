@@ -76,6 +76,7 @@ Asked for by the owner on 2026-12-16: lock chosen features, or the whole app, as
 
 ### Motion
 - Only `opacity` and `transform` animate, on Core Animation's own thread. No animated blur, shadow, mask, gradient or layout.
+- A change within a page touches only what changes (owner, 2026-12-16: picking a length flashed the whole page). Cards that stay keep their view and picture and slide, new ones fade in, nothing else is laid out or reloaded, and quick clicks retarget instead of queueing. This holds for lengths, Library tabs, channel filters, Watch later and settings.
 - The background never changes with the video, so there is nothing to cross-fade and nothing to band.
 - A picture fades in over 120 ms only after it is fully decoded, so nothing pops or shows half-drawn.
 - No decode, SQLite, JSON or layout of hidden views on the main thread. Reduce Motion replaces every slide with a cut, and a test checks it. The launch animation keeps its setting; content loads underneath it and start time is measured to content ready.
