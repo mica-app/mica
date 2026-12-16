@@ -436,6 +436,10 @@ impl Delegate {
 
     /// Search: videos and channels from one request.
     pub(crate) fn load_search(&self, q: String) {
+        if q.trim().is_empty() {
+            self.show_status("Type to search YouTube.", false);
+            return;
+        }
         let generation = self.ivars().generation.get();
         self.fill_head_for(&Route::Search(q.clone()));
         self.show_status("Loading videos…", false);
@@ -443,6 +447,7 @@ impl Delegate {
             let r = crate::data::search(&q).await;
             crate::on_main(move |d| match r {
                 Ok(f) => {
+                    crate::ui::set_paging(generation, true, f.continuation.clone());
                     d.set_search_channels(generation, f.channels);
                     d.on_videos(generation, Ok(f.videos));
                 }

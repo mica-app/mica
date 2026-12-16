@@ -180,7 +180,7 @@ impl Delegate {
     pub(super) fn open_bar(&self, i: usize) {
         match DESTS[i].0 {
             "Home" => self.navigate(Route::Home),
-            "Search" => crate::palette::toggle(self.mtm()),
+            "Search" => self.open_search(),
             "Settings" => crate::settings::show(self.mtm(), None, None),
             "Library" => self.go_named(self.library_tab()),
             name => self.go_named(name),

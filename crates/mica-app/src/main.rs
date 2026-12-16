@@ -199,6 +199,11 @@ fn with_app(f: impl FnOnce(&ui::Delegate)) {
     })
 }
 
+/// Like `with_app`, returning what `f` gives (`None` off the main thread or before launch).
+fn with_app_ref<R>(f: impl FnOnce(&ui::Delegate) -> R) -> Option<R> {
+    APP.with(|a| a.get().map(|d| f(d)))
+}
+
 /// Hand freed malloc pages back to the system after a burst of work, at most once per
 /// 2 s and off the main thread (plan §9 (d), review G-3).
 fn release_free_memory_soon() {

@@ -89,10 +89,31 @@ impl Section {
 fn shown(s: &SettingSpec) -> bool {
     // The old sidebar and top bar are gone, and Home has rows instead of chips: their
     // rows do nothing in the new frame (the stored values stay).
-    let gone = ["sidebar", "toolbar", "chips_bar", "narrow_sidebar"];
+    let gone = [
+        "sidebar",
+        "toolbar",
+        "chips_bar",
+        "narrow_sidebar",
+        "background",
+    ];
+    // The Look card sets the surface, colour, picture and strength, and the surface sets
+    // light or dark; the old theme, accent and layout presets are not read by the Stone
+    // look; Home's rows have their own list; these three did nothing.
+    let replaced = [
+        "theme",
+        "accent",
+        "appearance",
+        "layout_preset",
+        "videos_per_row",
+        "home_topics",
+        "home_continue",
+        "show_progress",
+        "transparency",
+    ];
     s.availability == Availability::Now
         && s.control != Control::Themes
         && !gone.iter().any(|g| s.id.starts_with(g))
+        && !replaced.contains(&s.id)
 }
 
 enum View {
@@ -198,7 +219,9 @@ define_class!(
                     return false;
                 }
                 let first = self.ivars().matches.borrow().first().copied();
-                if let (View::Search(_), Some(s)) = (&*self.ivars().view.borrow(), first) {
+                // (the borrow must end before `open` writes the view: it panicked on Enter)
+                let searching = matches!(&*self.ivars().view.borrow(), View::Search(_));
+                if let (true, Some(s)) = (searching, first) {
                     self.open(s.pane, Some(s.id));
                 }
                 true
@@ -413,6 +436,16 @@ pub(crate) fn layout(x: f64, w: f64, h: f64) {
         return;
     };
     c.layout(x, w, h);
+}
+
+/// Put the cursor in the page's search field (hidden-window tests).
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+pub(crate) fn focus_search_field(w: &NSWindow) {
+    if let Some(c) = CURRENT.with(|c| c.borrow().clone())
+        && let Some(f) = c.ivars().field.get()
+    {
+        w.makeFirstResponder(Some(f));
+    }
 }
 
 /// Opens at a section or search from `MICA_TEST_SETTINGS=section` for hidden screenshot runs.
@@ -675,7 +708,9 @@ impl Controller {
             b.field.setStringValue(ns_string!(""));
             b.set_clear_visible(false);
         }
-        if let View::Search(_) = &*self.ivars().view.borrow() {
+        // (the borrow ends before the write: holding it across it panicked on Enter)
+        let searching = matches!(&*self.ivars().view.borrow(), View::Search(_));
+        if searching {
             let back = self.ivars().last.get();
             *self.ivars().view.borrow_mut() = View::Section(back);
         }

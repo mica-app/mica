@@ -34,6 +34,7 @@ pub(crate) mod motion;
 pub(crate) mod restyle;
 pub(crate) mod rows;
 pub(crate) mod searchbar;
+pub(crate) mod searchdrop;
 mod shelf;
 mod skeleton;
 mod thumbs;
@@ -49,6 +50,30 @@ pub(crate) fn content_x() -> f64 {
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
+
+struct Paging {
+    generation: u64,
+    /// A search (else a topic page) continues with this token.
+    search: bool,
+    token: Option<String>,
+    busy: bool,
+}
+
+thread_local! {
+    static PAGING: RefCell<Option<Paging>> = const { RefCell::new(None) };
+}
+
+/// Remember where the list on screen continues (`None` when it has no next page).
+pub(crate) fn set_paging(generation: u64, search: bool, token: Option<String>) {
+    PAGING.with_borrow_mut(|p| {
+        *p = token.map(|t| Paging {
+            generation,
+            search,
+            token: Some(t),
+            busy: false,
+        })
+    });
+}
 
 const CARD_ID: &str = "card";
 const SHELF_ID: &str = "shorts-shelf";
@@ -265,6 +290,9 @@ define_class!(
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 {
                     crate::settings::test_open(self.mtm());
+                    if let Ok(spec) = std::env::var("MICA_TEST_SEARCH") {
+                        searchdrop::test_script(spec);
+                    }
                     crate::palette::test_open(self.mtm());
                     crate::customize::test_open(self.mtm());
                 }
@@ -362,6 +390,7 @@ define_class!(
                     let at = self.unfiltered_index(i).unwrap_or(i);
                     self.configure(&item.view(), &video, at);
                 }
+                self.more_page(i);
                 self.more_home(i);
                 item
             })
@@ -411,11 +440,6 @@ define_class!(
                 c.set(!c.get());
                 self.relayout();
             })
-        }
-
-        #[unsafe(method(homeSearch:))]
-        fn home_search(&self, _s: Option<&AnyObject>) {
-            guard(|| crate::palette::toggle(self.mtm()))
         }
 
         #[unsafe(method(homeLength:))]
@@ -508,19 +532,15 @@ define_class!(
             guard(|| self.go(1))
         }
 
-        /// Search is the ⌘K bar.
+        /// / and ⌘F: the cursor goes into the page's search bar.
         #[unsafe(method(focusSearch:))]
         fn focus_search(&self, _s: Option<&AnyObject>) {
-            guard(|| {
-                if !self.filter_focus() {
-                    crate::palette::toggle(self.mtm())
-                }
-            })
+            guard(|| self.open_search())
         }
 
         #[unsafe(method(searchClear:))]
         fn search_clear(&self, _s: Option<&AnyObject>) {
-            guard(|| self.filter_clear())
+            guard(|| searchdrop::clear(self))
         }
 
         #[unsafe(method(openWatchTarget:))]
@@ -1452,6 +1472,9 @@ impl Delegate {
         if !self.may_open(&route) {
             return;
         }
+        // A page opened while the launch animation still runs ends it, so the page is
+        // never drawn under it.
+        crate::launch::dismiss();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         let t0 = std::time::Instant::now();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -1657,7 +1680,19 @@ impl Delegate {
         }
         let topic = data::TOPICS.iter().find(|(n, _)| *n == name).map(|t| t.1);
         if let Some(id) = topic {
-            self.load_grid(async move { data::topic(id).await.map(|f| f.videos) });
+            let generation = self.ivars().generation.get();
+            self.show_status("Loading videos…", false);
+            crate::runtime().spawn(async move {
+                slow_net().await;
+                let r = data::topic(id).await;
+                crate::on_main(move |d| match r {
+                    Ok(f) => {
+                        set_paging(generation, false, f.continuation.clone());
+                        d.on_videos(generation, Ok(f.videos));
+                    }
+                    Err(e) => d.on_videos(generation, Err(e)),
+                });
+            });
         } else {
             self.show_status(&format!("{name} arrives later in this build."), false);
         }
@@ -1789,6 +1824,69 @@ impl Delegate {
                 _ => Ok(shorts_filtered(data::interleave(feeds), shorts)),
             }
         });
+    }
+
+    /// A search or topic list loads its next page when the grid nears its end.
+    fn more_page(&self, shown: usize) {
+        if shown + 6 < self.ivars().items.borrow().len() {
+            return;
+        }
+        let generation = self.ivars().generation.get();
+        let job = PAGING.with_borrow_mut(|p| {
+            let p = p
+                .as_mut()
+                .filter(|p| p.generation == generation && !p.busy)?;
+            let t = p.token.take()?;
+            p.busy = true;
+            Some((p.search, t))
+        });
+        let Some((search, token)) = job else { return };
+        crate::runtime().spawn(async move {
+            let r = data::more(search, &token).await;
+            crate::on_main(move |d| d.on_page_more(generation, token, r));
+        });
+    }
+
+    fn on_page_more(
+        &self,
+        generation: u64,
+        token: String,
+        r: Result<mica_yt::feed::Feed, YtError>,
+    ) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        match r {
+            Ok(f) => {
+                PAGING.with_borrow_mut(|p| {
+                    if let Some(p) = p.as_mut() {
+                        p.busy = false;
+                        p.token = f.continuation.clone();
+                    }
+                });
+                {
+                    let mut items = self.ivars().items.borrow_mut();
+                    let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
+                    items.extend(f.videos.into_iter().filter(|v| !seen.contains(&v.id)));
+                }
+                self.views().grid.reloadData();
+                #[cfg(any(debug_assertions, feature = "test-hooks"))]
+                eprintln!(
+                    "mica: next page loaded, {} videos now",
+                    self.ivars().items.borrow().len()
+                );
+            }
+            Err(e) => {
+                eprintln!("mica: next page: {}", data::err_kind(&e));
+                // The same page is asked for again the next time the end comes near.
+                PAGING.with_borrow_mut(|p| {
+                    if let Some(p) = p.as_mut() {
+                        p.busy = false;
+                        p.token = Some(token);
+                    }
+                });
+            }
+        }
     }
 
     /// Append the next topic channel to Home when the grid nears its end.
