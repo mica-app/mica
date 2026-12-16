@@ -77,6 +77,9 @@ pub(crate) struct Hero {
     root: Retained<FlipView>,
     fade: Retained<FlipView>,
     pic: Retained<FlipView>,
+    lo: Retained<FlipView>,
+    hi: Retained<FlipView>,
+    shade: [Retained<CAGradientLayer>; 2],
     title: Retained<NSTextField>,
     meta: Retained<NSTextField>,
     track: Retained<FlipView>,
@@ -88,26 +91,82 @@ pub(crate) struct Hero {
     st: Rc<RefCell<State>>,
 }
 
-fn clear_black(c: bool) -> Retained<AnyObject> {
-    let col = if c {
-        NSColor::clearColor()
-    } else {
-        NSColor::blackColor()
-    };
-    let cg: Retained<CGColor> = col.CGColor();
-    // SAFETY: CGColor is toll-free bridged to an object CAGradientLayer accepts.
-    unsafe { Retained::cast_unchecked(cg) }
-}
+// The fade stops of docs/design/ui-build-2.html (the last `.hero .bg` rule and its
+// `::after`), as (position, alpha). Eased, so no step shows as a band.
+const MASK_H: [(f64, f64); 11] = [
+    (0.040, 0.0),
+    (0.082, 0.005),
+    (0.124, 0.034),
+    (0.166, 0.100),
+    (0.208, 0.209),
+    (0.250, 0.354),
+    (0.292, 0.522),
+    (0.334, 0.694),
+    (0.376, 0.848),
+    (0.418, 0.958),
+    (0.460, 1.0),
+];
+const MASK_V: [(f64, f64); 11] = [
+    (0.660, 1.0),
+    (0.694, 0.972),
+    (0.728, 0.896),
+    (0.762, 0.784),
+    (0.796, 0.648),
+    (0.830, 0.500),
+    (0.864, 0.352),
+    (0.898, 0.216),
+    (0.932, 0.104),
+    (0.966, 0.028),
+    (1.000, 0.0),
+];
+const DARK_H: [(f64, f64); 11] = [
+    (0.160, 1.0),
+    (0.218, 0.978),
+    (0.276, 0.916),
+    (0.334, 0.823),
+    (0.392, 0.707),
+    (0.450, 0.574),
+    (0.508, 0.434),
+    (0.566, 0.293),
+    (0.624, 0.164),
+    (0.682, 0.057),
+    (0.740, 0.0),
+];
+const DARK_V: [(f64, f64); 11] = [
+    (0.400, 0.0),
+    (0.454, 0.014),
+    (0.508, 0.066),
+    (0.562, 0.159),
+    (0.616, 0.286),
+    (0.670, 0.435),
+    (0.724, 0.594),
+    (0.778, 0.747),
+    (0.832, 0.877),
+    (0.886, 0.966),
+    (0.940, 1.0),
+];
 
-/// A horizontal or vertical alpha ramp used as a mask: clear until `from`, opaque after
-/// (`fade_in`), or opaque until `from`, clear after.
-fn ramp(vertical: bool, from: f64, fade_in: bool) -> Retained<CAGradientLayer> {
+/// A fixed gradient layer of `rgb` whose alpha follows `stops` (alpha before the first
+/// stop is the first value, after the last the last value).
+fn gradient(vertical: bool, rgb: u32, stops: &[(f64, f64)]) -> Retained<CAGradientLayer> {
     let g = CAGradientLayer::new();
-    let (a, b) = (clear_black(fade_in), clear_black(!fade_in));
+    let first = stops.first().map_or(0.0, |s| s.1);
+    let last = stops.last().map_or(0.0, |s| s.1);
+    let mut pts = vec![(0.0, first)];
+    pts.extend_from_slice(stops);
+    pts.push((1.0, last));
+    let colors: Vec<Retained<AnyObject>> = pts
+        .iter()
+        .map(|(_, a)| {
+            let cg: Retained<CGColor> = color_a(rgb, *a).CGColor();
+            // SAFETY: CGColor is toll-free bridged to an object CAGradientLayer accepts.
+            unsafe { Retained::cast_unchecked(cg) }
+        })
+        .collect();
     // SAFETY: an array of CGColors, as `colors` requires.
-    unsafe { g.setColors(Some(&NSArray::from_retained_slice(&[a, b]))) };
-    let stops = NSArray::from_retained_slice(&[NSNumber::new_f64(0.0), NSNumber::new_f64(from)]);
-    g.setLocations(Some(&stops));
+    unsafe { g.setColors(Some(&NSArray::from_retained_slice(&colors))) };
+    let at: Vec<Retained<NSNumber>> = pts.iter().map(|(l, _)| NSNumber::new_f64(*l)).collect();
+    g.setLocations(Some(&NSArray::from_retained_slice(&at)));
     if vertical {
         g.setStartPoint(NSPoint::new(0.5, 0.0));
         g.setEndPoint(NSPoint::new(0.5, 1.0));
@@ -157,16 +216,38 @@ impl Hero {
         // carries the left one. Text and buttons are outside both.
         let fade = flip(mtm, None, 0.0);
         fade.setWantsLayer(true);
-        let pic = flip(mtm, Some(pal().soft), 0.0);
+        let pic = flip(mtm, Some(pal().bg), 0.0);
+        // `lo` is the small picture, there at once; `hi` is the sharp one, shown (by
+        // `set_image`, 280 ms fade) only when it is fully decoded.
+        let lo = flip(mtm, Some(pal().soft), 0.0);
+        let hi = flip(mtm, None, 0.0);
+        for v in [&pic, &lo, &hi] {
+            v.setWantsLayer(true);
+        }
+        pic.addSubview(&lo);
+        pic.addSubview(&hi);
         fade.addSubview(&pic);
         root.addSubview(&fade);
-        if let (Some(l), Some(c)) = (pic.layer(), fade.layer()) {
-            // SAFETY: framework constant, only read.
-            l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
+        let shade = [
+            gradient(false, pal().bg, &DARK_H),
+            gradient(true, pal().bg, &DARK_V),
+        ];
+        if let (Some(l), Some(c), Some(ll), Some(hl)) =
+            (pic.layer(), fade.layer(), lo.layer(), hi.layer())
+        {
+            for v in [&ll, &hl] {
+                // SAFETY: framework constant, only read.
+                v.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
+            }
+            hl.setName(Some(&NSString::from_str(FADE_IN_LAYER)));
+            hl.setOpacity(0.0);
             // SAFETY: fresh gradient layers, owned by their layers from here on.
             unsafe {
-                l.setMask(Some(&ramp(false, 0.34, true)));
-                c.setMask(Some(&ramp(true, 0.74, false)));
+                l.setMask(Some(&gradient(false, 0x00_0000, &MASK_H)));
+                c.setMask(Some(&gradient(true, 0x00_0000, &MASK_V)));
+            }
+            for g in &shade {
+                l.addSublayer(g);
             }
         }
         let title = wrapping(mtm, "", 40.0, true, pal().ink, 4);
@@ -184,6 +265,9 @@ impl Hero {
             root,
             fade,
             pic,
+            lo,
+            hi,
+            shade,
             title,
             meta,
             track,
@@ -260,17 +344,21 @@ impl Hero {
             5.0,
         ));
         self.again.setHidden(item.progress.is_none());
-        let key = format!("hq720/{}", item.video.id);
-        if let Some(u) = images::thumb_url_named(&item.video.id, "maxresdefault")
+        // The small picture first (usually cached by the mini below), then the sharp one.
+        let id = item.video.id.clone();
+        set_image(&self.hi, None);
+        let lo_urls =
+            images::card_sources(&id, false, MINI_W * 2.0, item.video.thumbnail.as_deref());
+        let hi_urls: Vec<String> = images::thumb_url_named(&id, "maxresdefault")
             .into_iter()
-            .chain(images::thumb_url_named(&item.video.id, "hq720"))
+            .chain(images::thumb_url_named(&id, "hq720"))
             .chain(item.video.thumbnail.clone())
-            .collect::<Vec<_>>()
-            .into()
-        {
-            let pic = self.pic.clone();
-            crate::with_app(|d| d.image_into_any(&pic, &key, u, 960));
-        }
+            .collect();
+        let (lo, hi) = (self.lo.clone(), self.hi.clone());
+        crate::with_app(|d| {
+            d.image_into_any(&lo, &format!("{id}/mini"), lo_urls, (MINI_W * 2.0) as i32);
+            d.image_into_any(&hi, &format!("hq720/{id}"), hi_urls, 960);
+        });
         for m in self.minis.drain(..) {
             m.removeFromSuperview();
         }
@@ -328,8 +416,16 @@ impl Hero {
         let pw = (h * 16.0 / 9.0).min(w * 0.78);
         self.fade.setFrame(rect(0.0, 0.0, w, h));
         self.pic.setFrame(rect(w - pw, 0.0, pw, h));
-        if let Some(m) = self.pic.layer().and_then(|l| l.mask()) {
-            m.setFrame(rect(0.0, 0.0, pw, h));
+        for v in [&self.lo, &self.hi] {
+            v.setFrame(rect(0.0, 0.0, pw, h));
+        }
+        if let Some(l) = self.pic.layer() {
+            if let Some(m) = l.mask() {
+                m.setFrame(rect(0.0, 0.0, pw, h));
+            }
+            for g in &self.shade {
+                g.setFrame(rect(0.0, 0.0, pw, h));
+            }
         }
         if let Some(m) = self.fade.layer().and_then(|l| l.mask()) {
             m.setFrame(rect(0.0, 0.0, w, h));

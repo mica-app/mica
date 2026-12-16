@@ -114,6 +114,7 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
             title: (*t).into(),
             short: *short,
             heading_target: None,
+            accessory: None,
             items: sample(14, *short),
             footer: (*id == "new").then(|| "You're all caught up".into()),
         })
@@ -122,29 +123,45 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
     rows.layout(w);
     let scroll = rows.scroll_view().retain();
     let first = rows.first_row_scroller();
-    let log = Rc::new(RefCell::new((Instant::now(), Vec::<f64>::new(), 0u32)));
+    let log = Rc::new(RefCell::new((
+        Instant::now(),
+        Vec::<(f64, f64)>::new(),
+        0u32,
+    )));
     let live = {
         let rows_ptr = Rc::new(rows);
         KEEP.with(|k| k.borrow_mut().push(Box::new(rows_ptr.clone())));
         rows_ptr
     };
     let t0 = Instant::now();
+    let swapped = std::cell::Cell::new(false);
+    let live2 = live.clone();
     let tick = {
         let log = log.clone();
         block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
             guard(|| {
                 let el = t0.elapsed().as_secs_f64();
+                if el > 5.0 && !swapped.replace(true) {
+                    // Swap one row in place, as Home's length buttons will.
+                    let mut items = sample(14, false);
+                    items.reverse();
+                    items.truncate(9);
+                    live2.update_section("len", items, None, true);
+                }
                 let mut l = log.borrow_mut();
                 let gap = l.0.elapsed().as_secs_f64() * 1000.0;
+                if gap > 16.7 && el > 2.0 && el < 23.0 {
+                    println!("HOME_LONG t={el:.2}s gap={gap:.1}ms");
+                }
                 l.0 = Instant::now();
                 // Scripted scroll from 14 s: down for 2.5 s, then the first row sideways.
                 if (17.0..19.5).contains(&el) {
-                    l.1.push(gap);
+                    l.1.push((gap, 0.0));
                     let y = (el - 17.0) / 2.5 * 900.0;
                     scroll.contentView().scrollToPoint(NSPoint::new(0.0, y));
                     scroll.reflectScrolledClipView(&scroll.contentView());
                 } else if (19.5..22.0).contains(&el) {
-                    l.1.push(gap);
+                    l.1.push((gap, 1.0));
                     scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
                     if let Some(f) = &first {
                         let x = (el - 19.5) / 2.5 * 2400.0;
@@ -153,16 +170,22 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
                     }
                 } else if el >= 22.0 && l.2 == 0 {
                     l.2 = 1;
-                    let n = l.1.len().max(1) as f64;
-                    let over = l.1.iter().filter(|g| **g > 16.7).count() as f64;
-                    let longest = l.1.iter().cloned().fold(0.0, f64::max);
+                    for (name, ph) in [("down", 0.0), ("sideways", 1.0)] {
+                        let g: Vec<f64> = l.1.iter().filter(|x| x.1 == ph).map(|x| x.0).collect();
+                        let over = g.iter().filter(|x| **x > 16.7).count();
+                        let longest = g.iter().cloned().fold(0.0, f64::max);
+                        println!(
+                            "HOME_FRAMES {name} ticks={} over_16.7ms={} ({:.1}%) longest={:.1}ms",
+                            g.len(),
+                            over,
+                            over as f64 / g.len().max(1) as f64 * 100.0,
+                            longest
+                        );
+                    }
                     let mut bytes = 0;
                     crate::with_app(|d| bytes = d.ivars().cache.borrow().used());
                     println!(
-                        "HOME_FRAMES ticks={} over_16.7ms={:.1}% longest={:.1}ms live_cards={} decoded_bytes={}",
-                        l.1.len(),
-                        over / n * 100.0,
-                        longest,
+                        "HOME_COUNTERS live_cards={} decoded_bytes={}",
                         live.live_cards(),
                         bytes
                     );

@@ -1,6 +1,7 @@
 //! Video cards and the thumbnail pipeline (plan §9, reviews O-3 and G-3).
 
 use super::*;
+use objc2_quartz_core::{CABasicAnimation, CAMediaTiming};
 
 /// The current page's generation, readable from background tasks so a thumbnail for a
 /// page the user has left is dropped before it is decoded (review G-3).
@@ -472,8 +473,32 @@ pub(crate) fn set_image(view: &NSView, img: Option<&Surface>) {
     if let Some(l) = view.layer() {
         // SAFETY: an IOSurface is a valid `contents` object for CALayer.
         unsafe { l.setContents(img.map(Surface::as_contents)) };
+        if l.name().is_some_and(|n| n.to_string() == FADE_IN_LAYER) {
+            // A picture appears only when fully decoded, fading in over 280 ms.
+            l.removeAllAnimations();
+            if img.is_some() {
+                l.setOpacity(1.0);
+                if !crate::startup::reduce_motion() {
+                    let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(
+                        "opacity",
+                    )));
+                    // SAFETY: plain numbers for a numeric key path.
+                    unsafe {
+                        a.setFromValue(Some(&NSNumber::new_f64(0.0)));
+                        a.setToValue(Some(&NSNumber::new_f64(1.0)));
+                    }
+                    a.setDuration(0.28);
+                    l.addAnimation_forKey(&a, Some(&NSString::from_str("fade-in")));
+                }
+            } else {
+                l.setOpacity(0.0);
+            }
+        }
     }
 }
+
+/// Layer name that makes [`set_image`] fade a picture in.
+pub(crate) const FADE_IN_LAYER: &str = "mica-fadein";
 
 pub(crate) fn build_card(mtm: MainThreadMarker) -> Retained<NSView> {
     // SAFETY: `init` on a freshly allocated object of this class.

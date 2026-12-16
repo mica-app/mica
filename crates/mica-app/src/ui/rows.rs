@@ -11,6 +11,9 @@
 
 use super::*;
 use objc2_app_kit::NSClickGestureRecognizer;
+use objc2_quartz_core::{
+    CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut,
+};
 use std::cell::RefCell;
 
 const HEAD_H: f64 = 44.0;
@@ -19,6 +22,7 @@ const ROW_GAP: f64 = 28.0;
 const WIDE_W: f64 = 300.0;
 const SHORT_CARD_W: f64 = 150.0;
 const POOL_KEEP: usize = 6;
+const SLIDE_SECS: f64 = 0.22;
 
 type Callback = Rc<dyn Fn(&str)>;
 
@@ -32,6 +36,8 @@ pub(crate) struct Section {
     pub items: Vec<VideoItem>,
     /// A line after the last card, such as "You're all caught up".
     pub footer: Option<String>,
+    /// A view in the heading line, right of the title (Home's length buttons).
+    pub accessory: Option<Retained<NSView>>,
 }
 
 #[derive(Clone)]
@@ -114,6 +120,7 @@ struct Row {
     head: Retained<NSButton>,
     arrows: [Retained<NSButton>; 2],
     foot: Option<Retained<NSTextField>>,
+    empty: Option<Retained<NSTextField>>,
     assigned: HashMap<usize, Retained<NSView>>,
     free: Vec<Retained<NSView>>,
     card_w: f64,
@@ -143,6 +150,52 @@ pub(crate) struct Rows {
     doc: Retained<FlipView>,
     target: Retained<RowsTarget>,
     st: Rc<RefCell<State>>,
+}
+
+/// Layer-backed scrolling: the clip view moves layers instead of copying and redrawing
+/// pixels, and nothing redraws because a view moved.
+fn backed(scroll: &NSScrollView, doc: &NSView) {
+    scroll.setWantsLayer(true);
+    doc.setWantsLayer(true);
+    doc.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::OnSetNeedsDisplay);
+}
+
+fn animate(v: &NSView, key_path: &str, from: f64, to: f64) {
+    let Some(l) = v.layer() else { return };
+    let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(key_path)));
+    // SAFETY: plain numbers for a numeric key path.
+    unsafe {
+        a.setFromValue(Some(&NSNumber::new_f64(from)));
+        a.setToValue(Some(&NSNumber::new_f64(to)));
+    }
+    a.setDuration(SLIDE_SECS);
+    a.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
+        // SAFETY: framework constant, only read.
+        unsafe { kCAMediaTimingFunctionEaseOut },
+    )));
+    l.addAnimation_forKey(&a, Some(&NSString::from_str(key_path)));
+}
+
+fn animate_slide(v: &NSView, from: f64) {
+    animate(v, "transform.translation.x", from, 0.0);
+}
+
+fn fade_in(v: &NSView) {
+    animate(v, "opacity", 0.0, 1.0);
+}
+
+/// Where a card's layer is drawn now, as a horizontal offset from its resting place.
+fn shown_offset(v: &NSView) -> f64 {
+    v.layer()
+        // SAFETY: main thread; the presentation layer is read at once.
+        .and_then(|l| unsafe { l.presentationLayer() })
+        .map_or(0.0, |p| {
+            // SAFETY: a numeric key path on a layer.
+            let n: Option<Retained<NSNumber>> = unsafe {
+                msg_send![&*p, valueForKeyPath: &*NSString::from_str("transform.translation.x")]
+            };
+            n.map_or(0.0, |n| n.as_f64())
+        })
 }
 
 fn card_size(short: bool) -> (f64, f64) {
@@ -182,6 +235,7 @@ impl Rows {
         scroll.setDrawsBackground(false);
         scroll.setAutohidesScrollers(true);
         let doc = flip(mtm, None, 0.0);
+        backed(&scroll, &doc);
         scroll.setDocumentView(Some(&doc));
         Rows {
             mtm,
@@ -299,6 +353,89 @@ impl Rows {
         self.layout(w);
     }
 
+    /// Swap one row's cards in place. Cards whose video stays keep their view and picture and
+    /// slide to their new place, new ones fade in, the row goes back to its start, and no
+    /// other row is touched. `empty` is shown in place of the cards when `items` is empty.
+    /// `animate` false (Reduce Motion) cuts.
+    pub(crate) fn update_section(
+        &self,
+        id: &str,
+        items: Vec<VideoItem>,
+        empty: Option<String>,
+        animate: bool,
+    ) {
+        let scroller;
+        {
+            let mut s = self.st.borrow_mut();
+            let Some(r) = s.rows.iter_mut().find(|r| r.sec.id == id) else {
+                return;
+            };
+            let step = r.card_w + GAP_X;
+            let old: Vec<(usize, Retained<NSView>)> = r.assigned.drain().collect();
+            let mut taken = vec![false; items.len()];
+            for (_, v) in old {
+                let vid = v
+                    .identifier()
+                    .map(|s| s.to_string())
+                    .and_then(|s| s.split_once('\t').map(|x| x.1.to_owned()));
+                let slot = vid.and_then(|vid| {
+                    items
+                        .iter()
+                        .enumerate()
+                        .find(|(i, it)| !taken[*i] && it.id == vid)
+                        .map(|(i, _)| i)
+                });
+                match slot {
+                    Some(i) => {
+                        taken[i] = true;
+                        let from = v.frame().origin.x - (PAD + i as f64 * step) + shown_offset(&v);
+                        v.setFrame(rect(PAD + i as f64 * step, 0.0, r.card_w, r.card_h));
+                        if let Some(l) = v.layer() {
+                            l.removeAllAnimations();
+                        }
+                        if animate && from.abs() > 0.5 {
+                            animate_slide(&v, from);
+                        }
+                        r.assigned.insert(i, v);
+                    }
+                    None => {
+                        v.removeFromSuperview();
+                        if let Some(t) = thumb(&v) {
+                            set_image(&t, None);
+                            t.setIdentifier(None);
+                        }
+                        r.free.push(v);
+                    }
+                }
+            }
+            r.sec.items = items;
+            let n = r.sec.items.len() as f64;
+            let doc_w = PAD * 2.0 + n * step - GAP_X;
+            let w = r.scroller.frame().size.width;
+            r.doc.setFrame(rect(0.0, 0.0, doc_w.max(w), r.card_h));
+            if let Some(e) = r.empty.take() {
+                e.removeFromSuperview();
+            }
+            if r.sec.items.is_empty()
+                && let Some(t) = &empty
+            {
+                let l = label(self.mtm, t, 15.0, false, pal().mute);
+                l.setFrame(rect(
+                    PAD,
+                    r.head.frame().origin.y + HEAD_H + 8.0,
+                    w - PAD * 2.0,
+                    22.0,
+                ));
+                self.doc.addSubview(&l);
+                r.empty = Some(l);
+            }
+            scroller = r.scroller.clone();
+        }
+        scroller.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
+        scroller.reflectScrolledClipView(&scroller.contentView());
+        Rows::refresh_row(&self.st, id, animate && !crate::startup::reduce_motion());
+    }
+
     /// Add items to the end of one section; only the new cards are laid out.
     pub(crate) fn append(&mut self, section_id: &str, items: &[VideoItem]) {
         let w;
@@ -325,12 +462,13 @@ impl Rows {
         scroller.setHasVerticalScroller(false);
         scroller.setDrawsBackground(false);
         let doc = flip(mtm, None, 0.0);
+        backed(&scroller, &doc);
         scroller.setDocumentView(Some(&doc));
         let weak = Rc::downgrade(&self.st);
         let id = sec.id.clone();
         *scroller.ivars().0.borrow_mut() = Some(Rc::new(move || {
             if let Some(st) = weak.upgrade() {
-                Rows::refresh_row(&st, &id);
+                Rows::refresh_row(&st, &id, false);
             }
         }));
         let target: &AnyObject = &self.target;
@@ -353,6 +491,9 @@ impl Rows {
         self.doc.addSubview(&head);
         self.doc.addSubview(&scroller);
         arrows.iter().for_each(|a| self.doc.addSubview(a));
+        if let Some(a) = &sec.accessory {
+            self.doc.addSubview(a);
+        }
         let foot = sec.footer.as_ref().map(|t| {
             let l = label(mtm, t, 14.0, false, pal().mute);
             self.doc.addSubview(&l);
@@ -365,6 +506,7 @@ impl Rows {
             head,
             arrows,
             foot,
+            empty: None,
             assigned: HashMap::new(),
             free: Vec::new(),
             card_w,
@@ -382,8 +524,24 @@ impl Rows {
             for r in s.rows.iter() {
                 let n = r.sec.items.len() as f64;
                 let doc_w = PAD * 2.0 + n * (r.card_w + GAP_X) - GAP_X;
-                r.head
-                    .setFrame(rect(PAD, y, (width - PAD * 2.0 - 80.0).max(80.0), 32.0));
+                let avail = (width - PAD * 2.0 - 80.0).max(80.0);
+                if let Some(a) = &r.sec.accessory {
+                    let tw = r.head.attributedTitle().size().width.ceil() + 28.0;
+                    r.head.setFrame(rect(PAD, y, tw.min(avail), 32.0));
+                    let sz = a.fittingSize();
+                    let aw = if sz.width > 1.0 {
+                        sz.width
+                    } else {
+                        a.frame().size.width
+                    };
+                    a.setFrame(rect(PAD + tw + 12.0, y, aw, 32.0));
+                } else {
+                    r.head.setFrame(rect(PAD, y, avail, 32.0));
+                }
+                if let Some(e) = &r.empty {
+                    e.sizeToFit();
+                    e.setFrame(rect(PAD, y + HEAD_H + 8.0, width - PAD * 2.0, 22.0));
+                }
                 r.arrows[0].setFrame(rect(width - PAD - 72.0, y, 36.0, 32.0));
                 r.arrows[1].setFrame(rect(width - PAD - 36.0, y, 36.0, 32.0));
                 r.scroller.setFrame(rect(0.0, y + HEAD_H, width, r.card_h));
@@ -400,12 +558,12 @@ impl Rows {
             ids = s.rows.iter().map(|r| r.sec.id.clone()).collect();
         }
         for id in ids {
-            Rows::refresh_row(&self.st, &id);
+            Rows::refresh_row(&self.st, &id, false);
         }
     }
 
     /// Create the cards that should be visible and recycle those that should not.
-    fn refresh_row(st: &Rc<RefCell<State>>, id: &str) {
+    fn refresh_row(st: &Rc<RefCell<State>>, id: &str, fade: bool) {
         let mut need_more = None;
         {
             // Busy means a layout is moving views; it refreshes every row when it ends.
@@ -449,6 +607,10 @@ impl Rows {
                 let Some(mtm) = mtm else { return };
                 let v = r.free.pop().unwrap_or_else(|| {
                     let c = build_card(mtm);
+                    c.setWantsLayer(true);
+                    c.setLayerContentsRedrawPolicy(
+                        NSViewLayerContentsRedrawPolicy::OnSetNeedsDisplay,
+                    );
                     if let Some(t) = &target {
                         let t: &AnyObject = t;
                         // SAFETY: the target is kept alive by `State` for the life of the row.
@@ -471,6 +633,9 @@ impl Rows {
                 ))));
                 let (cw, short) = (r.card_w, r.sec.short);
                 crate::with_app(|d| d.configure_in(&v, &item, i, Some((cw, short))));
+                if fade && !crate::startup::reduce_motion() {
+                    fade_in(&v);
+                }
                 r.doc.addSubview(&v);
                 r.assigned.insert(i, v);
             }
