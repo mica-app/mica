@@ -237,10 +237,12 @@ Owner, 2026-12-16: 1.0 this week, not 19 January. Target: 1.0 on Sunday 20 Decem
 | Wed 16 | Beta: new look, video page, keys, corner player, previews |
 | Thu 17 | Look, search bars, Lock in, categories in Settings, memory and smoothness at their limits |
 | Fri 18 | Downloads, automatic updates, live streams, 4K where the Mac decodes it |
-| Sat 19 | Native welcome screens, sharper picture and smoother motion, smaller items, accessibility; feature freeze in the evening |
+| Sat 19 | Native welcome screens, sharper picture, smoother motion and the sound booster, smaller items, accessibility; feature freeze in the evening |
 | Sun 20 | Long runs, update test from one build to the next, traffic capture, blind review, fixes, 1.0 |
 
-Order of cutting if a day slips: smoother motion, sharper picture, transcripts and translation, viewing stats, live chat. Never cut: memory limits, privacy, no known crash, working updates.
+Order of cutting if a day slips: transcripts and translation, viewing stats, live chat. The owner asked again on 2026-12-16 for sharper picture, smoother motion and a sound booster, so they are no longer first to go.
+
+Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The technical plan limits it to downloaded files, because an AVPlayer audio mix does not work on HLS. A spike checks other routes first. Off by default, costs nothing until used, with a limiter so it does not distort. Never cut: memory limits, privacy, no known crash, working updates.
 
 ## What we learn goes here
 
