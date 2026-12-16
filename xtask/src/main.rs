@@ -5,11 +5,14 @@
 //! - `cargo xtask gate contrast`: design token contrast, banned colours, DESIGN.md match.
 //! - `cargo xtask gate size`: the compressed `.dmg` of the bundle against 15 MB.
 //! - `cargo xtask gate start`: median warm start over 10 hidden launches against 0.5 s.
+//! - `cargo xtask gate ram`: memory on Home, playing and after leaving a video, hidden and
+//!   muted; needs the network.
 //! - `cargo xtask run`: `bundle`, then open the app in the background (`open -g -j`), so it
 //!   never takes focus.
 
 mod contrast;
 mod gates;
+mod ram;
 #[path = "../../crates/mica-app/build/tokens.rs"]
 mod tokens;
 
@@ -35,9 +38,10 @@ fn main() {
             Some("contrast") => contrast::gate(&root()),
             Some("size") => bundle().and_then(|app| gates::size(&app, &root().join("target"))),
             Some("start") => bundle().and_then(|app| gates::start(&app, &root().join("target"))),
-            _ => Err("usage: cargo xtask gate contrast | size | start".into()),
+            Some("ram") => build("test-hooks").and_then(|app| ram::gate(&app)),
+            _ => Err("usage: cargo xtask gate contrast | size | start | ram".into()),
         },
-        _ => Err("usage: cargo xtask bundle | run | gate contrast|size|start".into()),
+        _ => Err("usage: cargo xtask bundle | run | gate contrast|size|start|ram".into()),
     };
     if let Err(e) = r {
         eprintln!("xtask: {e}");
@@ -80,6 +84,10 @@ fn io<T>(what: &str, r: std::io::Result<T>) -> Result<T> {
 }
 
 fn bundle() -> Result<PathBuf> {
+    build("")
+}
+
+fn build(features: &str) -> Result<PathBuf> {
     let root = root();
     // Two jobs by default keep the machine responsive during a build.
     let jobs = std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "2".into());
@@ -95,6 +103,8 @@ fn bundle() -> Result<PathBuf> {
             &profile,
             "-p",
             "mica-app",
+            "--features",
+            features,
             "-j",
             &jobs,
         ],
