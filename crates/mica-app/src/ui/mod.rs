@@ -1916,7 +1916,7 @@ impl Delegate {
 
     fn load_channel(&self, id: String) {
         let generation = self.ivars().generation.get();
-        crate::channel::clear_head(&self.views().head);
+        crate::channel::show_loading(self);
         self.show_status("Loading channel…", false);
         crate::runtime().spawn(async move {
             slow_net().await;
@@ -1940,6 +1940,7 @@ impl Delegate {
                 crate::channel::fill_head(self, &page);
                 *self.ivars().head_page.borrow_mut() = Some(page);
                 self.relayout();
+                fade_in(&self.views().head);
                 self.on_videos(generation, Ok(videos));
             }
             Err(e) => self.show_error(&e),

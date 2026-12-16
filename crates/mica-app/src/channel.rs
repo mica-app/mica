@@ -23,6 +23,22 @@ pub fn clear_head(head: &NSView) {
     }
 }
 
+/// The header's shapes, in the real header's order and places, until the page arrives.
+pub fn show_loading(d: &Delegate) {
+    let mtm = d.mtm();
+    let head = &d.views().head;
+    clear_head(head);
+    for r in [16.0, 40.0, 6.0, 4.0, 4.0, 16.0] {
+        let v = crate::ui::skeleton::shape(mtm, r);
+        if let Some(l) = v.layer()
+            && !crate::startup::reduce_motion()
+        {
+            crate::ui::skeleton::pulse(&l);
+        }
+        head.addSubview(&v);
+    }
+}
+
 pub fn fill_head(d: &Delegate, page: &ChannelPage) {
     let mtm = d.mtm();
     let head = &d.views().head;

@@ -1,23 +1,10 @@
-//! Skeleton loading: placeholder cards as CALayers in the real grid layout, one shared
-//! shimmer, no views. The layers are removed when the real cards arrive.
+//! Skeleton loading: placeholder cards as CALayers in the real grid layout, pulsing by
+//! opacity only (still under Reduce Motion). The layers are removed when the real cards arrive.
 
 use super::*;
-use objc2_core_graphics::CGColor;
-use objc2_quartz_core::{CABasicAnimation, CAGradientLayer, CALayer, CAMediaTiming};
+use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming};
 
 const NAME: &str = "mica-skeleton";
-
-/// A band slightly lighter than the fill: `bg` over `soft` in light themes, a faint `ink`
-/// in dark ones.
-fn band_color() -> Retained<NSColor> {
-    let p = pal();
-    let lum = |h: u32| ((h >> 16) & 0xFF) + ((h >> 8) & 0xFF) + (h & 0xFF);
-    if lum(p.bg) > lum(p.soft) {
-        color_a(p.bg, 0.6)
-    } else {
-        color_a(p.ink, 0.08)
-    }
-}
 
 fn bar(parent: &CALayer, r: NSRect, radius: f64, fill: &NSColor) {
     let l = CALayer::new();
@@ -150,44 +137,7 @@ impl Delegate {
         root.setFrame(rect(0.0, 0.0, size.width, h));
         card_shapes(&root, size.width, rows, &color(pal().soft), shelf);
         if !crate::startup::reduce_motion() {
-            // One band, clipped to the card shapes by a mask built from the same shapes.
-            let clip = CALayer::new();
-            clip.setFrame(rect(0.0, 0.0, size.width, h));
-            let mask = CALayer::new();
-            mask.setFrame(rect(0.0, 0.0, size.width, h));
-            card_shapes(&mask, size.width, rows, &color(0x00_0000), shelf);
-            // SAFETY: a fresh layer, owned by `clip` from here on.
-            unsafe { clip.setMask(Some(&mask)) };
-            let band = CAGradientLayer::new();
-            let bw = (size.width * 0.4).max(240.0);
-            band.setFrame(rect(0.0, 0.0, bw, h));
-            band.setStartPoint(NSPoint::new(0.0, 0.5));
-            band.setEndPoint(NSPoint::new(1.0, 0.5));
-            let (clear, mid) = (color_a(pal().soft, 0.0).CGColor(), band_color().CGColor());
-            let obj = |c: &CGColor| {
-                // SAFETY: CGColor is toll-free bridged to an object CAGradientLayer accepts.
-                unsafe { &*(c as *const CGColor as *const AnyObject) }
-            };
-            // SAFETY: an array of CGColors, as `colors` requires.
-            unsafe {
-                band.setColors(Some(&NSArray::from_slice(&[
-                    obj(&clear),
-                    obj(&mid),
-                    obj(&clear),
-                ])));
-            }
-            let key = NSString::from_str("transform.translation.x");
-            let sweep = CABasicAnimation::animationWithKeyPath(Some(&key));
-            // SAFETY: plain numbers for a numeric key path.
-            unsafe {
-                sweep.setFromValue(Some(&NSNumber::new_f64(-bw)));
-                sweep.setToValue(Some(&NSNumber::new_f64(size.width)));
-            }
-            sweep.setDuration(1.2);
-            sweep.setRepeatCount(f32::INFINITY);
-            band.addAnimation_forKey(&sweep, Some(&NSString::from_str("sweep")));
-            clip.addSublayer(&band);
-            root.addSublayer(&clip);
+            pulse(&root);
         }
         host.addSublayer(&root);
     }
