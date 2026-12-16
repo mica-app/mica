@@ -226,7 +226,7 @@ pub fn parse(bytes: &[u8]) -> Result<RssFeed, YtError> {
                 if path.pop() != Some(name) {
                     return Err(YtError::Parse("rss: tags do not match".into()));
                 }
-                if name == "entry" && !path.iter().any(|p| *p == "entry") {
+                if name == "entry" && !path.contains(&"entry") {
                     let e = std::mem::take(&mut cur);
                     if valid_video_id(&e.video_id)
                         && !e.title.is_empty()
