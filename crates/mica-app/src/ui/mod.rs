@@ -1619,10 +1619,9 @@ impl Delegate {
         self.ivars().search_channels.borrow_mut().clear();
         let route_now = route.clone();
         if matches!(route, Route::Home) {
-            self.home_close();
             self.home_open();
         } else {
-            self.home_close();
+            self.home_leave();
         }
         v.head
             .setHidden(!(matches!(route, Route::Channel(_)) || self.page_head(&route)));

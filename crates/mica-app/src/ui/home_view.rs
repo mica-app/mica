@@ -77,7 +77,12 @@ fn ids(items: &[VideoItem]) -> Vec<String> {
 impl Delegate {
     /// Show Home: build the views once, a skeleton until something is there to draw.
     pub(super) fn home_open(&self) {
-        if self.ivars().home.borrow().is_some() {
+        if let Some(ui) = self.ivars().home.borrow().as_ref() {
+            // Back within a moment of leaving: the very same page, where it was.
+            ui.rows.view().setHidden(false);
+            if let Some(s) = &ui.skeleton {
+                s.setHidden(false);
+            }
             return;
         }
         let mtm = self.mtm();
@@ -281,6 +286,30 @@ impl Delegate {
     }
 
     /// Leaving Home frees its views and pictures.
+    /// Leaving Home: hide it at once and take it apart half a second later (the teardown
+    /// does not belong in the frames of the animation); coming straight back reuses it.
+    pub(super) fn home_leave(&self) {
+        let Some(ui) = self
+            .ivars()
+            .home
+            .borrow()
+            .as_ref()
+            .map(|u| u.rows.view().retain())
+        else {
+            return;
+        };
+        ui.setHidden(true);
+        let block = block2::RcBlock::new(|_t: std::ptr::NonNull<NSTimer>| {
+            crate::with_app(|d| {
+                if *d.ivars().route.borrow() != Route::Home {
+                    d.home_close();
+                }
+            });
+        });
+        // SAFETY: the block only touches main-thread state.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.5, false, &block) };
+    }
+
     pub(super) fn home_close(&self) {
         let ui = self.ivars().home.borrow_mut().take();
         if let Some(ui) = ui {

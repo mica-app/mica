@@ -301,9 +301,6 @@ impl Delegate {
     }
 }
 
-/// How long a place takes to fade in (the page allows 120 to 260 ms).
-pub(crate) const FADE_SECS: f64 = 0.18;
-
 /// Fade a freshly shown area in with opacity only, on Core Animation's own thread. No
 /// completion block, so nothing calls back into the app. Reduce Motion cuts instead.
 pub(crate) fn fade_in(v: &NSView) {
@@ -312,12 +309,13 @@ pub(crate) fn fade_in(v: &NSView) {
     }
     v.setWantsLayer(true);
     let Some(l) = v.layer() else { return };
-    let a = objc2_quartz_core::CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
-    // SAFETY: plain numbers for a numeric key path.
-    unsafe {
-        a.setFromValue(Some(&NSNumber::new_f64(0.0)));
-        a.setToValue(Some(&NSNumber::new_f64(1.0)));
-    }
-    objc2_quartz_core::CAMediaTiming::setDuration(&*a, FADE_SECS);
-    l.addAnimation_forKey(&a, Some(ns_string!("mica-fade")));
+    // The motion system's entrance: 260 ms on its one curve, fade with 8 px.
+    super::motion::animate(&l, "opacity", 0.0, 1.0, super::motion::CHANGE_SECS);
+    super::motion::animate(
+        &l,
+        "transform.translation.y",
+        8.0,
+        0.0,
+        super::motion::CHANGE_SECS,
+    );
 }

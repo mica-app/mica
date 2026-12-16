@@ -693,8 +693,22 @@ impl Delegate {
         self.ivars().watch.borrow_mut().take();
         self.ivars().history.borrow_mut().take();
         let v = self.views();
+        // The page's views are taken apart after the animation, not in its first frame.
+        let old = v.watch_scroll.documentView();
         v.watch_scroll.setDocumentView(None);
         v.watch_scroll.setHidden(true);
+        if let Some(old) = old {
+            let block =
+                block2::RcBlock::new(move |_t: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+                    let _ = &old;
+                });
+            // SAFETY: the block only holds the view until it fires.
+            unsafe {
+                objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(
+                    0.4, false, &block,
+                );
+            }
+        }
     }
 
     /// Position the page for the current width: two columns from 980 pt, else Up next
