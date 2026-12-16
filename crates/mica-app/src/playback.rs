@@ -124,6 +124,7 @@ define_class!(
                     with(|s| {
                         if let Some(p) = &s.player {
                             p.set_caption(i.checked_sub(1));
+                            s.caption_choice = Some(i.checked_sub(1));
                             if i > 0 {
                                 s.last_caption = i - 1;
                             }
@@ -176,6 +177,8 @@ struct Session {
     pip: Option<Pip>,
     captions_checked: bool,
     last_caption: usize,
+    /// The user's pick (`Some(None)` is off); kept across quality changes.
+    caption_choice: Option<Option<usize>>,
 }
 
 thread_local! {
@@ -234,6 +237,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             pip: None,
             captions_checked: false,
             last_caption: 0,
+            caption_choice: None,
         });
     });
     #[cfg(feature = "test-hooks")]
@@ -532,7 +536,7 @@ fn on_key(ev: &NSEvent) -> bool {
         return false;
     }
     match ev.keyCode() {
-        35 => toggle_pip(),
+        35 if !ev.modifierFlags().contains(NSEventModifierFlags::Shift) => toggle_pip(),
         8 => toggle_captions(),
         49 => toggle(),
         123 => seek_by(-5.0),
@@ -636,15 +640,21 @@ pub(crate) fn pip_restore() {
 /// Opening another video ends a PiP left over from the last one; the same video is left
 /// to the restore that is already under way.
 fn end_held(id: &str) {
-    if system::with_held(|h| h.id == id).unwrap_or(true) {
+    if RESUME_AT.with_borrow(|r| r.as_ref().is_some_and(|(rid, _)| rid == id)) {
         return;
     }
+    end_held_now();
+}
+
+/// End a PiP left over from an earlier video (opening a Short does this too).
+pub(crate) fn end_held_now() {
     if let Some(h) = system::take_held() {
         save_progress(&h.id, &h.player);
         if h.pip.active() {
             h.pip.stop();
         }
         drop(h);
+        crate::sponsor::end();
         system::teardown();
     }
 }
@@ -656,11 +666,13 @@ pub(crate) fn toggle_captions() {
         if p.captions().is_empty() {
             return;
         }
-        p.set_caption(if p.caption_selected().is_some() {
+        let pick = if p.caption_selected().is_some() {
             None
         } else {
             Some(s.last_caption)
-        });
+        };
+        p.set_caption(pick);
+        s.caption_choice = Some(pick);
     });
     show_captions();
 }
@@ -688,7 +700,10 @@ fn captions_tick() {
         }
         c.captions.setEnabled(true);
         // The stream marks a default track that AVPlayer shows on its own; the setting decides.
-        p.set_caption(state::get::<CaptionsDefault>().then_some(0));
+        let pick = s
+            .caption_choice
+            .unwrap_or_else(|| state::get::<CaptionsDefault>().then_some(0));
+        p.set_caption(pick.filter(|&i| i < names.len()));
     });
     show_captions();
 }
@@ -1009,7 +1024,9 @@ pub(crate) fn stop() {
         // SAFETY: plain AppKit call, no options.
         unsafe { s.host.exitFullScreenModeWithOptions(None) };
     }
-    crate::sponsor::end();
+    if !system::pip_held() {
+        crate::sponsor::end();
+    }
     // Leaving Watch with PiP open keeps the video going in its window.
     let held = match (s.player.take(), s.pip.take()) {
         (Some(player), Some(pip)) if pip.active() => {
@@ -1023,7 +1040,9 @@ pub(crate) fn stop() {
         }
         _ => false,
     };
-    if !held {
+    if held {
+        crate::sponsor::detach();
+    } else {
         system::teardown();
     }
     #[cfg(feature = "test-hooks")]

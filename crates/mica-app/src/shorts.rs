@@ -9,7 +9,7 @@ use mica_core::settings::{HistoryPaused, PrivateSession};
 use mica_yt::YtError;
 use mica_yt::feed::{Comment, VideoItem};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
@@ -119,6 +119,7 @@ struct Sess {
     timer: Option<Retained<NSTimer>>,
     key_monitor: Option<Retained<AnyObject>>,
     scroll_monitor: Option<Retained<AnyObject>>,
+    hide_obs: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     muted: bool,
     size: NSSize,
     anim: Option<Anim>,
@@ -226,6 +227,7 @@ fn new_slot(mtm: MainThreadMarker, idx: usize, item: VideoItem, target: &Target)
 /// Show the Shorts screen for `id`, continuing `FEED`.
 pub(crate) fn open(d: &Delegate, id: &str) {
     stop();
+    crate::playback::end_held_now();
     let mtm = d.mtm();
     let idx = FEED.with_borrow_mut(|f| {
         if let Some(i) = f.items.iter().position(|v| v.id == id) {
@@ -256,6 +258,11 @@ pub(crate) fn open(d: &Delegate, id: &str) {
     .into_iter()
     .map(|(t, a)| {
         let b = pill_button(mtm, t, Some(&target), a, false);
+        b.setAccessibilityLabel(Some(&NSString::from_str(match t {
+            "↑ Previous" => "Previous Short",
+            "↓ Next" => "Next Short",
+            other => other,
+        })));
         stage.addSubview(&b);
         b
     })
@@ -291,6 +298,28 @@ pub(crate) fn open(d: &Delegate, id: &str) {
             NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &wheel),
         )
     };
+    let hide = block2::RcBlock::new(|_n: NonNull<NSNotification>| {
+        guard(|| {
+            if !state::get::<mica_core::settings::BackgroundPlay>() {
+                with(|s| {
+                    for p in s.slots.iter().filter_map(|x| x.player.as_ref()) {
+                        if p.is_playing() {
+                            p.toggle();
+                        }
+                    }
+                });
+            }
+        })
+    });
+    // SAFETY: the block only touches main-thread state; the token is removed in `stop`.
+    let hide_obs = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSWindowDidMiniaturizeNotification),
+            v.watch_scroll.window().as_deref().map(|w| w as &AnyObject),
+            Some(&NSOperationQueue::mainQueue()),
+            &hide,
+        )
+    };
     v.watch_scroll.setDocumentView(Some(&stage));
     v.watch_scroll
         .setVerticalScrollElasticity(NSScrollElasticity::None);
@@ -308,6 +337,7 @@ pub(crate) fn open(d: &Delegate, id: &str) {
             timer,
             key_monitor,
             scroll_monitor,
+            hide_obs: Some(hide_obs),
             muted: false,
             size,
             anim: None,
@@ -337,6 +367,10 @@ pub(crate) fn stop() {
     {
         // SAFETY: tokens came from addLocalMonitor.
         unsafe { NSEvent::removeMonitor(&m) };
+    }
+    if let Some(o) = s.hide_obs.take() {
+        // SAFETY: observer token from addObserverForName.
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver(o.as_ref()) };
     }
     s.slots.clear();
     s.stage.removeFromSuperview();
@@ -733,7 +767,9 @@ fn on_key(ev: &NSEvent) -> bool {
     let win = ev.window(mtm);
     let ours = with(|s| s.stage.window() == win).unwrap_or(false);
     let focused = win.and_then(|w| w.firstResponder()).is_some_and(|r| {
-        r.isKindOfClass(objc2::class!(NSText)) || r.isKindOfClass(objc2::class!(NSTextView))
+        r.isKindOfClass(objc2::class!(NSText))
+            || r.isKindOfClass(objc2::class!(NSTextView))
+            || r.isKindOfClass(objc2::class!(NSControl))
     });
     if busy || focused || !ours {
         return false;

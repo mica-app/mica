@@ -85,6 +85,11 @@ fn flush() {
         (ids, !b.queued.is_empty())
     });
     if ids.is_empty() || !enabled() {
+        BOOK.with_borrow_mut(|b| {
+            for id in &ids {
+                b.inflight.remove(id);
+            }
+        });
         return;
     }
     if more {

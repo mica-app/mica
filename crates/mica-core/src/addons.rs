@@ -304,11 +304,16 @@ fn trusted(e: &serde_json::Value) -> bool {
             || e.get("votes").and_then(|v| v.as_i64()).unwrap_or(0) >= 0)
 }
 
+/// Directional marks and isolates: a title could use them to reorder the text around it.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn clean_title(raw: &str) -> Option<String> {
     let t: String = raw
         .trim_start_matches('>')
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
         .take(MAX_TITLE_CHARS)
         .collect();
     let t = t.trim();
@@ -361,6 +366,14 @@ pub fn branding_to_json(id: &str, b: &Branding) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_lose_bidi_controls() {
+        assert_eq!(
+            clean_title("a\u{202E}b\u{2066}c\u{200F}").as_deref(),
+            Some("abc")
+        );
+    }
 
     const ID: &str = "dQw4w9WgXcQ";
 

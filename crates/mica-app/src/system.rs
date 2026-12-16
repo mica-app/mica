@@ -6,6 +6,7 @@ use std::ptr::NonNull;
 use std::time::Instant;
 
 use block2::RcBlock;
+use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class};
@@ -121,7 +122,12 @@ pub(crate) fn hold(h: Held) {
     // buttons pause or seek.
     let block = RcBlock::new(|_t: NonNull<NSTimer>| {
         guard(|| {
-            with_held(|h| sync(&h.player));
+            with_held(|h| {
+                if let Some(to) = crate::sponsor::skip_headless(h.player.position()) {
+                    h.player.seek_to(to);
+                }
+                sync(&h.player);
+            });
         })
     });
     // SAFETY: the block only touches main-thread state; the timer is invalidated in `take_held`.
@@ -140,6 +146,10 @@ pub(crate) fn with_held<R>(f: impl FnOnce(&Held) -> R) -> Option<R> {
     HELD.with_borrow(|h| h.as_ref().map(f))
 }
 
+pub(crate) fn pip_held() -> bool {
+    with_held(|_| ()).is_some()
+}
+
 pub(crate) fn pip_active() -> bool {
     with_held(|h| h.pip.active()).unwrap_or(false)
 }
@@ -149,7 +159,11 @@ fn pip_closed() {
     if let Some(h) = take_held() {
         crate::playback::save_progress(&h.id, &h.player);
         drop(h);
-        teardown();
+        // A restore may already have started the next player; it owns the keys and skipping.
+        if !crate::playback::has_player() {
+            crate::sponsor::end();
+            teardown();
+        }
         crate::release_free_memory_soon();
     }
 }
@@ -314,7 +328,19 @@ pub(crate) fn install() {
         let mut targets = Vec::new();
         let mut add = |cmd: Retained<MPRemoteCommand>, f: fn(&MPRemoteCommandEvent) -> bool| {
             let block = RcBlock::new(move |e: NonNull<MPRemoteCommandEvent>| {
-                if guard(|| f(e.as_ref())) {
+                // The system may call from another thread; everything here is main-thread only.
+                let mut ok = false;
+                let addr = e.as_ptr() as usize;
+                let mut run = || {
+                    // the event outlives this synchronous handler
+                    ok = guard(|| f(&*(addr as *const MPRemoteCommandEvent)))
+                };
+                if MainThreadMarker::new().is_some() {
+                    run();
+                } else {
+                    DispatchQueue::main().exec_sync(run);
+                }
+                if ok {
                     MPRemoteCommandHandlerStatus::Success
                 } else {
                     MPRemoteCommandHandlerStatus::NoActionableNowPlayingItem

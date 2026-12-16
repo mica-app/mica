@@ -279,12 +279,31 @@ fn show_notice(mtm: MainThreadMarker, host: &NSView, s: &mut State, skip: &Skip)
     view.addSubview(&text);
     view.addSubview(&undo);
     host.addSubview(&view);
+    announce(&format!("Skipped {}", skip.category.label()));
     s.notice = Some(Notice {
         view,
         text,
         left: NOTICE_TICKS,
     });
     apply_layout(s);
+}
+
+/// Tell VoiceOver about the skip.
+fn announce(text: &str) {
+    let Some(app) = MainThreadMarker::new().map(NSApplication::sharedApplication) else {
+        return;
+    };
+    // SAFETY: framework constants, only read; the dictionary holds one NSString.
+    unsafe {
+        let msg = NSString::from_str(text);
+        let info =
+            NSDictionary::from_slices(&[NSAccessibilityAnnouncementKey], &[&*msg as &AnyObject]);
+        NSAccessibilityPostNotificationWithUserInfo(
+            &app,
+            NSAccessibilityAnnouncementRequestedNotification,
+            Some(&info),
+        );
+    }
 }
 
 fn undo() {
@@ -336,6 +355,28 @@ fn apply_layout(s: &State) {
             b.setFrame(rect(tw + 16.0, 2.0, bw, 26.0));
         }
     }
+}
+
+/// Leaving Watch with the player kept in picture in picture: the views go, skipping stays.
+pub(crate) fn detach() {
+    STATE.with_borrow_mut(|st| {
+        if let Some(s) = st {
+            if let Some(m) = s.marks.take() {
+                m.removeFromSuperview();
+            }
+            if let Some(n) = s.notice.take() {
+                n.view.removeFromSuperview();
+            }
+        }
+    });
+}
+
+/// Where to seek if `pos` is inside a segment to skip, with no views (picture in picture).
+pub(crate) fn skip_headless(pos: f64) -> Option<f64> {
+    if !state::get::<SponsorSkip>() {
+        return None;
+    }
+    STATE.with_borrow_mut(|st| Some(st.as_mut()?.skipper.as_mut()?.check(pos)?.to))
 }
 
 /// Leaving Watch.
