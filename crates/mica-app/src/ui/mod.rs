@@ -164,7 +164,7 @@ pub struct Ivars {
     pending_y: Cell<Option<f64>>,
     swipe_x: Cell<f64>,
     swipe_monitor: OnceCell<Retained<AnyObject>>,
-    items: RefCell<Vec<VideoItem>>,
+    pub(crate) items: RefCell<Vec<VideoItem>>,
     /// What the clicked card already told us about the video being opened.
     pub(crate) watch_seed: RefCell<Option<VideoItem>>,
     /// The page's search bar filter: the text and the `items` indexes it keeps.

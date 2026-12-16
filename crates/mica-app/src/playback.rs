@@ -267,6 +267,8 @@ struct Session {
     key_monitor: Option<Retained<AnyObject>>,
     hide_obs: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     ended_handled: bool,
+    /// Space or a click before the stream was ready: start paused.
+    hold: bool,
     pip: Option<Pip>,
     captions_checked: bool,
     last_caption: usize,
@@ -350,6 +352,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             key_monitor: None,
             hide_obs: None,
             ended_handled: false,
+            hold: false,
             pip: None,
             captions_checked: false,
             last_caption: 0,
@@ -366,6 +369,8 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
     if std::env::var_os("MICA_NO_PLAY").is_some() {
         return host;
     }
+    // Keys work from the first frame of the page, while the stream is still loading.
+    install_runtime(mtm);
     crate::sponsor::begin(id);
     fetch(id.to_owned());
     host
@@ -457,6 +462,9 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     };
     NSURLCache::sharedURLCache().setMemoryCapacity(0);
     let p = Player::new(mtm, master, start, lines);
+    if with(|s| std::mem::take(&mut s.hold)).unwrap_or(false) {
+        p.toggle();
+    }
     if let Some(root) = host.layer() {
         // SAFETY: nil clears the thumbnail.
         unsafe { root.setContents(None) };
@@ -464,7 +472,6 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     }
     // Nothing of the player shows before it has a picture: the page's poster stays.
     p.layer().setOpacity(0.0);
-    await_first_frame();
     with(|s| {
         if let Some(pip) = s.pip.take()
             && pip.active()
@@ -475,6 +482,7 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         s.ended_handled = false;
         s.captions_checked = false;
     });
+    await_first_frame();
     system::install();
     build_controls(mtm);
     install_runtime(mtm);
@@ -844,6 +852,16 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
     }
     let said: Option<String> = match a {
         Act::PlayPause => {
+            if with(|s| {
+                if s.player.is_none() {
+                    s.hold = !s.hold;
+                }
+                s.player.is_none()
+            })
+            .unwrap_or(false)
+            {
+                return;
+            }
             let was = with(|s| s.player.as_ref().is_some_and(Player::is_playing)).unwrap_or(false);
             toggle();
             if let Some(host) = with(|s| s.player.is_some().then(|| s.host.clone())).flatten() {
@@ -1023,7 +1041,13 @@ fn await_first_frame() {
                     if let Some(p) = &s.player {
                         let l = p.layer();
                         l.setOpacity(1.0);
-                        crate::ui::motion::animate(l, "opacity", 0.0, 1.0, crate::ui::motion::POINT_SECS);
+                        crate::ui::motion::animate(
+                            l,
+                            "opacity",
+                            0.0,
+                            1.0,
+                            crate::ui::motion::POINT_SECS,
+                        );
                     }
                 });
                 crate::navprobe::mark("first_frame");

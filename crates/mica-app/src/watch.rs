@@ -117,7 +117,14 @@ impl Delegate {
             .borrow()
             .as_ref()
             .and_then(|w| w.page.related.iter().find(|r| r.id == id).cloned())
-            .or_else(|| self.ivars().items.borrow().iter().find(|r| r.id == id).cloned());
+            .or_else(|| {
+                self.ivars()
+                    .items
+                    .borrow()
+                    .iter()
+                    .find(|r| r.id == id)
+                    .cloned()
+            });
         *self.ivars().watch_seed.borrow_mut() = found;
     }
 
@@ -137,6 +144,7 @@ impl Delegate {
             page.published = v.published;
         }
         self.build_watch(page, true);
+        crate::navprobe::mark("skeleton");
     }
 
     /// The page's data arrived: fill the shell in place.
@@ -376,7 +384,9 @@ impl Delegate {
         channel.setHidden(!page.channel.is_empty());
         let subs = mk(4.0);
         let desc = [mk(4.0), mk(4.0)];
-        let comments = (0..3).map(|_| [mk(16.0), mk(4.0), mk(4.0), mk(4.0)]).collect();
+        let comments = (0..3)
+            .map(|_| [mk(16.0), mk(4.0), mk(4.0), mk(4.0)])
+            .collect();
         subs.setHidden(page.subscribers.is_some());
         doc.addSubview(&outer);
         Skel {
@@ -427,7 +437,10 @@ impl Delegate {
                     });
                     crate::ui::sync_subscribe(&w.subscribe, id.clone());
                 }
-                None => crate::ui::dim(&w.subscribe, "This channel can't be subscribed to from here"),
+                None => crate::ui::dim(
+                    &w.subscribe,
+                    "This channel can't be subscribed to from here",
+                ),
             }
             if page.avatar != w.page.avatar
                 && let Some(url) = &page.avatar
@@ -438,7 +451,8 @@ impl Delegate {
                 [page.views.as_deref(), page.published.as_deref()],
                 " · ",
             )));
-            w.desc.setStringValue(&NSString::from_str(&page.description));
+            w.desc
+                .setStringValue(&NSString::from_str(&page.description));
             w.loading = false;
             w.comments_token = None;
             w.page = page.clone();
@@ -787,7 +801,8 @@ impl Delegate {
                 c[3].setFrame(rect(x + 44.0, top + 42.0, vw * 0.55, 12.0));
             }
             if w.doc.frame().size.height < cy + 3.0 * 84.0 + 40.0 {
-                w.doc.setFrame(rect(0.0, 0.0, width, cy + 3.0 * 84.0 + 40.0));
+                w.doc
+                    .setFrame(rect(0.0, 0.0, width, cy + 3.0 * 84.0 + 40.0));
             }
         }
     }

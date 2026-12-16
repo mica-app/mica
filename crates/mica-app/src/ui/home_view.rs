@@ -502,7 +502,10 @@ impl Delegate {
                 .chain(&i.mix)
                 .chain(&i.shorts)
                 .chain(i.topics.iter().flat_map(|t| &t.1));
-            (all.into_iter().find(|v| v.id == id).cloned(), i.shorts.clone())
+            (
+                all.into_iter().find(|v| v.id == id).cloned(),
+                i.shorts.clone(),
+            )
         };
         if found.as_ref().is_some_and(|v| v.short) {
             crate::shorts::set_feed(shorts);
