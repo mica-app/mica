@@ -95,6 +95,7 @@ pub fn panel(hex: u32) -> Retained<NSColor> {
 }
 
 /// Make a panel view's own layer translucent when a background shows.
+#[allow(dead_code)] // the old shell was its only caller; B's rows may use it
 pub fn soften(v: &NSView, hex: u32) {
     if active() {
         v.setWantsLayer(true);

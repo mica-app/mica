@@ -1,4 +1,4 @@
-//! What Home shows, decided from lists already loaded: carry on, new since last time,
+//! What Home shows, decided from lists already loaded: the large picture (carry on), new since last time,
 //! "How long have you got?", Shorts, then topics. Pure, so it is tested without a window.
 //! The views come from `rows.rs` and `hero.rs` (part B); this module only picks the rows.
 // shortcut: not called until B's rows and hero land on main; remove this allow with the call.
@@ -22,7 +22,18 @@ pub(crate) struct Row {
     pub heading_target: Option<String>,
     pub items: Vec<VideoItem>,
     pub footer: Option<&'static str>,
+    /// Shown in place of the cards when the row is kept but nothing fits.
+    pub empty: Option<&'static str>,
     pub short: bool,
+}
+
+/// The large picture: the video to carry on with, or else the newest to start.
+pub(crate) struct Hero {
+    pub item: VideoItem,
+    /// Carry on and Start over, with a progress bar; false means a plain Play.
+    pub carrying: bool,
+    /// The small pictures to switch to.
+    pub others: Vec<VideoItem>,
 }
 
 #[derive(Default)]
@@ -69,19 +80,12 @@ fn fitting(items: &[VideoItem], minutes: Option<u32>) -> Vec<VideoItem> {
 pub(crate) fn plan(i: &Input) -> Vec<Row> {
     let mut rows = vec![
         Row {
-            id: "carry".into(),
-            title: "Carry on".into(),
-            heading_target: Some("Carry on".into()),
-            items: i.carry_on.clone(),
-            footer: None,
-            short: false,
-        },
-        Row {
             id: "new".into(),
             title: "New since last time".into(),
             heading_target: Some("Subscriptions".into()),
             items: i.fresh.clone(),
             footer: Some("You're all caught up"),
+            empty: None,
             short: false,
         },
         Row {
@@ -90,6 +94,7 @@ pub(crate) fn plan(i: &Input) -> Vec<Row> {
             heading_target: None,
             items: fitting(&i.mix, i.minutes),
             footer: None,
+            empty: None,
             short: false,
         },
         Row {
@@ -98,6 +103,7 @@ pub(crate) fn plan(i: &Input) -> Vec<Row> {
             heading_target: Some("Shorts".into()),
             items: i.shorts.clone(),
             footer: None,
+            empty: None,
             short: true,
         },
     ];
@@ -108,11 +114,42 @@ pub(crate) fn plan(i: &Input) -> Vec<Row> {
             heading_target: Some(name.clone()),
             items: items.clone(),
             footer: None,
+            empty: None,
             short: false,
         });
     }
-    rows.retain(|r| !r.items.is_empty());
+    // The length row stays while any video has a known length, so another length can be
+    // picked; its cards give way to a line.
+    let any_length = i
+        .mix
+        .iter()
+        .any(|v| v.length.as_deref().and_then(seconds).is_some());
+    if let Some(r) = rows.iter_mut().find(|r| r.id == "length")
+        && r.items.is_empty()
+        && any_length
+    {
+        r.empty = Some("Nothing that length right now. Try a longer one.");
+    }
+    rows.retain(|r| !r.items.is_empty() || r.empty.is_some());
     rows
+}
+
+/// What the large picture shows: carry on first (the rest as small pictures), else the
+/// newest from subscriptions, else the first of the mix for a new user.
+pub(crate) fn hero(i: &Input) -> Option<Hero> {
+    if let Some((first, rest)) = i.carry_on.split_first() {
+        return Some(Hero {
+            item: first.clone(),
+            carrying: true,
+            others: rest.iter().take(5).cloned().collect(),
+        });
+    }
+    let item = i.fresh.first().or_else(|| i.mix.first())?.clone();
+    Some(Hero {
+        item,
+        carrying: false,
+        others: Vec::new(),
+    })
 }
 
 #[cfg(test)]
@@ -171,6 +208,50 @@ mod tests {
         let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["length", "topic:Music"]);
         assert!(rows.iter().all(|r| !r.items.is_empty()));
+    }
+
+    #[test]
+    fn the_length_row_stays_when_nothing_fits() {
+        let input = Input {
+            mix: vec![v("a", Some("45:00"))],
+            minutes: Some(10),
+            ..Default::default()
+        };
+        let rows = plan(&input);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "length");
+        assert!(rows[0].items.is_empty());
+        assert!(
+            rows[0]
+                .empty
+                .is_some_and(|l| l.contains("Try a longer one"))
+        );
+        // No video of known length at all: no row.
+        let none = Input {
+            mix: vec![v("a", None)],
+            ..Default::default()
+        };
+        assert!(plan(&none).is_empty());
+    }
+
+    #[test]
+    fn the_hero_carries_on_else_shows_the_newest() {
+        let mut input = Input {
+            carry_on: vec![v("c1", None), v("c2", None)],
+            fresh: vec![v("f", None)],
+            mix: vec![v("m", None)],
+            ..Default::default()
+        };
+        let h = hero(&input).expect("hero");
+        assert!(h.carrying && h.item.id == "c1" && h.others.len() == 1);
+        assert!(plan(&input).iter().all(|r| r.id != "carry"));
+        input.carry_on.clear();
+        assert_eq!(hero(&input).expect("hero").item.id, "f");
+        input.fresh.clear();
+        let h = hero(&input).expect("hero");
+        assert!(!h.carrying && h.item.id == "m");
+        input.mix.clear();
+        assert!(hero(&input).is_none());
     }
 
     #[test]

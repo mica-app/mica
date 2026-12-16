@@ -225,6 +225,25 @@ impl Delegate {
             let w = b.frame().size.width;
             b.setFrame(rect(cw - PAD - w, TITLE_Y + 4.0, w, 36.0));
         }
+        // History's controls share the row with the tabs, right-aligned.
+        let mut right = cw - PAD;
+        for (id, fixed) in [
+            ("hctl-clear", 0.0),
+            ("hctl-pause", 0.0),
+            ("hctl-search", 220.0),
+        ] {
+            if let Some(b) = tagged(&head, id) {
+                let w = if fixed > 0.0 {
+                    fixed
+                } else {
+                    b.downcast_ref::<NSButton>()
+                        .map_or(80.0, |b| b.attributedTitle().size().width.ceil() + 32.0)
+                };
+                let h = if fixed > 0.0 { 28.0 } else { 36.0 };
+                b.setFrame(rect(right - w, TABS_Y + (CHIP_TAB_H - h) / 2.0, w, h));
+                right -= w + 8.0;
+            }
+        }
         if let Some(r) = tagged(&head, "channels") {
             r.setFrame(rect(0.0, ROW_Y, cw, CHANNEL_ROW_H));
         }
@@ -444,7 +463,7 @@ impl Delegate {
             "History" => self.show_history(None),
             "Watch later" => self.load_playlist(
                 WATCH_LATER.into(),
-                "Save videos from their page to watch them later.",
+                "Nothing saved yet. Open a video and choose Save to Watch later.",
             ),
             "Playlists" => self.load_playlists(),
             "Subscriptions" => {
@@ -470,19 +489,23 @@ impl Delegate {
 
     /// Videos with a saved position that are not finished, newest first.
     fn load_carry_on(&self) {
-        self.load_store("Videos you stop partway appear here.", |s| {
-            let mut seen = std::collections::HashSet::new();
-            let mut out = Vec::new();
-            for h in s.history(300)? {
-                if out.len() >= 40 {
-                    break;
+        self.load_store(
+            "Nothing to carry on. Videos you stop partway through appear here.",
+            |s| {
+                let mut seen = std::collections::HashSet::new();
+                let mut out = Vec::new();
+                for h in s.history(300)? {
+                    if out.len() >= 40 {
+                        break;
+                    }
+                    if seen.insert(h.video_id.clone()) && s.resume_position(&h.video_id)?.is_some()
+                    {
+                        out.push(item_from_history(&h));
+                    }
                 }
-                if seen.insert(h.video_id.clone()) && s.resume_position(&h.video_id)?.is_some() {
-                    out.push(item_from_history(&h));
-                }
-            }
-            Ok(out)
-        });
+                Ok(out)
+            },
+        );
     }
 
     pub(crate) fn load_playlist(&self, id: String, empty: &'static str) {
@@ -536,7 +559,7 @@ impl Delegate {
                         ..Default::default()
                     })
                     .collect();
-                d.set_empty_line("Your playlists appear here.");
+                d.set_empty_line("No playlists yet.");
                 d.on_videos(generation, Ok(items));
             },
         );

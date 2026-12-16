@@ -36,7 +36,7 @@ mod thumbs;
 mod views;
 mod widgets;
 
-use bar::{CONTENT_X, TOP_PAD, fade_in};
+use bar::{CONTENT_X, fade_in};
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
@@ -1052,8 +1052,7 @@ impl Delegate {
         let bar = bar::build(mtm, t);
 
         // Channel header (Channel only), filled in `fill_head`.
-        let head = flip(mtm, Some(pal().bg), 0.0);
-        crate::background::soften(&head, pal().bg);
+        let head = flip(mtm, None, 0.0);
 
         // Grid.
         let layout = NSCollectionViewFlowLayout::new(mtm);
@@ -1174,10 +1173,7 @@ impl Delegate {
         let sw = CONTENT_X;
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();
-        // Pages with their own title row start at the top of the window; the rest start
-        // below the Back button.
-        let own_head = matches!(route, Route::Home) || self.page_head(&route);
-        let top = if own_head { 0.0 } else { TOP_PAD };
+        let top = 0.0;
         let above = match &route {
             Route::Channel(_) => crate::channel::head_height(&v.head, cw),
             r if self.page_head(r) => self.page_head_height(r),
@@ -1196,7 +1192,7 @@ impl Delegate {
             v.grid.reloadData();
         }
         self.size_cache(cw, ch);
-        let wy = if above > 0.0 { top + above } else { TOP_PAD };
+        let wy = top + above;
         v.watch_scroll.setFrame(rect(sw, wy, cw, h - wy));
         if !v.watch_scroll.isHidden() {
             if crate::shorts::active() {
@@ -1208,7 +1204,7 @@ impl Delegate {
         }
         v.status
             .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
-        let bar_end = ((h - 425.0) / 2.0).max(TOP_PAD) + 425.0;
+        let bar_end = ((h - 425.0) / 2.0).max(0.0) + 425.0;
         v.meter
             .setFrame(rect(16.0, (bar_end + 10.0).min(h - 24.0), 92.0, 16.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
