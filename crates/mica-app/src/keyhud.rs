@@ -24,6 +24,8 @@ struct Help {
 
 thread_local! {
     static HUD: RefCell<Option<Hud>> = const { RefCell::new(None) };
+    static PULSE: RefCell<Option<Retained<objc2_quartz_core::CALayer>>> =
+        const { RefCell::new(None) };
     static HELP: RefCell<Option<Help>> = const { RefCell::new(None) };
 }
 
@@ -124,6 +126,70 @@ pub(crate) fn flash(mtm: MainThreadMarker, host: &NSView, text: &str, pic: NSRec
     });
 }
 
+/// The round play or pause sign in the middle of the picture: it grows a little and fades.
+/// Under Reduce Motion it only fades.
+pub(crate) fn pulse(host: &NSView, svg: &str, pic: NSRect) {
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_quartz_core::{
+        CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CAShapeLayer,
+    };
+    const D: f64 = 72.0;
+    const ICON: f64 = 34.0;
+    const SECS: f64 = 0.5;
+    PULSE.with_borrow_mut(|p| {
+        if let Some(old) = p.take() {
+            old.removeFromSuperlayer();
+        }
+    });
+    let Some(root) = host.layer() else { return };
+    let disc = CALayer::new();
+    disc.setBounds(CGRect::new(CGPoint::ZERO, CGSize::new(D, D)));
+    disc.setPosition(CGPoint::new(
+        pic.origin.x + pic.size.width / 2.0,
+        pic.origin.y + pic.size.height / 2.0,
+    ));
+    disc.setCornerRadius(D / 2.0);
+    disc.setBackgroundColor(Some(&color_a(0x0B0E10, 0.62).CGColor()));
+    disc.setZPosition(5.0);
+    let sign = CAShapeLayer::new();
+    let at = (D - ICON) / 2.0;
+    sign.setFrame(CGRect::new(CGPoint::new(at, at), CGSize::new(ICON, ICON)));
+    sign.setPath(Some(&crate::icons::cg_path(
+        &crate::icons::parse(svg),
+        ICON,
+    )));
+    let ink = color(BADGE_INK).CGColor();
+    // Play is filled; pause is two lines, which have no inside.
+    sign.setFillColor(Some(&ink));
+    sign.setStrokeColor(Some(&ink));
+    sign.setLineWidth(if svg == crate::playicons::PAUSE {
+        5.0
+    } else {
+        2.0
+    });
+    disc.addSublayer(&sign);
+    disc.setOpacity(0.0);
+    root.addSublayer(&disc);
+    let run = |key: &NSString, from: f64, to: f64| {
+        let a = CABasicAnimation::animationWithKeyPath(Some(key));
+        // SAFETY: plain numbers for numeric key paths.
+        unsafe {
+            a.setFromValue(Some(&NSNumber::new_f64(from)));
+            a.setToValue(Some(&NSNumber::new_f64(to)));
+        }
+        a.setDuration(SECS);
+        a.setTimingFunction(Some(&CAMediaTimingFunction::functionWithControlPoints(
+            0.3, 0.0, 0.6, 1.0,
+        )));
+        disc.addAnimation_forKey(&a, Some(key));
+    };
+    run(ns_string!("opacity"), 1.0, 0.0);
+    if !crate::startup::reduce_motion() {
+        run(ns_string!("transform.scale"), 0.9, 1.4);
+    }
+    PULSE.with_borrow_mut(|p| *p = Some(disc));
+}
+
 pub(crate) fn toggle_help(mtm: MainThreadMarker, host: &NSView, pic: NSRect) {
     if HELP.with_borrow(Option::is_some) {
         close_help();
@@ -170,6 +236,9 @@ pub(crate) fn close_help() {
 /// The player is going away: drop both views.
 pub(crate) fn clear() {
     close_help();
+    if let Some(l) = PULSE.with_borrow_mut(Option::take) {
+        l.removeFromSuperlayer();
+    }
     if let Some(mut h) = HUD.with_borrow_mut(Option::take) {
         if let Some(t) = h.timer.take() {
             t.invalidate();

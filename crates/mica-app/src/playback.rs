@@ -74,6 +74,36 @@ define_class!(
             let _: () = unsafe { msg_send![super(self), layout] };
             guard(relayout);
         }
+
+        /// The click that brings Mica to the front does not pause the video. Test windows are
+        /// never in front, so they take it.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _e: Option<&NSEvent>) -> bool {
+            std::env::var_os("MICA_TEST_WINDOW").is_some()
+        }
+
+        /// A click on the picture plays or pauses; the second click of a double click undoes
+        /// that and changes full screen, as on YouTube.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, e: &NSEvent) {
+            guard(|| {
+                let at = self.convertPoint_fromView(e.locationInWindow(), None);
+                let on_picture = at.y < pic_rect(self).size.height;
+                if MINI.get() || !on_picture || !has_player() {
+                    // SAFETY: calling the superclass implementation.
+                    let _: () = unsafe { msg_send![super(self), mouseDown: e] };
+                    return;
+                }
+                match e.clickCount() {
+                    1 => act(Act::PlayPause),
+                    2 => {
+                        toggle();
+                        toggle_full_screen();
+                    }
+                    _ => {}
+                }
+            })
+        }
     }
 );
 
@@ -108,8 +138,13 @@ define_class!(
                     with(|x| {
                         if let Some(p) = &x.player {
                             p.set_volume(s.doubleValue() as f32);
+                            // Turning it up means the person wants to hear it.
+                            if p.muted() && s.doubleValue() > 0.0 && !kept_silent() {
+                                p.set_muted(false);
+                            }
                         }
                     });
+                    refresh();
                 }
             })
         }
@@ -461,7 +496,7 @@ fn build_controls(mtm: MainThreadMarker) {
     let play = icon(crate::playicons::PAUSE, "Pause", sel!(togglePlay:));
     play.setIdentifier(Some(ns_string!("pause")));
     let next = icon(crate::playicons::NEXT, "Next video", sel!(nextVideo:));
-    let mute = icon(crate::playicons::VOLUME, "Mute", sel!(toggleMute:));
+    let mute = icon(crate::playicons::speaker(3), "Mute", sel!(toggleMute:));
     // SAFETY: slider target and action are set once; the target outlives the slider.
     let (seek, volume) = unsafe {
         let seek = NSSlider::sliderWithValue_minValue_maxValue_target_action(
@@ -808,7 +843,15 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         Act::PlayPause => {
             let was = with(|s| s.player.as_ref().is_some_and(Player::is_playing)).unwrap_or(false);
             toggle();
-            Some(if was { "Paused" } else { "Playing" }.into())
+            if let Some(host) = with(|s| s.player.is_some().then(|| s.host.clone())).flatten() {
+                let sign = if was {
+                    crate::playicons::PAUSE
+                } else {
+                    crate::playicons::PLAY
+                };
+                crate::keyhud::pulse(&host, sign, pic_rect(&host));
+            }
+            None
         }
         Act::Seek(d) => {
             seek_by(f64::from(d));
@@ -830,10 +873,7 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         .flatten(),
         Act::Mute => with(|s| {
             let p = s.player.as_ref()?;
-            // Test runs stay silent whatever is pressed.
-            let silent = std::env::var_os("MICA_TEST_WINDOW").is_some()
-                || std::env::var_os("MICA_TEST_MUTE").is_some();
-            let to = !p.muted() || silent;
+            let to = !p.muted() || kept_silent();
             p.set_muted(to);
             Some(if to { "Muted" } else { "Sound on" }.to_owned())
         })
@@ -933,9 +973,17 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
             None
         }
     };
+    if matches!(a, Act::Volume(_) | Act::Mute) {
+        refresh();
+    }
     if let Some(t) = said {
         say(mtm, &t);
     }
+}
+
+/// Test runs stay silent whatever is pressed.
+fn kept_silent() -> bool {
+    std::env::var_os("MICA_TEST_WINDOW").is_some() || std::env::var_os("MICA_TEST_MUTE").is_some()
 }
 
 /// The chapters of the video on the page: names by the time, gaps in the timeline.
@@ -1479,25 +1527,17 @@ fn refresh() {
             layout_gaps(c, &s.chapters, dur);
         }
         let muted = p.muted();
-        let want = if muted { "muted" } else { "sound" };
+        let bars = crate::playicons::bars(p.volume(), muted);
+        let want = format!("{bars} {muted}");
         if c.mute.identifier().is_none_or(|i| i.to_string() != want)
             && let Some(m) = MainThreadMarker::new()
         {
-            c.mute.setIdentifier(Some(&NSString::from_str(want)));
+            c.mute.setIdentifier(Some(&NSString::from_str(&want)));
             let name = if muted { "Sound on" } else { "Mute" };
             c.mute.setToolTip(Some(&NSString::from_str(name)));
             c.mute
                 .setAccessibilityLabel(Some(&NSString::from_str(name)));
-            crate::playicons::set_icon(
-                m,
-                &c.mute,
-                if muted {
-                    crate::playicons::MUTED
-                } else {
-                    crate::playicons::VOLUME
-                },
-                BADGE_INK,
-            );
+            crate::playicons::set_icon(m, &c.mute, crate::playicons::speaker(bars), BADGE_INK);
         }
         c.time.setStringValue(&NSString::from_str(&format!(
             "{} / {}",
@@ -2095,6 +2135,54 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
             }
         }
         eprintln!("real {step} ok");
+        return;
+    }
+    if let Some(v) = step
+        .strip_prefix("volume:")
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        if let Some((sl, t)) = with(|s| {
+            s.controls
+                .as_ref()
+                .map(|c| (c.volume.clone(), s.target.clone()))
+        })
+        .flatten()
+        {
+            sl.setDoubleValue(v);
+            // SAFETY: the slider's own action on its own target.
+            let _: () = unsafe { msg_send![&*t, volumeSlider: &*sl] };
+            with(|s| s.player.as_ref().map(|p| p.set_muted(false)));
+            refresh();
+            with(|s| s.player.as_ref().map(|p| p.set_muted(true)));
+            let icon = with(|s| {
+                s.controls
+                    .as_ref()
+                    .and_then(|c| c.mute.identifier())
+                    .map(|i| i.to_string())
+            });
+            eprintln!("real volume:{v} icon={icon:?}");
+        }
+        return;
+    }
+    if step == "click:picture" {
+        let pic = pic_rect(&host);
+        let at = host.convertPoint_toView(
+            NSPoint::new(pic.size.width / 3.0, pic.size.height / 3.0),
+            None,
+        );
+        let hit = win
+            .contentView()
+            .and_then(|c| c.hitTest(at))
+            .is_some_and(|v| std::ptr::eq(&*v as *const NSView, &**host as *const NSView));
+        for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+            if let Some(e) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind, at, NSEventModifierFlags::empty(), 0.0, win.windowNumber(), None, 0, 1, 1.0,
+            ) {
+                win.sendEvent(&e);
+            }
+        }
+        let playing = with(|s| s.player.as_ref().map(Player::is_playing)).flatten();
+        eprintln!("real click:picture hit_video={hit} playing={playing:?}");
         return;
     }
     if let Some(which) = step.strip_prefix("click:") {
