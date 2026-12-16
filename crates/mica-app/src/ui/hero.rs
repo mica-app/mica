@@ -7,8 +7,7 @@
 #![allow(dead_code)]
 
 use super::*;
-use objc2_core_graphics::CGColor;
-use objc2_quartz_core::CAGradientLayer;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const MINI_W: f64 = 132.0;
 const MINI_H: f64 = 74.0;
@@ -79,7 +78,6 @@ pub(crate) struct Hero {
     pic: Retained<FlipView>,
     lo: Retained<FlipView>,
     hi: Retained<FlipView>,
-    shade: [Retained<CAGradientLayer>; 2],
     title: Retained<NSTextField>,
     meta: Retained<NSTextField>,
     track: Retained<FlipView>,
@@ -146,35 +144,62 @@ const DARK_V: [(f64, f64); 11] = [
     (0.940, 1.0),
 ];
 
-/// A fixed gradient layer of `rgb` whose alpha follows `stops` (alpha before the first
-/// stop is the first value, after the last the last value).
-fn gradient(vertical: bool, rgb: u32, stops: &[(f64, f64)]) -> Retained<CAGradientLayer> {
-    let g = CAGradientLayer::new();
-    let first = stops.first().map_or(0.0, |s| s.1);
-    let last = stops.last().map_or(0.0, |s| s.1);
-    let mut pts = vec![(0.0, first)];
-    pts.extend_from_slice(stops);
-    pts.push((1.0, last));
-    let colors: Vec<Retained<AnyObject>> = pts
-        .iter()
-        .map(|(_, a)| {
-            let cg: Retained<CGColor> = color_a(rgb, *a).CGColor();
-            // SAFETY: CGColor is toll-free bridged to an object CAGradientLayer accepts.
-            unsafe { Retained::cast_unchecked(cg) }
+/// Linear interpolation of `stops` (alpha before the first and after the last is flat).
+fn at(stops: &[(f64, f64)], t: f64) -> f64 {
+    let (first, last) = (stops[0], stops[stops.len() - 1]);
+    if t <= first.0 {
+        return first.1;
+    }
+    if t >= last.0 {
+        return last.1;
+    }
+    let i = stops.iter().position(|s| s.0 >= t).unwrap_or(1).max(1);
+    let (a, b) = (stops[i - 1], stops[i]);
+    a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0)
+}
+
+/// The ground colour the fade melts into, set when a hero is built.
+static GROUND: AtomicU32 = AtomicU32::new(0x0B_0B0B);
+
+/// The bake for a picture key: the large picture (`hero/…`) and its small one (`herolo/…`)
+/// get the page's fade written into their pixels at decode time (off the main thread), so
+/// scrolling moves one plain bitmap instead of masks and gradients.
+pub(crate) fn bake_for(key: &str) -> Option<impl Fn(&mut [u8], usize, usize, usize) + use<>> {
+    (key.starts_with("hero/") || key.starts_with("herolo/")).then(|| {
+        let g = GROUND.load(Ordering::Relaxed);
+        move |px: &mut [u8], w: usize, h: usize, stride: usize| bake(px, w, h, stride, g)
+    })
+}
+
+fn bake(px: &mut [u8], w: usize, h: usize, stride: usize, ground: u32) {
+    let col = |i: usize| (w.max(1), i);
+    let _ = col;
+    let xs: Vec<(f64, f64)> = (0..w)
+        .map(|x| {
+            let t = (x as f64 + 0.5) / w as f64;
+            (at(&MASK_H, t), 1.0 - at(&DARK_H, t))
         })
         .collect();
-    // SAFETY: an array of CGColors, as `colors` requires.
-    unsafe { g.setColors(Some(&NSArray::from_retained_slice(&colors))) };
-    let at: Vec<Retained<NSNumber>> = pts.iter().map(|(l, _)| NSNumber::new_f64(*l)).collect();
-    g.setLocations(Some(&NSArray::from_retained_slice(&at)));
-    if vertical {
-        g.setStartPoint(NSPoint::new(0.5, 0.0));
-        g.setEndPoint(NSPoint::new(0.5, 1.0));
-    } else {
-        g.setStartPoint(NSPoint::new(0.0, 0.5));
-        g.setEndPoint(NSPoint::new(1.0, 0.5));
+    let g = [
+        (ground & 0xFF) as f64,
+        ((ground >> 8) & 0xFF) as f64,
+        ((ground >> 16) & 0xFF) as f64,
+    ];
+    for y in 0..h {
+        let t = (y as f64 + 0.5) / h as f64;
+        let (mv, keep_v) = (at(&MASK_V, t), 1.0 - at(&DARK_V, t));
+        let row = &mut px[y * stride..y * stride + w * 4];
+        for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (mh, keep_h) = xs[x];
+            let a = mh * mv;
+            let keep = keep_h * keep_v;
+            for c in 0..3 {
+                let v = f64::from(p[c]) * keep + g[c] * (1.0 - keep);
+                p[c] = (v * a).round().min(255.0) as u8;
+            }
+            p[3] = (a * 255.0).round() as u8;
+        }
     }
-    g
 }
 
 impl Hero {
@@ -216,10 +241,10 @@ impl Hero {
         // carries the left one. Text and buttons are outside both.
         let fade = flip(mtm, None, 0.0);
         fade.setWantsLayer(true);
-        let pic = flip(mtm, Some(pal().bg), 0.0);
+        let pic = flip(mtm, None, 0.0);
         // `lo` is the small picture, there at once; `hi` is the sharp one, shown (by
         // `set_image`, 280 ms fade) only when it is fully decoded.
-        let lo = flip(mtm, Some(pal().soft), 0.0);
+        let lo = flip(mtm, None, 0.0);
         let hi = flip(mtm, None, 0.0);
         for v in [&pic, &lo, &hi] {
             v.setWantsLayer(true);
@@ -228,28 +253,18 @@ impl Hero {
         pic.addSubview(&hi);
         fade.addSubview(&pic);
         root.addSubview(&fade);
-        let shade = [
-            gradient(false, pal().bg, &DARK_H),
-            gradient(true, pal().bg, &DARK_V),
-        ];
-        if let (Some(l), Some(c), Some(ll), Some(hl)) =
-            (pic.layer(), fade.layer(), lo.layer(), hi.layer())
-        {
-            for v in [&ll, &hl] {
-                // SAFETY: framework constant, only read.
-                v.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
-            }
+        if let Some(hl) = hi.layer() {
+            // SAFETY: framework constants, only read.
+            let g = unsafe { objc2_quartz_core::kCAGravityResizeAspectFill };
+            hl.setContentsGravity(g);
             hl.setName(Some(&NSString::from_str(FADE_IN_LAYER)));
             hl.setOpacity(0.0);
-            // SAFETY: fresh gradient layers, owned by their layers from here on.
-            unsafe {
-                l.setMask(Some(&gradient(false, 0x00_0000, &MASK_H)));
-                c.setMask(Some(&gradient(true, 0x00_0000, &MASK_V)));
-            }
-            for g in &shade {
-                l.addSublayer(g);
-            }
         }
+        if let Some(ll) = lo.layer() {
+            // SAFETY: framework constant, only read.
+            ll.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
+        }
+        GROUND.store(pal().bg, Ordering::Relaxed);
         let title = wrapping(mtm, "", 40.0, true, pal().ink, 4);
         let meta = label(mtm, "", 15.5, false, pal().ink);
         let track = flip(mtm, Some(pal().line), 3.0);
@@ -267,7 +282,6 @@ impl Hero {
             pic,
             lo,
             hi,
-            shade,
             title,
             meta,
             track,
@@ -347,6 +361,7 @@ impl Hero {
         // The small picture first (usually cached by the mini below), then the sharp one.
         let id = item.video.id.clone();
         set_image(&self.hi, None);
+        crate::with_app(|d| d.purge_pinned());
         let lo_urls =
             images::card_sources(&id, false, MINI_W * 2.0, item.video.thumbnail.as_deref());
         let hi_urls: Vec<String> = images::thumb_url_named(&id, "maxresdefault")
@@ -355,9 +370,30 @@ impl Hero {
             .chain(item.video.thumbnail.clone())
             .collect();
         let (lo, hi) = (self.lo.clone(), self.hi.clone());
+        // Once the sharp picture shows, the small one is freed (a surface, not a cache entry).
+        {
+            let (lo, hi, lo_key) = (lo.clone(), hi.clone(), format!("herolo/{id}"));
+            let block = block2::RcBlock::new(move |t: std::ptr::NonNull<NSTimer>| {
+                guard(|| {
+                    let shown = // SAFETY: main thread; only checks that contents are set.
+                    hi.layer().is_some_and(|l| unsafe { l.contents() }.is_some());
+                    if shown {
+                        set_image(&lo, None);
+                        lo.setIdentifier(None);
+                        crate::with_app(|d| d.drop_picture(&lo_key));
+                        // SAFETY: the timer is valid inside its own callback.
+                        unsafe { t.as_ref().invalidate() };
+                    }
+                })
+            });
+            // SAFETY: a repeating main-run-loop timer that stops itself once the sharp
+            // picture is in; the block owns its views.
+            let _ =
+                unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.4, true, &block) };
+        }
         crate::with_app(|d| {
-            d.image_into_any(&lo, &format!("{id}/mini"), lo_urls, (MINI_W * 2.0) as i32);
-            d.image_into_any(&hi, &format!("hq720/{id}"), hi_urls, 960);
+            d.image_into_any(&lo, &format!("herolo/{id}"), lo_urls, 320);
+            d.image_into_any(&hi, &format!("hero/{id}"), hi_urls, 960);
         });
         for m in self.minis.drain(..) {
             m.removeFromSuperview();
@@ -419,17 +455,7 @@ impl Hero {
         for v in [&self.lo, &self.hi] {
             v.setFrame(rect(0.0, 0.0, pw, h));
         }
-        if let Some(l) = self.pic.layer() {
-            if let Some(m) = l.mask() {
-                m.setFrame(rect(0.0, 0.0, pw, h));
-            }
-            for g in &self.shade {
-                g.setFrame(rect(0.0, 0.0, pw, h));
-            }
-        }
-        if let Some(m) = self.fade.layer().and_then(|l| l.mask()) {
-            m.setFrame(rect(0.0, 0.0, w, h));
-        }
+
         let tx = PAD + 4.0;
         let tw = (w * 0.44).min(440.0);
         let th = text_height(&self.title, tw).min(4.0 * 44.0);

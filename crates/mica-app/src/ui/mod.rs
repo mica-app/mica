@@ -29,6 +29,7 @@ mod bar;
 mod demo;
 pub(crate) mod hero;
 mod home_view;
+pub(crate) mod motion;
 pub(crate) mod restyle;
 pub(crate) mod rows;
 mod shelf;

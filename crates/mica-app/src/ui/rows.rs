@@ -9,11 +9,9 @@
 // shortcut: part D wires the callbacks; remove this allow when it has.
 #![allow(dead_code)]
 
+use super::motion;
 use super::*;
 use objc2_app_kit::NSClickGestureRecognizer;
-use objc2_quartz_core::{
-    CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut,
-};
 use std::cell::RefCell;
 
 const HEAD_H: f64 = 44.0;
@@ -22,9 +20,9 @@ const ROW_GAP: f64 = 28.0;
 const WIDE_W: f64 = 300.0;
 const SHORT_CARD_W: f64 = 150.0;
 const POOL_KEEP: usize = 6;
-const SLIDE_SECS: f64 = 0.22;
 
 type Callback = Rc<dyn Fn(&str)>;
+type KeyHandler = Rc<dyn Fn(u16) -> bool>;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Section {
@@ -45,6 +43,8 @@ enum Act {
     Heading(usize),
     Scroll(usize, f64),
     Open(String),
+    Hover(Option<NSPoint>),
+    WatchLater,
 }
 
 struct TargetIvars(Rc<dyn Fn(Act, Option<String>)>);
@@ -73,6 +73,21 @@ define_class!(
             })
         }
 
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, e: &NSEvent) {
+            guard(|| (self.ivars().0)(Act::Hover(Some(e.locationInWindow())), None))
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _e: &NSEvent) {
+            guard(|| (self.ivars().0)(Act::Hover(None), None))
+        }
+
+        #[unsafe(method(watchLater:))]
+        fn watch_later(&self, _b: &NSButton) {
+            guard(|| (self.ivars().0)(Act::WatchLater, None))
+        }
+
         #[unsafe(method(clicked:))]
         fn clicked(&self, g: &NSClickGestureRecognizer) {
             guard(|| {
@@ -88,7 +103,7 @@ define_class!(
     }
 );
 
-struct ScrollIvars(RefCell<Option<Rc<dyn Fn()>>>);
+struct ScrollIvars(RefCell<Option<Rc<dyn Fn()>>>, RefCell<Option<KeyHandler>>);
 
 define_class!(
     /// A row's horizontal scroller: tells the pool whenever the visible part moves.
@@ -99,6 +114,23 @@ define_class!(
     struct RowScroll;
 
     impl RowScroll {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            self.ivars().1.borrow().is_some()
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, e: &NSEvent) {
+            guard(|| {
+                let cb = self.ivars().1.borrow().clone();
+                if cb.is_some_and(|f| f(e.keyCode())) {
+                    return;
+                }
+                // SAFETY: the superclass implements this method with this signature.
+                let _: () = unsafe { msg_send![super(self), keyDown: e] };
+            })
+        }
+
         #[unsafe(method(reflectScrolledClipView:))]
         fn reflect(&self, clip: &NSClipView) {
             guard(|| {
@@ -125,6 +157,11 @@ struct Row {
     free: Vec<Retained<NSView>>,
     card_w: f64,
     card_h: f64,
+    /// Top of the heading in the page, set by `layout`.
+    top: f64,
+    /// Whether the row has cards: it touches the visible part of the page, or is the
+    /// next one below.
+    active: bool,
 }
 
 #[derive(Default)]
@@ -135,6 +172,10 @@ struct Callbacks {
 }
 
 struct State {
+    focus: Option<(usize, usize)>,
+    hover: Option<Retained<NSButton>>,
+    cb_later: Option<Callback>,
+    vclip: Option<Retained<NSClipView>>,
     target: Option<Retained<RowsTarget>>,
     rows: Vec<Row>,
     cb: Callbacks,
@@ -161,19 +202,9 @@ fn backed(scroll: &NSScrollView, doc: &NSView) {
 }
 
 fn animate(v: &NSView, key_path: &str, from: f64, to: f64) {
-    let Some(l) = v.layer() else { return };
-    let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(key_path)));
-    // SAFETY: plain numbers for a numeric key path.
-    unsafe {
-        a.setFromValue(Some(&NSNumber::new_f64(from)));
-        a.setToValue(Some(&NSNumber::new_f64(to)));
+    if let Some(l) = v.layer() {
+        motion::animate(&l, key_path, from, to, motion::CHANGE_SECS);
     }
-    a.setDuration(SLIDE_SECS);
-    a.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
-        // SAFETY: framework constant, only read.
-        unsafe { kCAMediaTimingFunctionEaseOut },
-    )));
-    l.addAnimation_forKey(&a, Some(&NSString::from_str(key_path)));
 }
 
 fn animate_slide(v: &NSView, from: f64) {
@@ -213,6 +244,10 @@ fn card_size(short: bool) -> (f64, f64) {
 impl Rows {
     pub(crate) fn new(mtm: MainThreadMarker) -> Rows {
         let st = Rc::new(RefCell::new(State {
+            focus: None,
+            hover: None,
+            cb_later: None,
+            vclip: None,
             target: None,
             rows: Vec::new(),
             cb: Callbacks::default(),
@@ -230,13 +265,48 @@ impl Rows {
         // SAFETY: `init` on a freshly allocated object of this class.
         let target: Retained<RowsTarget> = unsafe { msg_send![super(target), init] };
         st.borrow_mut().target = Some(target.clone());
-        let scroll = NSScrollView::new(mtm);
+        let scroll: Retained<RowScroll> = {
+            let a = RowScroll::alloc(mtm)
+                .set_ivars(ScrollIvars(RefCell::new(None), RefCell::new(None)));
+            // SAFETY: `init` on a freshly allocated object of this class.
+            unsafe { msg_send![super(a), init] }
+        };
+        let weak = Rc::downgrade(&st);
+        *scroll.ivars().0.borrow_mut() = Some(Rc::new(move || {
+            if let Some(st) = weak.upgrade() {
+                Rows::update_active(&st);
+            }
+        }));
+        let weak = Rc::downgrade(&st);
+        *scroll.ivars().1.borrow_mut() = Some(Rc::new(move |code| {
+            weak.upgrade().is_some_and(|st| Rows::key(&st, code))
+        }));
+        st.borrow_mut().vclip = Some(scroll.contentView());
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
         scroll.setAutohidesScrollers(true);
         let doc = flip(mtm, None, 0.0);
         backed(&scroll, &doc);
         scroll.setDocumentView(Some(&doc));
+        let scroll: Retained<NSScrollView> = Retained::into_super(scroll);
+        {
+            // Pointer tracking over the whole page: the Watch later button follows it.
+            let t: &AnyObject = &target;
+            // SAFETY: the target outlives the tracking area through `Rows`.
+            let ta = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    NSRect::ZERO,
+                    NSTrackingAreaOptions::MouseMoved
+                        | NSTrackingAreaOptions::MouseEnteredAndExited
+                        | NSTrackingAreaOptions::ActiveInKeyWindow
+                        | NSTrackingAreaOptions::InVisibleRect,
+                    Some(t),
+                    None,
+                )
+            };
+            scroll.addTrackingArea(&ta);
+        }
         Rows {
             mtm,
             scroll,
@@ -316,8 +386,23 @@ impl Rows {
                     let b = clip.bounds();
                     let max = (r.doc.frame().size.width - b.size.width).max(0.0);
                     let x = (b.origin.x + dir * b.size.width * 0.8).clamp(0.0, max);
-                    clip.scrollToPoint(NSPoint::new(x, 0.0));
-                    r.scroller.reflectScrolledClipView(&clip);
+                    glide(&r.scroller, x);
+                }
+            }
+            Act::Hover(p) => Rows::hover(st, p),
+            Act::WatchLater => {
+                let (cb, id) = {
+                    let s = st.borrow();
+                    let id = s
+                        .hover
+                        .as_ref()
+                        .and_then(|b| sup(b))
+                        .and_then(|c| c.identifier())
+                        .and_then(|i| i.to_string().split_once('\t').map(|x| x.1.to_owned()));
+                    (s.cb_later.clone(), id)
+                };
+                if let (Some(cb), Some(id)) = (cb, id) {
+                    cb(&id);
                 }
             }
             Act::Open(tag) => {
@@ -433,7 +518,12 @@ impl Rows {
         }
         scroller.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
         scroller.reflectScrolledClipView(&scroller.contentView());
-        Rows::refresh_row(&self.st, id, animate && !crate::startup::reduce_motion());
+        Rows::refresh_row(
+            &self.st,
+            id,
+            animate && !crate::startup::reduce_motion(),
+            usize::MAX,
+        );
     }
 
     /// Add items to the end of one section; only the new cards are laid out.
@@ -454,7 +544,8 @@ impl Rows {
         let mtm = self.mtm;
         let (card_w, card_h) = card_size(sec.short);
         let scroller: Retained<RowScroll> = {
-            let a = RowScroll::alloc(mtm).set_ivars(ScrollIvars(RefCell::new(None)));
+            let a = RowScroll::alloc(mtm)
+                .set_ivars(ScrollIvars(RefCell::new(None), RefCell::new(None)));
             // SAFETY: `init` on a freshly allocated object of this class.
             unsafe { msg_send![super(a), init] }
         };
@@ -468,7 +559,7 @@ impl Rows {
         let id = sec.id.clone();
         *scroller.ivars().0.borrow_mut() = Some(Rc::new(move || {
             if let Some(st) = weak.upgrade() {
-                Rows::refresh_row(&st, &id, false);
+                Rows::refresh_row(&st, &id, false, usize::MAX);
             }
         }));
         let target: &AnyObject = &self.target;
@@ -511,17 +602,19 @@ impl Rows {
             free: Vec::new(),
             card_w,
             card_h,
+            top: 0.0,
+            active: false,
         }
     }
 
     /// Position everything for a content width, then fill the visible cards.
     pub(crate) fn layout(&self, width: f64) {
-        let ids: Vec<String>;
         {
             let mut s = self.st.borrow_mut();
             s.width = width;
             let mut y = s.header_h + 8.0;
-            for r in s.rows.iter() {
+            for r in s.rows.iter_mut() {
+                r.top = y;
                 let n = r.sec.items.len() as f64;
                 let doc_w = PAD * 2.0 + n * (r.card_w + GAP_X) - GAP_X;
                 let avail = (width - PAD * 2.0 - 80.0).max(80.0);
@@ -555,33 +648,35 @@ impl Rows {
                 y += ROW_GAP;
             }
             self.doc.setFrame(rect(0.0, 0.0, width, y));
-            ids = s.rows.iter().map(|r| r.sec.id.clone()).collect();
         }
-        for id in ids {
-            Rows::refresh_row(&self.st, &id, false);
-        }
+        Rows::update_active(&self.st);
     }
 
     /// Create the cards that should be visible and recycle those that should not.
-    fn refresh_row(st: &Rc<RefCell<State>>, id: &str, fade: bool) {
+    /// Returns true when `budget` stopped it before every wanted card was built.
+    fn refresh_row(st: &Rc<RefCell<State>>, id: &str, fade: bool, budget: usize) -> bool {
         let mut need_more = None;
+        let mut left = false;
         {
             // Busy means a layout is moving views; it refreshes every row when it ends.
             let Ok(mut s) = st.try_borrow_mut() else {
-                return;
+                return false;
             };
             let more = s.cb.more.clone();
             let target = s.target.clone();
             let Some(r) = s.rows.iter_mut().find(|r| r.sec.id == id) else {
-                return;
+                return false;
             };
+            if !r.active {
+                return false;
+            }
             let b = r.scroller.contentView().bounds();
             let step = r.card_w + GAP_X;
             let (x0, vw) = (b.origin.x, b.size.width.max(step));
             let n = r.sec.items.len();
-            // One screen width either side of what is shown (plan, done-means target 6).
-            let first = (((x0 - vw - PAD) / step).floor().max(0.0)) as usize;
-            let last = ((((x0 + 2.0 * vw - PAD) / step).ceil().max(0.0)) as usize).min(n);
+            // What is shown plus one card each side.
+            let first = (((x0 - PAD) / step).floor() - 1.0).max(0.0) as usize;
+            let last = ((((x0 + vw - PAD) / step).ceil() + 1.0).max(0.0) as usize).min(n);
             let gone: Vec<usize> = r
                 .assigned
                 .keys()
@@ -600,11 +695,17 @@ impl Rows {
             }
             r.free.truncate(POOL_KEEP);
             let mtm = MainThreadMarker::new();
+            let mut made = 0;
             for i in first..last {
                 if r.assigned.contains_key(&i) {
                     continue;
                 }
-                let Some(mtm) = mtm else { return };
+                if made >= budget {
+                    left = true;
+                    break;
+                }
+                made += 1;
+                let Some(mtm) = mtm else { return false };
                 let v = r.free.pop().unwrap_or_else(|| {
                     let c = build_card(mtm);
                     c.setWantsLayer(true);
@@ -646,5 +747,294 @@ impl Rows {
         if let Some((m, id)) = need_more {
             m(&id);
         }
+        left
     }
+
+    /// Give cards to the rows that touch the visible part of the page and to the next one
+    /// below, and take them back from the rest (cards to the pool, pictures emptied). The
+    /// next row is built two cards per frame so it is ready before it is needed.
+    fn update_active(st: &Rc<RefCell<State>>) {
+        let mut work: Vec<(String, bool)> = Vec::new();
+        {
+            let Ok(mut s) = st.try_borrow_mut() else {
+                return;
+            };
+            let Some(clip) = s.vclip.clone() else { return };
+            let b = clip.bounds();
+            let (y0, y1) = (b.origin.y, b.origin.y + b.size.height);
+            let vis: Vec<bool> = s
+                .rows
+                .iter()
+                .map(|r| r.top + HEAD_H < y1 && r.top + HEAD_H + r.card_h > y0)
+                .collect();
+            let next = match vis.iter().rposition(|v| *v) {
+                Some(i) => i + 1,
+                None => s
+                    .rows
+                    .iter()
+                    .position(|r| r.top + HEAD_H >= y1)
+                    .unwrap_or(usize::MAX),
+            };
+            for (i, r) in s.rows.iter_mut().enumerate() {
+                let want = vis[i] || i == next;
+                if r.active && !want {
+                    release_row(r);
+                }
+                r.active = want;
+                if want {
+                    work.push((r.sec.id.clone(), !vis[i]));
+                }
+            }
+        }
+        let mut again = false;
+        for (id, lookahead) in work {
+            again |= Rows::refresh_row(st, &id, false, if lookahead { 2 } else { usize::MAX });
+        }
+        if again {
+            let weak = Rc::downgrade(st);
+            let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
+                guard(|| {
+                    if let Some(st) = weak.upgrade() {
+                        Rows::update_active(&st);
+                    }
+                })
+            });
+            // SAFETY: a one-shot timer on the main run loop; the block owns a weak handle.
+            let _ = unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, false, &block)
+            };
+        }
+    }
+
+    /// The Watch later button on a hovered card was pressed (video id).
+    pub(crate) fn on_watch_later(&self, f: Rc<dyn Fn(&str)>) {
+        self.st.borrow_mut().cb_later = Some(f);
+    }
+
+    /// Move the Watch later button to the card under the pointer (fading over 140 ms),
+    /// or hide it.
+    fn hover(st: &Rc<RefCell<State>>, p: Option<NSPoint>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let (btn, target) = {
+            let mut s = st.borrow_mut();
+            if s.hover.is_none()
+                && let Some(t) = s.target.clone()
+            {
+                let t: &AnyObject = &t;
+                let b = pill_button(mtm, "Watch later", Some(t), sel!(watchLater:), false);
+                b.setWantsLayer(true);
+                s.hover = Some(b);
+            }
+            (s.hover.clone(), s.vclip.clone())
+        };
+        let (Some(btn), Some(clip)) = (btn, target) else {
+            return;
+        };
+        let card = p.and_then(|p| {
+            let win = clip.window()?;
+            let content = win.contentView()?;
+            let sv = sup(&content)?;
+            let hit = content.hitTest(sv.convertPoint_fromView(p, None))?;
+            let mut v = Some(hit);
+            while let Some(x) = v {
+                if x.identifier().is_some_and(|i| i.to_string().contains('\t')) {
+                    return Some(x);
+                }
+                v = sup(&x);
+            }
+            None
+        });
+        match card {
+            Some(c) if sup(&btn).as_deref() != Some(&*c) => {
+                btn.removeFromSuperview();
+                let w = c.frame().size.width;
+                btn.sizeToFit();
+                let bw = btn.frame().size.width.max(96.0);
+                btn.setFrame(rect(w - bw - 10.0, 10.0, bw, 32.0));
+                btn.setToolTip(Some(&NSString::from_str("Save to Watch later")));
+                c.addSubview(&btn);
+                if let Some(l) = btn.layer() {
+                    l.setOpacity(1.0);
+                    if !crate::startup::reduce_motion() {
+                        motion::animate(&l, "opacity", 0.0, 1.0, motion::POINT_SECS);
+                    }
+                }
+            }
+            Some(_) => {}
+            None => btn.removeFromSuperview(),
+        }
+    }
+
+    /// Arrow keys walk between cards and rows, Return opens the focused card.
+    fn key(st: &Rc<RefCell<State>>, code: u16) -> bool {
+        // 123 left, 124 right, 125 down, 126 up, 36 and 76 Return.
+        if !matches!(code, 123..=126 | 36 | 76) {
+            return false;
+        }
+        let (row, idx, id) = {
+            let s = st.borrow();
+            if s.rows.is_empty() {
+                return false;
+            }
+            let (mut row, mut idx) = s.focus.unwrap_or_else(|| {
+                let r = s.rows.iter().position(|r| r.active).unwrap_or(0);
+                (r, 0)
+            });
+            row = row.min(s.rows.len() - 1);
+            let n = s.rows[row].sec.items.len();
+            idx = idx.min(n.saturating_sub(1));
+            match code {
+                123 => idx = idx.saturating_sub(1),
+                124 => idx = (idx + 1).min(n.saturating_sub(1)),
+                125 | 126 => {
+                    let nr = if code == 125 {
+                        (row + 1).min(s.rows.len() - 1)
+                    } else {
+                        row.saturating_sub(1)
+                    };
+                    if s.rows[nr].sec.items.is_empty() {
+                        return true;
+                    }
+                    row = nr;
+                    idx = idx.min(s.rows[nr].sec.items.len() - 1);
+                }
+                _ => {
+                    let cb = s.cb.open.clone();
+                    let id = s.rows[row].sec.items.get(idx).map(|i| i.id.clone());
+                    drop(s);
+                    if let (Some(cb), Some(id)) = (cb, id) {
+                        cb(&id);
+                    }
+                    return true;
+                }
+            }
+            (
+                row,
+                idx,
+                s.rows[row].sec.items.get(idx).map(|i| i.id.clone()),
+            )
+        };
+        let _ = id;
+        st.borrow_mut().focus = Some((row, idx));
+        Rows::reveal(st, row, idx);
+        true
+    }
+
+    /// Scroll the page and the row so the focused card is on screen, then ring it.
+    fn reveal(st: &Rc<RefCell<State>>, row: usize, idx: usize) {
+        {
+            let s = st.borrow();
+            let (Some(r), Some(vclip)) = (s.rows.get(row), s.vclip.clone()) else {
+                return;
+            };
+            let step = r.card_w + GAP_X;
+            let (cx, b) = (PAD + idx as f64 * step, r.scroller.contentView().bounds());
+            if cx < b.origin.x + PAD {
+                glide(&r.scroller, (cx - PAD).max(0.0));
+            } else if cx + r.card_w > b.origin.x + b.size.width - PAD {
+                glide(&r.scroller, cx + r.card_w - b.size.width + PAD);
+            }
+            let v = vclip.bounds();
+            let (top, bottom) = (r.top, r.top + HEAD_H + r.card_h + 24.0);
+            let y = if top < v.origin.y {
+                Some(top - 8.0)
+            } else if bottom > v.origin.y + v.size.height {
+                Some(bottom - v.size.height)
+            } else {
+                None
+            };
+            if let Some(y) = y
+                && let Some(sv) = sup(&vclip).and_then(|v| v.downcast::<NSScrollView>().ok())
+            {
+                vclip.scrollToPoint(NSPoint::new(0.0, y.max(0.0)));
+                sv.reflectScrolledClipView(&vclip);
+            }
+        }
+        Rows::update_active(st);
+        Rows::ring(st);
+    }
+
+    /// Put the focus ring on the focused card and take it off the others.
+    fn ring(st: &Rc<RefCell<State>>) {
+        let s = st.borrow();
+        for (ri, r) in s.rows.iter().enumerate() {
+            for (i, v) in &r.assigned {
+                let on = s.focus == Some((ri, *i));
+                if let Some(l) = thumb(v).and_then(|t| t.layer()) {
+                    l.setBorderWidth(if on { 2.0 } else { 0.0 });
+                    if on {
+                        l.setBorderColor(Some(&color(pal().acc).CGColor()));
+                        // SAFETY: framework constant, only read.
+                        // SAFETY: a live view and a framework constant.
+                        unsafe {
+                            NSAccessibilityPostNotification(
+                                v,
+                                NSAccessibilityFocusedUIElementChangedNotification,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Send a key code as if pressed (test hooks).
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    pub(crate) fn press(&self, code: u16) -> bool {
+        Rows::key(&self.st, code)
+    }
+
+    /// Ids of the rows that currently have cards (test hooks).
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    pub(crate) fn active_rows(&self) -> Vec<String> {
+        self.st
+            .borrow()
+            .rows
+            .iter()
+            .filter(|r| r.active)
+            .map(|r| r.sec.id.clone())
+            .collect()
+    }
+}
+
+fn sup(v: &NSView) -> Option<Retained<NSView>> {
+    // SAFETY: main thread; the superview is read at once.
+    unsafe { v.superview() }
+}
+
+/// Scroll a row sideways to `x` with the motion curve (a cut under Reduce Motion).
+fn glide(scroller: &NSScrollView, x: f64) {
+    let clip = scroller.contentView();
+    let to = NSPoint::new(x, 0.0);
+    if crate::startup::reduce_motion() {
+        clip.scrollToPoint(to);
+        scroller.reflectScrolledClipView(&clip);
+        return;
+    }
+    NSAnimationContext::beginGrouping();
+    let ctx = NSAnimationContext::currentContext();
+    ctx.setDuration(motion::CHANGE_SECS);
+    ctx.setAllowsImplicitAnimation(true);
+    clip.animator().setBoundsOrigin(to);
+    NSAnimationContext::endGrouping();
+    scroller.reflectScrolledClipView(&clip);
+}
+
+/// A row left the visible part of the page: every card goes back and its picture is
+/// emptied. The row keeps its items and its sideways position.
+fn release_row(r: &mut Row) {
+    for (_, v) in r.assigned.drain() {
+        v.removeFromSuperview();
+        if let Some(t) = thumb(&v) {
+            let key = t.identifier().map(|k| k.to_string());
+            set_image(&t, None);
+            t.setIdentifier(None);
+            if let Some(k) = key {
+                crate::with_app(|d| d.drop_picture(&k));
+            }
+        }
+    }
+    r.free.clear();
 }

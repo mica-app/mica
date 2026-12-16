@@ -1,7 +1,7 @@
 //! Video cards and the thumbnail pipeline (plan §9, reviews O-3 and G-3).
 
+use super::motion;
 use super::*;
-use objc2_quartz_core::{CABasicAnimation, CAMediaTiming};
 
 /// The current page's generation, readable from background tasks so a thumbnail for a
 /// page the user has left is dropped before it is decoded (review G-3).
@@ -15,6 +15,26 @@ impl Delegate {
         }
         for s in self.ivars().pinned.borrow_mut().drain(..) {
             s.purge();
+        }
+    }
+
+    /// A card went off screen: its decoded picture leaves the cache and is emptied now,
+    /// unless another view still shows the same one.
+    pub(crate) fn drop_picture(&self, key: &str) {
+        let gone = self.ivars().cache.borrow_mut().remove(key);
+        if let Some(s) = gone
+            && Rc::strong_count(&s) == 1
+        {
+            s.purge();
+        }
+    }
+
+    /// Empty the pinned large pictures (the Home picture is replaced by the next one).
+    pub(crate) fn purge_pinned(&self) {
+        for s in self.ivars().pinned.borrow_mut().drain(..) {
+            if Rc::strong_count(&s) == 1 {
+                s.purge();
+            }
         }
     }
 
@@ -220,6 +240,7 @@ impl Delegate {
         }
         let (id, generation) = (id.to_owned(), self.ivars().generation.get());
         let current = move || GENERATION.load(Ordering::Acquire) == generation;
+        let key = id.clone();
         crate::runtime().spawn(async move {
             let img = async {
                 let _permit = crate::thumb_permits().acquire().await.ok()?;
@@ -242,14 +263,24 @@ impl Delegate {
                             .ok()
                             .filter(|_| current())
                     },
-                    |bytes| async move {
-                        match tokio::task::spawn_blocking(move || images::decode(&bytes, max_px))
+                    |bytes| {
+                        let key = key.clone();
+                        async move {
+                            match tokio::task::spawn_blocking(move || {
+                                let bake = hero::bake_for(&key);
+                                images::decode_with(
+                                    &bytes,
+                                    max_px,
+                                    bake.as_ref().map(|b| b as images::Bake),
+                                )
+                            })
                             .await
-                        {
-                            Ok(img) => img,
-                            Err(_) => {
-                                eprintln!("mica: thumbnail: decode panicked");
-                                None
+                            {
+                                Ok(img) => img,
+                                Err(_) => {
+                                    eprintln!("mica: thumbnail: decode panicked");
+                                    None
+                                }
                             }
                         }
                     },
@@ -350,7 +381,7 @@ fn title_cap() -> f64 {
 
 /// The watch page's large image and channel banners: one per page, kept out of the LRU.
 pub(crate) fn is_hero(key: &str) -> bool {
-    key.starts_with("hq720/") || key.starts_with("banner/")
+    key.starts_with("hq720/") || key.starts_with("banner/") || key.starts_with("hero/")
 }
 
 /// Columns for a grid `grid_w` points wide: the "videos per row" setting from 860, 2
@@ -479,16 +510,7 @@ pub(crate) fn set_image(view: &NSView, img: Option<&Surface>) {
             if img.is_some() {
                 l.setOpacity(1.0);
                 if !crate::startup::reduce_motion() {
-                    let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(
-                        "opacity",
-                    )));
-                    // SAFETY: plain numbers for a numeric key path.
-                    unsafe {
-                        a.setFromValue(Some(&NSNumber::new_f64(0.0)));
-                        a.setToValue(Some(&NSNumber::new_f64(1.0)));
-                    }
-                    a.setDuration(0.28);
-                    l.addAnimation_forKey(&a, Some(&NSString::from_str("fade-in")));
+                    motion::animate(&l, "opacity", 0.0, 1.0, motion::CHANGE_SECS);
                 }
             } else {
                 l.setOpacity(0.0);

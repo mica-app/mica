@@ -91,7 +91,11 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
     let hh = Hero::height_for(w, h);
     hero.layout(w, hh);
     hero.set(
-        (0..4)
+        (0..if std::env::var_os("MICA_TEST_HERO1").is_some() {
+            1
+        } else {
+            4
+        })
             .map(|i| HeroItem {
                 video: sample(4, false).remove(i),
                 progress: Some(0.3 + 0.1 * i as f64),
@@ -99,7 +103,9 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
             })
             .collect(),
     );
-    rows.set_header(hero.view(), hh);
+    if std::env::var_os("MICA_TEST_NOHERO").is_none() {
+        rows.set_header(hero.view(), hh);
+    }
     rows.set_sections(
         [
             ("new", "New since last time", false),
@@ -107,6 +113,11 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
             ("sh", "Shorts", true),
             ("mu", "Music", false),
             ("ga", "Gaming", false),
+            ("ne", "News", false),
+            ("sp", "Sports", false),
+            ("li", "Live", false),
+            ("co", "Cooking", false),
+            ("tr", "Travel", false),
         ]
         .iter()
         .map(|(id, t, short)| Section {
@@ -135,12 +146,41 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
     };
     let t0 = Instant::now();
     let swapped = std::cell::Cell::new(false);
+    let probed = std::cell::Cell::new(0u8);
+    let keyed = std::cell::Cell::new(false);
+    let live3 = live.clone();
     let live2 = live.clone();
     let tick = {
         let log = log.clone();
         block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
             guard(|| {
                 let el = t0.elapsed().as_secs_f64();
+                if el > 8.0 && probed.get() == 0 {
+                    probed.set(1);
+                    probe(&live3, "top");
+                }
+                if el > 9.0 && probed.get() == 1 && !keyed.replace(true) {
+                    for code in [124, 124, 124, 125, 125, 125, 125, 124] {
+                        live3.press(code);
+                    }
+                    probe(&live3, "after 8 arrow keys");
+                }
+                if el > 15.0 && el < 15.5 {
+                    // Back to the top before the timed scroll, so the first step is not a jump.
+                    scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
+                    scroll.reflectScrolledClipView(&scroll.contentView());
+                }
+                if el > 23.0 && probed.get() == 1 {
+                    probed.set(2);
+                    scroll
+                        .contentView()
+                        .scrollToPoint(NSPoint::new(0.0, 2000.0));
+                    scroll.reflectScrolledClipView(&scroll.contentView());
+                }
+                if el > 25.0 && probed.get() == 2 {
+                    probed.set(3);
+                    probe(&live3, "scrolled to y=2000");
+                }
                 if el > 5.0 && !swapped.replace(true) {
                     // Swap one row in place, as Home's length buttons will.
                     let mut items = sample(14, false);
@@ -158,8 +198,13 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
                 if (17.0..19.5).contains(&el) {
                     l.1.push((gap, 0.0));
                     let y = (el - 17.0) / 2.5 * 900.0;
+                    let w0 = Instant::now();
                     scroll.contentView().scrollToPoint(NSPoint::new(0.0, y));
                     scroll.reflectScrolledClipView(&scroll.contentView());
+                    let ms = w0.elapsed().as_secs_f64() * 1000.0;
+                    if ms > 4.0 {
+                        println!("HOME_WORK down step took {ms:.1}ms at y={y:.0}");
+                    }
                 } else if (19.5..22.0).contains(&el) {
                     l.1.push((gap, 1.0));
                     scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
@@ -200,4 +245,16 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
         k.borrow_mut()
             .push(Box::new((window, root, hero, timer, tick)))
     });
+}
+
+/// Prints which rows have cards and how many card views and decoded bytes are alive.
+fn probe(rows: &Rows, when: &str) {
+    let mut bytes = 0;
+    crate::with_app(|d| bytes = d.ivars().cache.borrow().used());
+    println!(
+        "HOME_ACTIVE {when}: rows={:?} live_cards={} decoded_bytes={}",
+        rows.active_rows(),
+        rows.live_cards(),
+        bytes
+    );
 }

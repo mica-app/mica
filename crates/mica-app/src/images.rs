@@ -137,6 +137,15 @@ pub fn cache_cap(visible_px: f64) -> usize {
 /// Decode JPEG/PNG bytes to at most `max_px` on the longest side (ImageIO never
 /// upscales) into a BGRA IOSurface. Runs on the blocking pool.
 pub fn decode(bytes: &[u8], max_px: i32) -> Option<Surface> {
+    decode_with(bytes, max_px, None)
+}
+
+/// Pixels as BGRA bytes: (pixels, width, height, bytes per row).
+pub type Bake<'a> = &'a dyn Fn(&mut [u8], usize, usize, usize);
+
+/// [`decode`], then `bake` changes the pixels in place before the surface is shared (the
+/// large Home picture gets its fade written into the pixels, so scrolling draws no masks).
+pub fn decode_with(bytes: &[u8], max_px: i32, bake: Option<Bake>) -> Option<Surface> {
     let data = CFData::from_bytes(bytes);
     let max = CFNumber::new_i32(max_px);
     let yes: &CFType = CFBoolean::new(true).as_ref();
@@ -198,6 +207,14 @@ pub fn decode(bytes: &[u8], max_px: i32) -> Option<Surface> {
         }
         let ok = ctx.is_some();
         drop(ctx);
+        if let (true, Some(f)) = (ok, bake) {
+            let stride = surf.bytes_per_row();
+            let px = std::slice::from_raw_parts_mut(
+                surf.base_address().as_ptr().cast::<u8>(),
+                stride * h,
+            );
+            f(px, w, h, stride);
+        }
         surf.unlock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
         ok.then_some(Surface(surf))
     }
@@ -296,6 +313,14 @@ impl<V: Clone> Lru<V> {
     }
 
     /// Remove everything, handing the values back.
+    /// Take one entry out (its cost leaves the budget).
+    pub fn remove(&mut self, key: &str) -> Option<V> {
+        let i = self.entries.iter().position(|e| e.0 == key)?;
+        let e = self.entries.remove(i)?;
+        self.used -= e.2;
+        Some(e.1)
+    }
+
     pub fn drain(&mut self) -> Vec<V> {
         self.used = 0;
         self.entries.drain(..).map(|e| e.1).collect()
