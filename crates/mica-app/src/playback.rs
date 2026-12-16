@@ -264,6 +264,8 @@ struct Controls {
 struct Notice {
     line: Retained<NSTextField>,
     buttons: Vec<Retained<NSButton>>,
+    /// Failed for want of a connection: tried again by itself when it is back.
+    offline: bool,
 }
 
 struct Session {
@@ -1560,6 +1562,13 @@ fn retry() {
     fetch(id);
 }
 
+/// The network is back: a video that failed for want of it starts again.
+pub(crate) fn retry_if_offline() {
+    if with(|s| s.notice.as_ref().is_some_and(|n| n.offline)).unwrap_or(false) {
+        retry();
+    }
+}
+
 fn open_browser() {
     if let Some(id) = with(|s| s.id.clone())
         && let Some(u) = NSURL::URLWithString(&NSString::from_str(&format!(
@@ -1647,7 +1656,11 @@ fn show_error(mtm: MainThreadMarker, e: &YtError) {
                 buttons.push(b);
             }
         }
-        s.notice = Some(Notice { line: l, buttons });
+        s.notice = Some(Notice {
+            line: l,
+            buttons,
+            offline: matches!(e, YtError::Offline | YtError::Timeout | YtError::Network(_)),
+        });
     });
     relayout();
 }

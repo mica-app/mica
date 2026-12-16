@@ -11,6 +11,20 @@ pub(crate) static GENERATION: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     /// Running picture downloads by key, so one for a card that left can be stopped.
     static TASKS: RefCell<HashMap<String, tokio::task::AbortHandle>> = RefCell::new(HashMap::new());
+    /// Pictures of this page that failed to download (key, sources, decode size): asked for
+    /// again when the network is back.
+    static FAILED: RefCell<HashMap<String, (Vec<String>, i32)>> = RefCell::new(HashMap::new());
+}
+
+/// A new page: the old one's failed pictures are no longer wanted.
+pub(crate) fn forget_failed_pictures() {
+    FAILED.with(|f| f.borrow_mut().clear());
+}
+
+/// A download failure that may pass by itself.
+fn transient(e: &mica_yt::YtError) -> bool {
+    use mica_yt::YtError::{Http, Network, Timeout};
+    matches!(e, Timeout | Network(_) | Http(500..=599))
 }
 
 impl Delegate {
@@ -32,6 +46,14 @@ impl Delegate {
             && Rc::strong_count(&s) == 1
         {
             s.purge();
+        }
+    }
+
+    /// The network came back: ask again for the pictures of this page that failed.
+    pub(crate) fn retry_failed_pictures(&self) {
+        let failed = FAILED.with(|f| std::mem::take(&mut *f.borrow_mut()));
+        for (key, (urls, px)) in failed {
+            self.load_thumb(&key, urls, px);
         }
     }
 
@@ -303,6 +325,7 @@ impl Delegate {
         let current = move || GENERATION.load(Ordering::Acquire) == generation;
         let key = id.clone();
         let task_key = id.clone();
+        let retry_with = (urls.clone(), max_px);
         let handle = crate::runtime().spawn(async move {
             let img = async {
                 // Saved pictures first, with no wait for a download slot: slow downloads
@@ -337,7 +360,12 @@ impl Delegate {
                             return current().then_some(b);
                         }
                         slow_pictures(None).await;
-                        let r = yt.yt.get_image(&url).await;
+                        let mut r = yt.yt.get_image(&url).await;
+                        // A timeout or a dropped connection is tried again once.
+                        if r.as_ref().is_err_and(transient) && current() {
+                            tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+                            r = yt.yt.get_image(&url).await;
+                        }
                         let bytes = r
                             .inspect_err(|e| eprintln!("mica: thumbnail: {}", data::err_kind(e)))
                             .ok();
@@ -352,7 +380,12 @@ impl Delegate {
                 .await
             }
             .await;
-            crate::on_main(move |d| d.on_thumb(generation, id, img));
+            crate::on_main(move |d| {
+                if img.is_none() && generation == d.ivars().generation.get() {
+                    FAILED.with(|f| f.borrow_mut().insert(id.clone(), retry_with));
+                }
+                d.on_thumb(generation, id, img)
+            });
         });
         TASKS.with(|t| t.borrow_mut().insert(task_key, handle.abort_handle()));
     }
@@ -404,8 +437,9 @@ impl Delegate {
         }
         // Taken first so a failed fetch does not keep the views alive; they keep the
         // `soft` placeholder fill.
-        let waiting = self.ivars().waiting.borrow_mut().remove(&id);
+        // A failed one keeps its waiting views for the retry when the network is back.
         let Some(img) = img else { return };
+        let waiting = self.ivars().waiting.borrow_mut().remove(&id);
         let img = Rc::new(img);
         if is_hero(&id) {
             // One large image per page; kept out of the LRU so it cannot evict the grid.

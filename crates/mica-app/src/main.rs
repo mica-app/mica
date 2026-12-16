@@ -26,6 +26,7 @@ mod lockpage;
 mod menus;
 mod mousemon;
 mod navprobe;
+mod netwatch;
 mod pages;
 mod palette;
 mod palette_logic;
@@ -196,6 +197,24 @@ fn on_main(f: impl FnOnce(&ui::Delegate) + Send + 'static) {
     });
 }
 
+/// Run `f` in a later pass of the main run loop. `on_main` blocks queued from inside a pass
+/// run in that same pass, with no drawing or event handling between them; a timer set a
+/// frame ahead does not, so a long job cut into pieces keeps the window responsive.
+fn next_turn(f: impl FnOnce(&ui::Delegate) + 'static) {
+    let f = std::cell::Cell::new(Some(f));
+    let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+        if let Some(f) = f.take() {
+            guard(|| autoreleasepool(|_| with_app(f)));
+        }
+    });
+    // SAFETY: the block only touches main-thread state and fires once.
+    unsafe {
+        objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(
+            0.016, false, &block,
+        );
+    }
+}
+
 /// Run `f` with the app delegate if we are on the main thread and it exists.
 fn with_app(f: impl FnOnce(&ui::Delegate)) {
     APP.with(|a| {
@@ -249,6 +268,7 @@ fn main() {
         });
         app
     });
+    netwatch::start();
     app.run();
 }
 

@@ -430,8 +430,14 @@ impl Rows {
                 }
             }
         }
+        self.add_sections(sections);
+    }
+
+    /// More rows below the ones there are.
+    pub(crate) fn add_sections(&mut self, sections: Vec<Section>) {
+        let first = self.st.borrow().rows.len();
         for (i, sec) in sections.into_iter().enumerate() {
-            let row = self.build_row(i, sec);
+            let row = self.build_row(first + i, sec);
             self.st.borrow_mut().rows.push(row);
         }
         let w = self.scroll.contentSize().width;

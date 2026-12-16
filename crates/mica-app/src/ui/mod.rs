@@ -32,6 +32,7 @@ pub(crate) mod filter;
 pub(crate) mod hero;
 mod home_view;
 pub(crate) mod motion;
+mod netback;
 pub(crate) mod restyle;
 pub(crate) mod rows;
 pub(crate) mod searchbar;
@@ -880,6 +881,33 @@ define_class!(
         fn more_comments(&self, _s: Option<&AnyObject>) {
             guard(|| self.load_more_comments())
         }
+
+        #[unsafe(method(openReplies:))]
+        fn open_replies(&self, s: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = s {
+                    self.toggle_replies(b)
+                }
+            })
+        }
+
+        #[unsafe(method(moreReplies:))]
+        fn more_replies_action(&self, s: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = s {
+                    self.more_replies(b)
+                }
+            })
+        }
+
+        #[unsafe(method(sortComments:))]
+        fn sort_comments_action(&self, s: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = s {
+                    self.sort_comments(b)
+                }
+            })
+        }
     }
 );
 
@@ -1380,6 +1408,8 @@ impl Delegate {
                         "card" => d.home_test_click_first(),
                         "back" => d.go(-1),
                         "desc" => d.toggle_description(),
+                        "pip" => crate::playback::toggle_pip(),
+                        "replies" | "newest" | "top" | "scrollend" => d.test_comments(&what),
                         // The parts of full screen a hidden window can show.
                         "full" | "window" => {
                             let on = what == "window";
@@ -1896,7 +1926,11 @@ impl Delegate {
                 .setVerticalScrollElasticity(NSScrollElasticity::Automatic);
         }
         crate::shorts::stop();
-        crate::timed("close watch", || self.close_watch());
+        if matches!(route, Route::Watch(_) | Route::Shorts(_)) {
+            crate::timed("close watch", || self.close_watch());
+        } else {
+            crate::timed("close watch", || self.close_watch_soon());
+        }
         v.browser.setHidden(true);
         v.another.setHidden(true);
         v.show_log.setHidden(true);
@@ -1985,14 +2019,14 @@ impl Delegate {
     /// Home: the latest from subscribed channels, else the topic channels (spec "Data").
     fn load_home(&self) {
         self.ivars().more_topics.borrow_mut().clear();
-        self.prune_history();
+        crate::timed("prune history", || self.prune_history());
         let generation = self.ivars().generation.get();
-        if self.home_restore_kept() {
+        if crate::timed("restore kept", || self.home_restore_kept()) {
             return;
         }
-        self.show_status("Loading videos…", false);
-        self.show_stored_page("home", generation);
-        self.home_load_store_lists();
+        crate::timed("status", || self.show_status("Loading videos…", false));
+        crate::timed("stored page", || self.show_stored_page("home", generation));
+        crate::timed("store lists", || self.home_load_store_lists());
         state::with_store(
             |s| s.subscriptions(),
             move |d, subs| {
@@ -2510,6 +2544,7 @@ impl Delegate {
         GENERATION.store(g, Ordering::Release);
         self.ivars().inflight.borrow_mut().clear();
         self.ivars().waiting.borrow_mut().clear();
+        thumbs::forget_failed_pictures();
         g
     }
 }

@@ -20,8 +20,12 @@ struct Kept {
     loaded: HashSet<String>,
 }
 
+/// Rows built in one turn of the run loop when a page is built from nothing.
+const ROWS_AT_ONCE: usize = 1;
 const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+thread_local!(static ROWS_WAITING: RefCell<Vec<Section>> = const { RefCell::new(Vec::new()) });
+thread_local!(static ROW_BUILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 thread_local!(static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) });
 
 pub(crate) struct HomeUi {
@@ -241,8 +245,12 @@ impl Delegate {
                 })
             });
         }
-        self.home_layout_now();
-        self.home_style_chips();
+        // The skeleton covers the page until its rows are in: the first layout and the chip
+        // styling follow in the next pass, so the click's own turn stays short.
+        crate::next_turn(|d| {
+            d.home_layout_now();
+            d.home_style_chips();
+        });
         // `MICA_TEST_HOME_CAT=add:Football;refresh:Music;remove:Football;undo`, 4 s apart.
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         if let Ok(spec) = std::env::var("MICA_TEST_HOME_CAT") {
@@ -365,13 +373,20 @@ impl Delegate {
             ui.loaded = k.loaded;
             ui.fresh = true;
         }
-        self.home_apply();
-        self.home_load_store_lists();
-        self.home_check_visible();
+        // The page's shell is on screen in this turn; its rows follow in the next ones.
+        let generation = self.ivars().generation.get();
+        crate::next_turn(move |d| {
+            if generation == d.ivars().generation.get() {
+                d.home_apply();
+                d.home_load_store_lists();
+                d.home_check_visible();
+            }
+        });
         true
     }
 
     pub(super) fn home_close(&self) {
+        ROW_BUILD.set(ROW_BUILD.get() + 1);
         let ui = self.ivars().home.borrow_mut().take();
         if let Some(ui) = ui {
             ui.rows.view().removeFromSuperview();
@@ -857,7 +872,7 @@ impl Delegate {
             })
             .collect();
         crate::playlists::drop_hidden_home(&mut ui.input);
-        let plan = home::plan(&ui.input);
+        let plan = crate::timed("home plan", || home::plan(&ui.input));
         let hero = home::hero(&ui.input);
         if plan.is_empty() && hero.is_none() {
             return;
@@ -885,7 +900,7 @@ impl Delegate {
                         }
                     })
                     .collect();
-                ui.hero.borrow_mut().set(items);
+                crate::timed("hero set", || ui.hero.borrow_mut().set(items));
                 ui.hero_ids = hero_ids;
                 Self::hero_labels(&ui.hero, h.carrying);
             }
@@ -902,7 +917,7 @@ impl Delegate {
                 accessory: None,
             })
             .collect();
-        let new_shown: Vec<(String, Vec<String>)> = sections
+        let mut new_shown: Vec<(String, Vec<String>)> = sections
             .iter()
             .map(|s| (s.id.clone(), ids(&s.items)))
             .collect();
@@ -932,13 +947,25 @@ impl Delegate {
         } else {
             let scroll = ui.rows.scroll_view().retain();
             let y = scroll.contentView().bounds().origin.y;
-            ui.rows.set_sections(sections);
+            // A page built from nothing starts with a few rows; the others follow, a few
+            // per turn, so no turn of the run loop is long.
+            let mut sections = sections;
+            let rest = sections.split_off(sections.len().min(ROWS_AT_ONCE));
+            let built = sections.len();
+            crate::timed("set sections", || ui.rows.set_sections(sections));
+            let build = ROW_BUILD.get() + 1;
+            ROW_BUILD.set(build);
+            if !rest.is_empty() {
+                // Views are not Send: the waiting rows sit here, the closure carries a number.
+                ROWS_WAITING.with_borrow_mut(|w| *w = rest);
+                crate::next_turn(move |d| d.home_more_rows(build));
+            }
+            new_shown.truncate(built);
             let clip = scroll.contentView();
             clip.scrollToPoint(NSPoint::new(0.0, y));
             scroll.reflectScrolledClipView(&clip);
         }
         ui.shown = new_shown;
-        Self::size_chips(ui);
         Self::size_chips(ui);
         if first {
             fade_in(ui.rows.view());
@@ -946,6 +973,28 @@ impl Delegate {
         crate::startup::home_ready();
         crate::pages::report_start_time();
         crate::release_free_memory_soon();
+    }
+
+    /// The next few rows of a page being built, then the ones after them.
+    fn home_more_rows(&self, build: u64) {
+        // Another full build since (or the page was closed): these rows are stale.
+        if build != ROW_BUILD.get() {
+            return;
+        }
+        let mut rest = ROWS_WAITING.with_borrow_mut(std::mem::take);
+        let later = rest.split_off(rest.len().min(ROWS_AT_ONCE));
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            let ids: Vec<(String, Vec<String>)> =
+                rest.iter().map(|s| (s.id.clone(), ids(&s.items))).collect();
+            ui.rows.add_sections(rest);
+            ui.shown.extend(ids);
+        }
+        if !later.is_empty() {
+            ROWS_WAITING.with_borrow_mut(|w| *w = later);
+            crate::next_turn(move |d| d.home_more_rows(build));
+        }
     }
 
     /// Home's first screen: the large picture's sources and Shorts. Category rows start as

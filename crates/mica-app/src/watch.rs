@@ -22,6 +22,9 @@ const TWO_COLUMNS_FROM: f64 = 980.0;
 const COLUMN_GAP: f64 = 24.0;
 
 thread_local! {
+    /// Bumped when a video page is built or closed: a teardown put off to the next turn
+    /// runs only if nothing happened to the page since.
+    static WATCH_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The page is in two columns, so the scroll view is narrower than the content area.
     static COLUMN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -61,8 +64,24 @@ pub(crate) struct WatchViews {
     desc_open: bool,
     comments_head: Retained<NSTextField>,
     comments: Vec<Retained<FlipView>>,
+    /// What each row in `comments` is (same order).
+    slots: Vec<Slot>,
+    /// Replies by the id of the comment they belong to.
+    replies: std::collections::HashMap<String, Replies>,
     more: Retained<NSButton>,
     comments_token: Option<String>,
+    /// A page of comments is on its way: scrolling asks for no second one.
+    fetching: bool,
+    /// The first page of comments did not load.
+    comments_failed: bool,
+    /// Counts the lists shown, so a page of an older one is dropped when it arrives.
+    epoch: u64,
+    /// Top, Newest.
+    sort_btns: [Retained<NSButton>; 2],
+    sort_tokens: [Option<String>; 2],
+    sort: usize,
+    /// Sort the list is being replaced with.
+    switching: Option<usize>,
     page: WatchPage,
     /// The page's own data has not arrived yet: placeholders show where it will go.
     loading: bool,
@@ -70,6 +89,38 @@ pub(crate) struct WatchViews {
     poster: Option<Retained<NSView>>,
     skel: Option<Skel>,
 }
+
+/// One row of the comment list.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Slot {
+    Comment(String),
+    /// A reply to the comment with this id.
+    Reply(String),
+    /// The button that loads the next replies of the comment with this id.
+    MoreReplies(String),
+}
+
+/// The replies of one comment: loaded when the person opens them.
+#[derive(Default)]
+struct Replies {
+    /// "12" in "12 replies".
+    count: String,
+    /// The page to ask for next.
+    token: Option<String>,
+    loaded: bool,
+    open: bool,
+    busy: bool,
+}
+
+/// Replies at most this many to a page, comments at most this many (text fields are not
+/// reused, so layout cost grows with every row).
+const REPLIES_PAGE: usize = 20;
+const COMMENTS_PAGE: usize = 50;
+/// Ask for more comments when this close (in points) to the end of the page.
+const MORE_AHEAD: f64 = 900.0;
+const REPLY_INDENT: f64 = 44.0;
+/// Up next in a narrow window: a short box with its own scroll.
+const NARROW_SIDE_H: f64 = 420.0;
 
 /// Placeholder shapes, placed by `layout_watch` with the real views' own geometry.
 struct Skel {
@@ -191,6 +242,7 @@ impl Delegate {
     }
 
     fn build_watch(&self, page: WatchPage, loading: bool) {
+        WATCH_EPOCH.set(WATCH_EPOCH.get() + 1);
         let mtm = self.mtm();
         let t = self.target();
         let v = self.views();
@@ -285,6 +337,13 @@ impl Delegate {
         let comments_head = label(mtm, "Comments", 20.0, true, pal().ink);
         let more = pill_button(mtm, "Show more comments", t, sel!(moreComments:), false);
         more.setHidden(true);
+        let sort_btns = ["Top", "Newest"].map(|n| {
+            let b = pill_button(mtm, n, t, sel!(sortComments:), false);
+            b.setIdentifier(Some(&NSString::from_str(n)));
+            b.setHidden(true);
+            b
+        });
+        style_sort(&sort_btns, 0);
 
         let mut rows: Vec<_> = crate::timed("up next rows", || {
             page.related.iter().map(|r| self.up_next_row(r)).collect()
@@ -315,6 +374,8 @@ impl Delegate {
             &desc_toggle,
             &comments_head,
             &more,
+            &sort_btns[0],
+            &sort_btns[1],
         ] {
             doc.addSubview(c);
         }
@@ -358,8 +419,17 @@ impl Delegate {
             desc_open: false,
             comments_head,
             comments: Vec::new(),
+            slots: Vec::new(),
+            replies: Default::default(),
             more,
             comments_token: None,
+            fetching: false,
+            comments_failed: false,
+            epoch: 0,
+            sort_btns,
+            sort_tokens: [None, None],
+            sort: 0,
+            switching: None,
             page,
             loading,
             poster,
@@ -379,10 +449,11 @@ impl Delegate {
             if let Some(w) = self.ivars().watch.borrow_mut().as_mut() {
                 w.doc.addSubview(&row);
                 w.comments.push(row);
+                w.slots.push(Slot::Comment(String::new()));
             }
             self.layout_watch();
         } else if let Some(token) = token {
-            self.fetch_comments(token);
+            self.fetch_comments(token, None);
         } else {
             self.set_comments_head("Comments are turned off or unavailable.");
         }
@@ -533,7 +604,12 @@ impl Delegate {
         clip.setPostsBoundsChangedNotifications(true);
         let block =
             block2::RcBlock::new(|_n: std::ptr::NonNull<objc2_foundation::NSNotification>| {
-                crate::guard(|| crate::with_app(|d| d.check_dock()));
+                crate::guard(|| {
+                    crate::with_app(|d| {
+                        d.check_dock();
+                        d.maybe_load_more();
+                    })
+                });
             });
         // SAFETY: the block only touches main-thread state; removed in `close_watch`.
         let obs = unsafe {
@@ -592,6 +668,43 @@ impl Delegate {
         let ws = self.views().watch_scroll.clone();
         ws.contentView().scrollToPoint(NSPoint::new(0.0, y));
         ws.reflectScrolledClipView(&ws.contentView());
+    }
+
+    /// `MICA_TEST_STEPS` steps for the comments: `replies`, `newest`, `top`, `scrollend`.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn test_comments(&self, what: &str) {
+        let button = {
+            let g = self.ivars().watch.borrow();
+            let Some(w) = g.as_ref() else { return };
+            match what {
+                "replies" => w
+                    .comments
+                    .iter()
+                    .zip(&w.slots)
+                    .find(|(_, s)| matches!(s, Slot::Comment(id) if w.replies.contains_key(id)))
+                    .and_then(|(r, s)| reply_button(r, s)),
+                "newest" => Some(w.sort_btns[1].clone()),
+                "top" => Some(w.sort_btns[0].clone()),
+                _ => None,
+            }
+        };
+        match (what, button) {
+            ("replies", Some(b)) => self.toggle_replies(&b),
+            ("newest" | "top", Some(b)) => self.sort_comments(&b),
+            ("scrollend", _) => self.test_scroll(1.0e6),
+            _ => eprintln!("mica: test step {what}: nothing to do"),
+        }
+        let g = self.ivars().watch.borrow();
+        if let Some(w) = g.as_ref() {
+            eprintln!(
+                "mica: comments rows={} replies_open={} sort={} fetching={} token={}",
+                w.comments.len(),
+                w.replies.values().filter(|r| r.open).count(),
+                w.sort,
+                w.fetching,
+                w.comments_token.is_some()
+            );
+        }
     }
 
     /// A click on the docked player: back up to the full-size video.
@@ -702,8 +815,25 @@ impl Delegate {
         row
     }
 
+    /// Leaving the video page for another screen: the page is out of sight at once and taken
+    /// apart in the next turn of the run loop, so the new screen's first frame does not wait
+    /// for the player and the corner video.
+    pub(crate) fn close_watch_soon(&self) {
+        if self.ivars().watch.borrow().is_none() {
+            return self.close_watch();
+        }
+        self.views().watch_scroll.setHidden(true);
+        let epoch = WATCH_EPOCH.get();
+        crate::next_turn(move |d| {
+            if WATCH_EPOCH.get() == epoch {
+                d.close_watch();
+            }
+        });
+    }
+
     /// Also clears any other page shown in the same scroll view (Help).
     pub(crate) fn close_watch(&self) {
+        WATCH_EPOCH.set(WATCH_EPOCH.get() + 1);
         let (title, channel) = self
             .ivars()
             .watch
@@ -711,19 +841,21 @@ impl Delegate {
             .as_ref()
             .map(|w| (w.page.title.clone(), w.page.channel.clone()))
             .unzip();
-        let kept = title.zip(channel).is_some_and(|(t, c)| {
-            crate::playback::minimize(self.mtm(), &self.views().root, &t, &c)
+        let kept = crate::timed("minimize", || {
+            title.zip(channel).is_some_and(|(t, c)| {
+                crate::playback::minimize(self.mtm(), &self.views().root, &t, &c)
+            })
         });
         if !kept {
-            crate::playback::stop();
+            crate::timed("playback stop", crate::playback::stop);
         }
-        crate::watchside::clear();
+        crate::timed("side clear", crate::watchside::clear);
         COLUMN.set(false);
         if let Some(o) = SCROLL_OBS.with_borrow_mut(Option::take) {
             // SAFETY: observer token from addObserverForName.
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(o.as_ref()) };
         }
-        self.ivars().watch.borrow_mut().take();
+        crate::timed("drop watch", || self.ivars().watch.borrow_mut().take());
         self.ivars().history.borrow_mut().take();
         let v = self.views();
         // The page's views are taken apart after the animation, not in its first frame.
@@ -848,23 +980,53 @@ impl Delegate {
             crate::watchside::layout(rect(f.origin.x + width, f.origin.y, SIDE_W, f.size.height));
         }
 
-        w.comments_head.setFrame(rect(x, y, vw, 26.0));
+        if !two {
+            // Narrow window: Up next sits right under the description, above the comments.
+            crate::watchside::attach(&w.doc);
+            let side_h = NARROW_SIDE_H;
+            crate::watchside::layout(rect(x, y, vw, side_h));
+            y += side_h + 24.0;
+        }
+
+        let sorting = w.sort_tokens.iter().any(Option::is_some);
+        let head_w = if sorting { vw - 160.0 } else { vw };
+        w.comments_head.setFrame(rect(x, y, head_w.max(80.0), 26.0));
+        for (i, b) in w.sort_btns.iter().enumerate() {
+            b.setHidden(!sorting);
+            let (bw, off) = if i == 0 { (56.0, 150.0) } else { (84.0, 90.0) };
+            b.setFrame(rect(x + vw - off, y - 1.0, bw, 28.0));
+        }
         y += 40.0;
-        for c in &w.comments {
-            let h = layout_comment(c, vw);
-            c.setFrame(rect(x, y, vw, h));
-            y += h + 16.0;
+        let open = |parent: &str| w.replies.get(parent).is_some_and(|r| r.open);
+        for (c, slot) in w.comments.iter().zip(&w.slots) {
+            let shown = match slot {
+                Slot::Comment(_) => true,
+                Slot::Reply(p) | Slot::MoreReplies(p) => open(p),
+            };
+            c.setHidden(!shown);
+            if !shown {
+                continue;
+            }
+            let indent = if matches!(slot, Slot::Comment(_)) {
+                0.0
+            } else {
+                REPLY_INDENT
+            };
+            let h = match slot {
+                Slot::MoreReplies(_) => {
+                    if let Some(b) = c.subviews().firstObject() {
+                        b.setFrame(rect(0.0, 0.0, 170.0, 32.0));
+                    }
+                    32.0
+                }
+                _ => layout_comment(c, vw - indent),
+            };
+            c.setFrame(rect(x + indent, y, vw - indent, h));
+            y += h + if indent > 0.0 { 12.0 } else { 16.0 };
         }
         if !w.more.isHidden() {
             w.more.setFrame(rect(x, y, 200.0, 36.0));
             y += 52.0;
-        }
-        if !two {
-            // Narrow window: Up next follows the comments.
-            crate::watchside::attach(&w.doc);
-            let side_h = 560.0;
-            crate::watchside::layout(rect(x, y, vw, side_h));
-            y += side_h + 24.0;
         }
         w.doc.setFrame(rect(0.0, 0.0, width, y + 40.0));
         if let Some(k) = &w.skel {
@@ -893,15 +1055,28 @@ impl Delegate {
         }
     }
 
-    fn fetch_comments(&self, token: String) {
+    /// Ask for a page of comments; `sort` is set when it replaces the list with another order.
+    fn fetch_comments(&self, token: String, sort: Option<usize>) {
+        let epoch = {
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut() else { return };
+            w.fetching = true;
+            w.epoch
+        };
         let generation = self.ivars().generation.get();
         crate::runtime().spawn(async move {
             let r = crate::data::comments(&token).await;
-            crate::on_main(move |d| d.on_comments(generation, r));
+            crate::on_main(move |d| d.on_comments(generation, epoch, sort, r));
         });
     }
 
-    fn on_comments(&self, generation: u64, r: Result<CommentPage, YtError>) {
+    fn on_comments(
+        &self,
+        generation: u64,
+        epoch: u64,
+        sort: Option<usize>,
+        r: Result<CommentPage, YtError>,
+    ) {
         if generation != self.ivars().generation.get() {
             return;
         }
@@ -909,25 +1084,70 @@ impl Delegate {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("mica: comments: {}", crate::data::err_kind(&e));
-                self.set_comments_head("Couldn't load comments.");
+                let first = {
+                    let mut g = self.ivars().watch.borrow_mut();
+                    let Some(w) = g.as_mut().filter(|w| w.epoch == epoch) else {
+                        return;
+                    };
+                    w.fetching = false;
+                    w.comments_failed = w.comments.is_empty() && sort.is_none();
+                    if sort.is_some() {
+                        w.switching = None;
+                        style_sort(&w.sort_btns, w.sort);
+                    } else if !w.comments.is_empty() {
+                        // The button is the way to try again.
+                        w.more.setHidden(false);
+                    }
+                    w.comments.is_empty()
+                };
+                if first {
+                    self.set_comments_head("Couldn't load comments.");
+                } else if sort.is_some() {
+                    self.announce_watch("Couldn't load that order");
+                }
+                self.layout_watch();
                 return;
             }
         };
-        // At most 50 rows per page: text fields are not reused, so layout cost grows with
-        // every row (security review).
         let mut comments = page.comments;
-        comments.truncate(50);
-        if let Some(count) = &page.count
-            && let Some(w) = self.ivars().watch.borrow().as_ref()
+        comments.truncate(COMMENTS_PAGE);
         {
-            w.comments_head.setStringValue(&NSString::from_str(count));
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut().filter(|w| w.epoch == epoch) else {
+                return;
+            };
+            w.comments_failed = false;
+            if let Some(count) = &page.count {
+                w.comments_head.setStringValue(&NSString::from_str(count));
+            }
+            if w.sort_tokens.iter().all(Option::is_none) {
+                w.sort_tokens = [page.sort_top.clone(), page.sort_newest.clone()];
+            }
+            if let Some(i) = sort {
+                // The old list stays on screen until this one is here, then is swapped out.
+                for r in w.comments.drain(..) {
+                    r.removeFromSuperview();
+                }
+                w.slots.clear();
+                w.replies.clear();
+                w.sort = i;
+                w.switching = None;
+                style_sort(&w.sort_btns, i);
+                w.more.setHidden(true);
+            }
         }
-        self.add_comment_rows(generation, comments, page.continuation);
+        self.add_comment_rows(generation, epoch, comments, page.continuation);
     }
 
-    /// Five rows per turn of the main loop, so no turn runs past a frame; the token and
-    /// the "more" button follow the last ones.
-    fn add_comment_rows(&self, generation: u64, mut rest: Vec<Comment>, token: Option<String>) {
+    /// Five rows per turn of the main loop, so no turn runs past a frame; the token
+    /// follows the last ones.
+    fn add_comment_rows(
+        &self,
+        generation: u64,
+        epoch: u64,
+        mut rest: Vec<Comment>,
+        token: Option<String>,
+    ) {
         if generation != self.ivars().generation.get() {
             return;
         }
@@ -935,32 +1155,288 @@ impl Delegate {
         let rows: Vec<_> = rest.iter().map(|c| self.comment_row(c)).collect();
         {
             let mut guard = self.ivars().watch.borrow_mut();
-            let Some(w) = guard.as_mut() else { return };
-            for r in &rows {
+            let Some(w) = guard.as_mut().filter(|w| w.epoch == epoch) else {
+                return;
+            };
+            for (c, r) in rest.iter().zip(&rows) {
                 w.doc.addSubview(r);
+                w.slots.push(Slot::Comment(c.id.clone()));
+                if c.replies_token.is_some() {
+                    w.replies.insert(
+                        c.id.clone(),
+                        Replies {
+                            count: c.reply_count.clone().unwrap_or_default(),
+                            token: c.replies_token.clone(),
+                            ..Default::default()
+                        },
+                    );
+                }
             }
             w.comments.extend(rows);
             if later.is_empty() {
-                w.more.setHidden(token.is_none());
                 w.more.setEnabled(true);
                 w.comments_token = token.clone();
+                w.fetching = false;
             }
         }
         crate::timed("comments layout", || self.layout_watch());
-        if !later.is_empty() {
-            crate::on_main(move |d| d.add_comment_rows(generation, later, token));
+        if later.is_empty() {
+            self.maybe_load_more();
+        } else {
+            crate::on_main(move |d| d.add_comment_rows(generation, epoch, later, token));
         }
     }
 
+    /// The next comments load when the page has been scrolled to near its end.
+    pub(crate) fn maybe_load_more(&self) {
+        let go = {
+            let g = self.ivars().watch.borrow();
+            let Some(w) = g.as_ref() else { return };
+            if w.fetching || w.loading || w.comments_token.is_none() || !w.more.isHidden() {
+                return;
+            }
+            let clip = self.views().watch_scroll.contentView().bounds();
+            clip.origin.y + clip.size.height > w.doc.frame().size.height - MORE_AHEAD
+        };
+        if go {
+            self.load_more_comments();
+        }
+    }
+
+    /// The page's next comments (the button shows only after a failure).
     pub(crate) fn load_more_comments(&self) {
         let token = {
             let guard = self.ivars().watch.borrow();
             let Some(w) = guard.as_ref() else { return };
-            w.more.setEnabled(false);
+            w.more.setHidden(true);
+            if w.fetching {
+                return;
+            }
             w.comments_token.clone()
         };
         if let Some(t) = token {
-            self.fetch_comments(t);
+            self.fetch_comments(t, None);
+        }
+    }
+
+    /// The network is back: comments that did not load are asked for again.
+    pub(crate) fn retry_comments(&self) {
+        let (token, more) = {
+            let g = self.ivars().watch.borrow();
+            let Some(w) = g.as_ref().filter(|w| !w.fetching) else {
+                return;
+            };
+            (
+                w.comments_failed
+                    .then(|| w.page.comments_token.clone())
+                    .flatten(),
+                !w.more.isHidden(),
+            )
+        };
+        if let Some(t) = token {
+            self.fetch_comments(t, None);
+        } else if more {
+            self.load_more_comments();
+        }
+    }
+
+    /// Top or Newest: only the list is replaced, when the new one has arrived.
+    pub(crate) fn sort_comments(&self, button: &NSButton) {
+        let i = usize::from(
+            button
+                .identifier()
+                .is_some_and(|i| i.to_string() == "Newest"),
+        );
+        let token = {
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut() else { return };
+            if i == w.sort {
+                // Back to the shown order while the other one was loading.
+                if w.switching.take().is_some() {
+                    w.epoch += 1;
+                    w.fetching = false;
+                    style_sort(&w.sort_btns, i);
+                }
+                return;
+            }
+            if w.switching == Some(i) {
+                return;
+            }
+            let Some(t) = w.sort_tokens[i].clone() else {
+                return;
+            };
+            w.epoch += 1;
+            w.switching = Some(i);
+            style_sort(&w.sort_btns, i);
+            t
+        };
+        self.fetch_comments(token, Some(i));
+    }
+
+    /// The reply count under a comment: open its replies, hide them again, or load more.
+    pub(crate) fn toggle_replies(&self, button: &NSButton) {
+        let Some(id) = button.identifier().map(|i| i.to_string()) else {
+            return;
+        };
+        let load = {
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut() else { return };
+            let Some(r) = w.replies.get_mut(&id) else {
+                return;
+            };
+            if r.busy {
+                return;
+            }
+            if r.loaded {
+                r.open = !r.open;
+                set_link(button, &replies_title(&r.count, r.open));
+                None
+            } else {
+                let Some(t) = r.token.clone() else { return };
+                r.busy = true;
+                set_link(button, "Loading replies…");
+                Some((t, w.epoch))
+            }
+        };
+        match load {
+            Some((t, epoch)) => self.fetch_replies(id, t, epoch),
+            None => self.layout_watch(),
+        }
+    }
+
+    /// "Show more replies" under the last reply of a comment.
+    pub(crate) fn more_replies(&self, button: &NSButton) {
+        let Some(id) = button.identifier().map(|i| i.to_string()) else {
+            return;
+        };
+        let load = {
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut() else { return };
+            let epoch = w.epoch;
+            let Some(r) = w.replies.get_mut(&id).filter(|r| !r.busy) else {
+                return;
+            };
+            let Some(t) = r.token.clone() else { return };
+            r.busy = true;
+            set_link(button, "Loading…");
+            (t, epoch)
+        };
+        self.fetch_replies(id, load.0, load.1);
+    }
+
+    fn fetch_replies(&self, id: String, token: String, epoch: u64) {
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            let r = crate::data::comments(&token).await;
+            crate::on_main(move |d| d.on_replies(generation, epoch, id, r));
+        });
+    }
+
+    fn on_replies(&self, generation: u64, epoch: u64, id: String, r: Result<CommentPage, YtError>) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        let page = match r {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("mica: replies: {}", crate::data::err_kind(&e));
+                let mut g = self.ivars().watch.borrow_mut();
+                let Some(w) = g.as_mut().filter(|w| w.epoch == epoch) else {
+                    return;
+                };
+                if let Some(r) = w.replies.get_mut(&id) {
+                    r.busy = false;
+                }
+                // The same buttons now say how to try again.
+                for (row, slot) in w.comments.iter().zip(&w.slots) {
+                    let mine = match slot {
+                        Slot::Comment(c) => *c == id && !w.replies[&id].loaded,
+                        Slot::MoreReplies(p) => *p == id,
+                        Slot::Reply(_) => false,
+                    };
+                    if mine && let Some(b) = reply_button(row, slot) {
+                        set_link(&b, "Couldn't load. Try again");
+                    }
+                }
+                return;
+            }
+        };
+        let mut replies = page.comments;
+        replies.retain(|c| c.id != id);
+        replies.truncate(REPLIES_PAGE);
+        let rows: Vec<_> = replies.iter().map(|c| self.comment_row(c)).collect();
+        let more_row = page
+            .continuation
+            .as_ref()
+            .map(|_| self.more_replies_row(&id));
+        {
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut().filter(|w| w.epoch == epoch) else {
+                return;
+            };
+            let Some(parent) = w
+                .slots
+                .iter()
+                .position(|s| matches!(s, Slot::Comment(c) if *c == id))
+            else {
+                return;
+            };
+            if let Some(m) = w
+                .slots
+                .iter()
+                .position(|s| matches!(s, Slot::MoreReplies(p) if *p == id))
+            {
+                w.slots.remove(m);
+                w.comments.remove(m).removeFromSuperview();
+            }
+            let mut at = parent + 1;
+            while matches!(w.slots.get(at), Some(Slot::Reply(p)) if *p == id) {
+                at += 1;
+            }
+            let mut put = |w: &mut WatchViews, row: Retained<FlipView>, slot: Slot| {
+                w.doc.addSubview(&row);
+                w.comments.insert(at, row);
+                w.slots.insert(at, slot);
+                at += 1;
+            };
+            for row in rows {
+                put(w, row, Slot::Reply(id.clone()));
+            }
+            if let Some(m) = more_row {
+                put(w, m, Slot::MoreReplies(id.clone()));
+            }
+            let title = {
+                let r = w.replies.entry(id.clone()).or_default();
+                r.token = page.continuation;
+                r.loaded = true;
+                r.open = true;
+                r.busy = false;
+                replies_title(&r.count, true)
+            };
+            if let Some(b) = reply_button(&w.comments[parent], &w.slots[parent]) {
+                set_link(&b, &title);
+            }
+        }
+        self.layout_watch();
+    }
+
+    fn more_replies_row(&self, parent: &str) -> Retained<FlipView> {
+        let row = flip(self.mtm(), None, 0.0);
+        let b = pill_button(
+            self.mtm(),
+            "Show more replies",
+            self.target(),
+            sel!(moreReplies:),
+            false,
+        );
+        b.setIdentifier(Some(&NSString::from_str(parent)));
+        row.addSubview(&b);
+        row
+    }
+
+    fn announce_watch(&self, text: &str) {
+        if let Some(w) = self.ivars().watch.borrow().as_ref() {
+            announce(&w.doc, text);
         }
     }
 
@@ -985,12 +1461,16 @@ impl Delegate {
             pal().ink,
         );
         let text = crate::richtext::view(mtm, &c.text, 14.0, pal().ink, 6);
+        let opens_replies = c.replies_token.is_some();
         let likes = label(
             mtm,
             &join(
                 [
-                    c.likes.as_deref().map(|l| format!("{l} likes")).as_deref(),
-                    c.reply_count.as_deref(),
+                    c.likes
+                        .as_deref()
+                        .map(|l| format!("{l} {}", if l == "1" { "like" } else { "likes" }))
+                        .as_deref(),
+                    c.reply_count.as_deref().filter(|_| !opens_replies),
                 ],
                 " · ",
             ),
@@ -1002,6 +1482,16 @@ impl Delegate {
         more.setHidden(true);
         for v in [&*avatar as &NSView, &head, &text, &likes, &more] {
             row.addSubview(v);
+        }
+        if opens_replies {
+            let b = text_button(mtm, "", self.target(), sel!(openReplies:));
+            b.setIdentifier(Some(&NSString::from_str(&c.id)));
+            b.setAlignment(NSTextAlignment::Left);
+            set_link(
+                &b,
+                &replies_title(c.reply_count.as_deref().unwrap_or(""), false),
+            );
+            row.addSubview(&b);
         }
         row.setAccessibilityElement(true);
         row.setAccessibilityLabel(Some(&NSString::from_str(&format!(
@@ -1125,6 +1615,10 @@ fn layout_comment(row: &NSView, w: f64) -> f64 {
                     y += 32.0;
                 }
             }
+            5 => {
+                v.setFrame(rect(tx, y, 220.0, 26.0));
+                y += 28.0;
+            }
             _ => {
                 v.setFrame(rect(tx, y, tw, 17.0));
                 y += 17.0;
@@ -1132,6 +1626,48 @@ fn layout_comment(row: &NSView, w: f64) -> f64 {
         }
     }
     y.max(32.0)
+}
+
+/// "12 replies", or "Hide replies" while they are open.
+fn replies_title(count: &str, open: bool) -> String {
+    match (open, count) {
+        (true, _) => "Hide replies".into(),
+        (false, "1") => "1 reply".into(),
+        (false, "") => "Replies".into(),
+        (false, n) => format!("{n} replies"),
+    }
+}
+
+fn set_link(b: &NSButton, text: &str) {
+    b.setAttributedTitle(&attributed(text, 13.0, true, pal().ink));
+}
+
+/// The button that opens the replies of a comment, or loads more of them.
+fn reply_button(row: &NSView, slot: &Slot) -> Option<Retained<NSButton>> {
+    let v = match slot {
+        Slot::Comment(_) => row.subviews().iter().nth(5),
+        Slot::MoreReplies(_) => row.subviews().firstObject(),
+        Slot::Reply(_) => None,
+    }?;
+    v.downcast::<NSButton>().ok()
+}
+
+/// Top and Newest: the shown order is filled, the other one plain.
+fn style_sort(btns: &[Retained<NSButton>; 2], on: usize) {
+    for (i, b) in btns.iter().enumerate() {
+        let sel = i == on;
+        b.setAttributedTitle(&attributed(
+            ["Top", "Newest"][i],
+            14.0,
+            true,
+            if sel { pal().bg } else { pal().ink },
+        ));
+        if let Some(l) = b.layer() {
+            l.setBackgroundColor(Some(
+                &color(if sel { pal().ink } else { pal().soft }).CGColor(),
+            ));
+        }
+    }
 }
 
 /// Seconds as "1:02:15" or "3:40".
@@ -1157,6 +1693,14 @@ mod tests {
         // A narrow window keeps 16:9 and never exceeds its column.
         let (w, h) = super::picture_size(400.0, 900.0);
         assert_eq!((w, h), (400.0, 225.0));
+    }
+
+    #[test]
+    fn reply_counts_read_naturally() {
+        assert_eq!(super::replies_title("12", false), "12 replies");
+        assert_eq!(super::replies_title("1", false), "1 reply");
+        assert_eq!(super::replies_title("12", true), "Hide replies");
+        assert_eq!(super::replies_title("", false), "Replies");
     }
 
     #[test]
