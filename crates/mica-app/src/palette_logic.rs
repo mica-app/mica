@@ -38,6 +38,8 @@ pub enum Kind {
     Video(Box<VideoRow>),
     Channel(Box<ChannelRow>),
     Playlist(String),
+    /// "Add Football to Home": the name as it will be stored.
+    AddCategory(String),
 }
 
 /// Display order of the sections.
@@ -142,6 +144,7 @@ impl Item {
             Kind::Video(v) => format!("vid:{}", v.id),
             Kind::Channel(c) => format!("ch:{}", c.id),
             Kind::Playlist(i) => format!("pl:{i}"),
+            Kind::AddCategory(n) => format!("cat:{n}"),
         }
     }
 }
@@ -150,6 +153,22 @@ fn lower(s: &str) -> Vec<char> {
     s.chars()
         .map(|c| c.to_lowercase().next().unwrap_or(c))
         .collect()
+}
+
+/// "Add Football to Home" for what is typed, unless Home has it already or the name is
+/// unusable.
+pub fn add_category_item(query: &str, have: &[String]) -> Option<Item> {
+    let name = mica_core::categories::clean(query)?;
+    if have.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
+        return None;
+    }
+    Some(Item::new(
+        Kind::AddCategory(name.clone()),
+        Section::Commands,
+        format!("Add {name} to Home"),
+        "Category".into(),
+        "Home".into(),
+    ))
 }
 
 /// Commands and destinations: they follow the keymap and the screen, so they are rebuilt
@@ -597,6 +616,7 @@ pub fn primary_label(kind: &Kind) -> &'static str {
         Kind::Video(_) => "Open Video",
         Kind::Channel(_) => "Open Channel",
         Kind::Playlist(_) => "Open Playlist",
+        Kind::AddCategory(_) => "Add to Home",
     }
 }
 

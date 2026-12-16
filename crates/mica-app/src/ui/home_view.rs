@@ -8,7 +8,7 @@ use super::*;
 use crate::home;
 use std::collections::HashSet;
 
-const FIELD_H: f64 = 44.0;
+const FIELD_H: f64 = 8.0;
 
 pub(crate) struct HomeUi {
     rows: Rows,
@@ -18,9 +18,9 @@ pub(crate) struct HomeUi {
     carry_meta: Vec<(f64, String)>,
     /// Feeds of the sources loaded so far; the length row mixes them.
     feeds: Vec<Vec<VideoItem>>,
-    /// The large picture and, under it, the field that adds a category.
+    /// The large picture and the glass search bar over its top.
     header: Retained<FlipView>,
-    field: Retained<NSTextField>,
+    search: searchbar::SearchBar,
     chips: Retained<FlipView>,
     chip_btns: Vec<Retained<NSButton>>,
     skeleton: Option<Retained<NSView>>,
@@ -37,7 +37,6 @@ pub(crate) struct HomeUi {
     loaded: HashSet<String>,
     /// One category request at a time.
     loading: bool,
-    box_: Retained<FlipView>,
 }
 
 fn ids(items: &[VideoItem]) -> Vec<String> {
@@ -89,32 +88,13 @@ impl Delegate {
         }));
         let header = flip(mtm, None, 0.0);
         header.addSubview(hero.borrow().view());
-        // A rounded tile in the page's own colours, until the glass search bar replaces it.
-        let box_ = flip(mtm, Some(pal().soft), 14.0);
-        if let Some(l) = box_.layer() {
-            l.setBorderWidth(1.0);
-            l.setBorderColor(Some(&color_a(pal().ink, 0.15).CGColor()));
-        }
-        let field = NSTextField::new(mtm);
-        field.setPlaceholderAttributedString(Some(&attributed(
-            "Find a category for Home",
-            14.0,
-            false,
-            pal().mute,
-        )));
-        field.setAccessibilityLabel(Some(ns_string!("Find a category for Home")));
-        field.setFont(Some(&font(14.0, false)));
-        field.setTextColor(Some(&color(pal().ink)));
-        field.setBordered(false);
-        field.setDrawsBackground(false);
-        field.setFocusRingType(NSFocusRingType::None);
-        // SAFETY: the delegate outlives the field; `homeAddCategory:` is one of its methods.
-        unsafe {
-            field.setTarget(self.target());
-            field.setAction(Some(sel!(homeAddCategory:)));
-        }
-        box_.addSubview(&field);
-        header.addSubview(&box_);
+        let search = searchbar::build(
+            mtm,
+            self.target(),
+            Some(sel!(homeSearch:)),
+            "Search Mica, or add a category to Home",
+        );
+        header.addSubview(&search.root);
         // The scroll view's clip view paints a panel by default; the stone must show through.
         rows.scroll_view().contentView().setDrawsBackground(false);
         // The scroll bar lies over the page and never takes a lane from the large picture.
@@ -168,7 +148,7 @@ impl Delegate {
             carry_meta: Vec::new(),
             feeds: Vec::new(),
             header,
-            field,
+            search,
             chips,
             chip_btns,
             skeleton: Some(sk),
@@ -179,7 +159,6 @@ impl Delegate {
             reload: false,
             loaded: HashSet::new(),
             loading: false,
-            box_,
         });
         v.scroll.setHidden(true);
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -286,9 +265,7 @@ impl Delegate {
         let hh = Hero::height_for(w, h);
         ui.hero.borrow().layout(w, hh);
         ui.hero.borrow().view().setFrame(rect(0.0, 0.0, w, hh));
-        let bw = 340.0_f64.min(w - 2.0 * PAD);
-        ui.box_.setFrame(rect(PAD, hh + 2.0, bw, 36.0));
-        ui.field.setFrame(rect(14.0, 9.0, bw - 28.0, 18.0));
+        ui.search.place(0.0, w);
         ui.header.setFrame(rect(0.0, 0.0, w, hh + FIELD_H));
         ui.rows.set_header(&ui.header, hh + FIELD_H);
         Self::size_chips(ui);
@@ -536,19 +513,15 @@ impl Delegate {
         topics.sort_by_key(|t| list.iter().position(|n| *n == t.0));
     }
 
-    /// Add what the person typed as a category row, or show the one already there.
-    pub(crate) fn home_add_category(&self) {
-        let typed = {
-            let g = self.ivars().home.borrow();
-            let Some(ui) = g.as_ref() else { return };
-            let t = ui.field.stringValue().to_string();
-            ui.field.setStringValue(ns_string!(""));
-            t
-        };
+    /// Add `typed` as a category row (the ⌘K bar and the field both come here).
+    pub(crate) fn home_add_named(&self, typed: &str) {
+        if *self.ivars().route.borrow() != Route::Home {
+            self.navigate(Route::Home);
+        }
         let mut list =
             mica_core::categories::parse(&state::get::<mica_core::settings::HomeCategories>());
         let before = list.len();
-        match mica_core::categories::add(&mut list, &typed) {
+        match mica_core::categories::add(&mut list, typed) {
             Err(line) => self.toast(line),
             Ok(name) => {
                 if list.len() > before {

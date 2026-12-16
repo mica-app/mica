@@ -101,13 +101,14 @@ pub fn gate(root: &Path) -> Result<(), String> {
         .map_err(|e| format!("design/tokens.json: {e}"))?;
     let mut problems = tokens::check(&t);
     problems.extend(drift(&read("DESIGN.md")?, &t));
+    problems.extend(mica_core::surface::contrast_problems());
     if let Err(e) = tokens::generate(&t) {
         problems.push(format!("generating tokens.rs: {e}"));
     }
     if problems.is_empty() {
         println!(
-            "gate contrast: ok (6 palettes, 6 accents, 8 tiles, badge text; DESIGN.md colour \
-             tables match; sizes and type are range-checked, not compared with DESIGN.md)"
+            "gate contrast: ok (6 palettes, 6 accents, 8 tiles, badge text; 16 Look surfaces x 8 \
+             colours; DESIGN.md colour tables match; sizes and type are range-checked, not compared with DESIGN.md)"
         );
         Ok(())
     } else {

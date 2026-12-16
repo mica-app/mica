@@ -19,6 +19,8 @@ use crate::icons;
 use crate::theme::{color, color_a, pal, tokens};
 use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
 
+mod look_card;
+
 const NAV_W: f64 = 220.0;
 const ROW_H: f64 = 64.0;
 
@@ -311,6 +313,12 @@ pub fn test_open(mtm: MainThreadMarker) {
         .into_iter()
         .find(|p| p.title().eq_ignore_ascii_case(&v));
     show(mtm, pane.or(Some(Pane::General)), None);
+    if let Some(w) = CURRENT
+        .with(|c| c.borrow().clone())
+        .and_then(|c| c.ivars().window.get().cloned())
+    {
+        println!("MICA_SETTINGS_WINDOW_ID={}", w.windowNumber());
+    }
     if pane.is_none()
         && let Some(c) = CURRENT.with(|c| c.borrow().clone())
     {
@@ -595,6 +603,10 @@ impl Controller {
                     y = self.shortcuts(mtm, &doc, x0, y, cw);
                 } else {
                     if pane == Pane::Appearance {
+                        let (card, h) = look_card::Card::build(mtm, cw);
+                        card.setFrame(rect(x0, y, cw, h));
+                        doc.addSubview(&card);
+                        y += h + 28.0;
                         let g = crate::gallery::build(mtm, cw, 420.0);
                         g.setFrame(rect(x0, y, cw, 420.0));
                         doc.addSubview(&g);
@@ -988,7 +1000,9 @@ impl Controller {
             id if id.starts_with("sidebar_up_") || id.starts_with("sidebar_down_") => {
                 move_sidebar(id);
             }
-            "background_choose" => choose_picture(mtm),
+            "background_choose" => {
+                choose_picture(mtm);
+            }
             "import_look" => {
                 import_look(mtm);
                 crate::menus::refresh(mtm);
@@ -1064,7 +1078,7 @@ fn export_look(mtm: MainThreadMarker) {
 }
 
 /// Let the user pick a picture for the background; only a readable image is kept.
-fn choose_picture(mtm: MainThreadMarker) {
+pub(super) fn choose_picture(mtm: MainThreadMarker) -> bool {
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
@@ -1073,10 +1087,10 @@ fn choose_picture(mtm: MainThreadMarker) {
         &["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"].map(NSString::from_str),
     )));
     if panel.runModal() != NSModalResponseOK {
-        return;
+        return false;
     }
     let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
-        return;
+        return false;
     };
     if !mica_core::look::is_readable_image(&path) {
         let alert = NSAlert::new(mtm);
@@ -1085,10 +1099,11 @@ fn choose_picture(mtm: MainThreadMarker) {
             "Choose a PNG, JPEG, HEIC, GIF, TIFF or WebP image."
         ));
         alert.runModal();
-        return;
+        return false;
     }
-    write_setting("background_picture", &Value::from(path));
-    write_setting("background", &Value::from("picture"));
+    let bright = crate::background::picture_brightness(&path).unwrap_or(60);
+    mica_core::surface::apply_picture(crate::state::settings(), &path, bright);
+    true
 }
 
 /// Load a look file the user picks; says so if it is not one.

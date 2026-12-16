@@ -483,6 +483,11 @@ settings! {
     BackgroundBuiltin: BackgroundStyle = "background_builtin", BackgroundStyle::Rock;
     /// Path of the picture chosen with "Choose picture…"; empty for none.
     BackgroundPicture: String = "background_picture", String::new();
+    /// The Look: which surface, colour and strength (see `surface`).
+    LookSurface: String = "look_surface", "rock".to_owned();
+    LookColour: String = "look_colour", "none".to_owned();
+    LookStrength: u8 = "look_strength", 0, 0..=90;
+    PictureText: String = "picture_text", "light".to_owned();
     BackgroundDim: u8 = "background_dim", 30, 0..=80;
     BackgroundBlurAmount: BackgroundBlur = "background_blur", BackgroundBlur::Off;
     ToolbarDownloads: bool = "toolbar_downloads", true;

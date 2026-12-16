@@ -442,7 +442,10 @@ impl Delegate {
             if crate::dearrow::thumb_key(&v.id) != base {
                 continue;
             }
-            let ci = self.collection_index(i);
+            let Some(k) = self.filtered_position(i) else {
+                continue;
+            };
+            let ci = self.collection_index(k);
             let path = NSIndexPath::indexPathForItem_inSection(ci as NSInteger, 0);
             if let Some(t) = grid
                 .itemAtIndexPath(&path)
