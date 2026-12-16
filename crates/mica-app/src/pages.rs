@@ -436,6 +436,10 @@ impl Delegate {
 
     /// Search: videos and channels from one request.
     pub(crate) fn load_search(&self, q: String) {
+        if q.trim().is_empty() {
+            self.show_status("Type to search YouTube.", false);
+            return;
+        }
         let generation = self.ivars().generation.get();
         self.fill_head_for(&Route::Search(q.clone()));
         self.show_status("Loading videos…", false);

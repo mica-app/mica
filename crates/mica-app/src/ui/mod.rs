@@ -34,6 +34,7 @@ pub(crate) mod motion;
 pub(crate) mod restyle;
 pub(crate) mod rows;
 pub(crate) mod searchbar;
+pub(crate) mod searchdrop;
 mod shelf;
 mod skeleton;
 mod thumbs;
@@ -413,11 +414,6 @@ define_class!(
             })
         }
 
-        #[unsafe(method(homeSearch:))]
-        fn home_search(&self, _s: Option<&AnyObject>) {
-            guard(|| crate::palette::toggle(self.mtm()))
-        }
-
         #[unsafe(method(homeLength:))]
         fn home_length(&self, sender: Option<&NSButton>) {
             guard(|| {
@@ -508,19 +504,15 @@ define_class!(
             guard(|| self.go(1))
         }
 
-        /// Search is the ⌘K bar.
+        /// / and ⌘F: the cursor goes into the page's search bar.
         #[unsafe(method(focusSearch:))]
         fn focus_search(&self, _s: Option<&AnyObject>) {
-            guard(|| {
-                if !self.filter_focus() {
-                    crate::palette::toggle(self.mtm())
-                }
-            })
+            guard(|| self.open_search())
         }
 
         #[unsafe(method(searchClear:))]
         fn search_clear(&self, _s: Option<&AnyObject>) {
-            guard(|| self.filter_clear())
+            guard(|| searchdrop::clear(self))
         }
 
         #[unsafe(method(openWatchTarget:))]

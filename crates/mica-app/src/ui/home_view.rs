@@ -137,12 +137,8 @@ impl Delegate {
         }));
         let header = flip(mtm, None, 0.0);
         header.addSubview(hero.borrow().view());
-        let search = searchbar::build(
-            mtm,
-            self.target(),
-            Some(sel!(homeSearch:)),
-            "Search Mica, or add a category to Home",
-        );
+        let search = searchbar::build(mtm, self.target(), None, "Search YouTube");
+        searchdrop::attach(mtm, &search, searchdrop::Mode::Home);
         header.addSubview(&search.root);
         // The scroll view's clip view paints a panel by default; the stone must show through.
         rows.scroll_view().contentView().setDrawsBackground(false);
@@ -292,6 +288,15 @@ impl Delegate {
                 });
             });
         }
+    }
+
+    /// The Home bar's field, for / and ⌘F.
+    pub(crate) fn home_search_field(&self) -> Option<Retained<NSTextField>> {
+        self.ivars()
+            .home
+            .borrow()
+            .as_ref()
+            .map(|u| u.search.field.clone())
     }
 
     /// Leaving Home frees its views and pictures.
