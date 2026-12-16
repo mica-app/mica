@@ -228,6 +228,20 @@ Tried before and not to be repeated: longer buffers, 16-bit pictures, decoding H
 - Run it on battery and on power, with an empty and a full picture store, and once while a video plays.
 - A part that stutters is fixed before its build goes to the owner. Until this has run, nobody says "smooth".
 
+## Dates
+
+Owner, 2026-12-16: 1.0 this week, not 19 January. Target: 1.0 on Sunday 20 December 2026, if the gates pass.
+
+| Day | Goal |
+|---|---|
+| Wed 16 | Beta: new look, video page, keys, corner player, previews |
+| Thu 17 | Look, search bars, Lock in, categories in Settings, memory and smoothness at their limits |
+| Fri 18 | Downloads, automatic updates, live streams, 4K where the Mac decodes it |
+| Sat 19 | Native welcome screens, sharper picture and smoother motion, smaller items, accessibility; feature freeze in the evening |
+| Sun 20 | Long runs, update test from one build to the next, traffic capture, blind review, fixes, 1.0 |
+
+Order of cutting if a day slips: smoother motion, sharper picture, transcripts and translation, viewing stats, live chat. Never cut: memory limits, privacy, no known crash, working updates.
+
 ## What we learn goes here
 
 Dated, one line each, and the next brief includes them.
