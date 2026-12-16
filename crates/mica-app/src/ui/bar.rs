@@ -77,7 +77,7 @@ pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar
     for (i, (name, _)) in DESTS.iter().enumerate() {
         let host = flip(mtm, None, 19.0);
         let icon = flip(mtm, None, 0.0);
-        let label = label(mtm, name, 11.5, false, pal().mute);
+        let label = label(mtm, name, 11.0, false, pal().mute);
         label.setAlignment(NSTextAlignment::Center);
         let hit = text_button(mtm, "", target, sel!(barClicked:));
         hit.setTransparent(true);
@@ -175,7 +175,7 @@ impl Delegate {
             }
             it.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ITEM_H));
             it.icon.setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0, 23.0, 23.0));
-            it.label.setFrame(rect(-6.0, 40.0, ITEM_W + 12.0, 16.0));
+            it.label.setFrame(rect(-8.0, 40.0, ITEM_W + 16.0, 16.0));
             it.hit.setFrame(rect(0.0, 0.0, ITEM_W, ITEM_H));
             it.badge.setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0, 18.0, 18.0));
             iy += ITEM_H;
@@ -207,7 +207,7 @@ impl Delegate {
             }
             it.icon
                 .addSubview(&icons::view(self.mtm(), DESTS[i].1, 23.0, &color(fg).CGColor()));
-            it.label.setFont(Some(&font(11.5, sel)));
+            it.label.setFont(Some(&font(11.0, sel)));
             it.label.setTextColor(Some(&color(fg)));
             it.hit.setAccessibilitySelected(sel);
             let count = (DESTS[i].0 == "Subscriptions" && new > 0).then_some(new);

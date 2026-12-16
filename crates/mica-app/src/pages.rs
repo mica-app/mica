@@ -237,6 +237,7 @@ impl Delegate {
         identify(&t, "title");
         t.setAccessibilityLabel(Some(&NSString::from_str(title)));
         head.addSubview(&t);
+        self.layout_page_head(head.frame().size.width);
     }
 
     /// Library: the title and the tabs, the open one in white.
@@ -276,6 +277,7 @@ impl Delegate {
         }
         tabs.setFrame(rect(PAD, TABS_Y, x, CHIP_TAB_H));
         head.addSubview(&tabs);
+        self.layout_page_head(head.frame().size.width);
     }
 
     /// Subscriptions: the title, the import button and the row of channel pictures.
@@ -297,6 +299,7 @@ impl Delegate {
             36.0,
         ));
         self.views().head.addSubview(&import);
+        self.layout_page_head(self.views().head.frame().size.width);
         let generation = self.ivars().generation.get();
         state::with_store(
             |s| s.subscriptions(),
@@ -695,7 +698,7 @@ impl Delegate {
         if on && (visible || v.meter.stringValue().length() == 0) {
             let mb = footprint_bytes().map_or(0, |b| b / (1024 * 1024));
             v.meter
-                .setStringValue(&NSString::from_str(&format!("Mica is using {mb} MB")));
+                .setStringValue(&NSString::from_str(&format!("{mb} MB")));
         }
     }
 }

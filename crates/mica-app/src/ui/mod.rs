@@ -1101,6 +1101,7 @@ impl Delegate {
         }
         toast.setHidden(true);
         let meter = label(mtm, "", 12.0, false, pal().mute);
+        meter.setAlignment(NSTextAlignment::Center);
         meter.setAccessibilityLabel(Some(ns_string!("Memory used by Mica")));
         let browser = pill_button(mtm, "Open in browser", t, sel!(openInBrowser:), false);
         browser.setHidden(true);
@@ -1194,7 +1195,8 @@ impl Delegate {
         }
         v.status
             .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
-        v.meter.setFrame(rect(CONTENT_X + PAD, h - 32.0, 240.0, 18.0));
+        let bar_end = ((h - 425.0) / 2.0).max(TOP_PAD) + 425.0;
+        v.meter.setFrame(rect(16.0, (bar_end + 10.0).min(h - 24.0), 92.0, 16.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
         // visible ones centred.
         let row: Vec<&NSButton> = [&v.another, &v.retry, &v.browser, &v.show_log]
