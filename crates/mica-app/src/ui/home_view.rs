@@ -144,6 +144,16 @@ impl Delegate {
         });
         v.scroll.setHidden(true);
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        if let Some(i) = std::env::var("MICA_TEST_HOME_LENGTH")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+        {
+            crate::runtime().spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                crate::on_main(move |d| d.home_set_length(i));
+            });
+        }
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
         if let Some(y) = std::env::var("MICA_TEST_HOME_SCROLL")
             .ok()
             .and_then(|s| s.parse::<f64>().ok())
@@ -180,6 +190,14 @@ impl Delegate {
                         for s in v.subviews().iter() {
                             walk(&s, depth + 1);
                         }
+                    }
+                    if let Some(ui) = d.ivars().home.borrow().as_ref() {
+                        eprintln!(
+                            "dump chips frame={:?} hidden={} has_super={}",
+                            ui.chips.frame(),
+                            ui.chips.isHidden(),
+                            unsafe { ui.chips.superview() }.is_some()
+                        );
                     }
                     walk(&d.views().root, 0);
                 });
@@ -230,50 +248,36 @@ impl Delegate {
             .setFrame(rect(PAD, hh + 4.0, 320.0_f64.min(w - 2.0 * PAD), 28.0));
         ui.header.setFrame(rect(0.0, 0.0, w, hh + FIELD_H));
         ui.rows.set_header(&ui.header, hh + FIELD_H);
-        Self::place_chips(ui);
+        Self::size_chips(ui);
     }
 
-    /// The length buttons sit in the heading line of their row.
-    fn place_chips(ui: &HomeUi) {
-        let Some(i) = ui.shown.iter().position(|(id, _)| id == "length") else {
-            ui.chips.setHidden(true);
-            return;
-        };
-        let title = home::plan(&ui.input)
-            .into_iter()
-            .find(|r| r.id == "length")
-            .map(|r| r.title)
-            .unwrap_or_default();
-        let _ = i;
-        let Some(doc) = ui.rows.scroll_view().documentView() else {
-            return;
-        };
-        doc.addSubview(&ui.chips);
-        let head = doc.subviews().iter().find_map(|v| {
-            let b = v.downcast_ref::<NSButton>()?;
-            (b.attributedTitle().string().to_string() == title || b.title().to_string() == title)
-                .then(|| v.frame())
-        });
-        let Some(hf) = head else {
-            ui.chips.setHidden(true);
-            return;
-        };
-        let text_w = ui.chip_btns.first().map_or(0.0, |_| {
-            attributed(&title, 21.0, true, pal().ink).size().width
-        });
+    /// Size the length buttons and set them in the heading line of their row. (Passing them
+    /// as `Section::accessory` left them at the origin, so they are placed here instead.)
+    fn size_chips(ui: &HomeUi) {
         let mut x = 0.0;
         for b in &ui.chip_btns {
             let w = b.attributedTitle().size().width.ceil() + 26.0;
             b.setFrame(rect(x, 0.0, w, 34.0));
             x += w + 6.0;
         }
-        ui.chips.setHidden(false);
-        ui.chips.setFrame(rect(
-            hf.origin.x + text_w + 40.0,
-            hf.origin.y - 1.0,
-            x,
-            34.0,
-        ));
+        let title = "How long have you got?";
+        let Some(doc) = ui.rows.scroll_view().documentView() else {
+            return;
+        };
+        doc.addSubview(&ui.chips);
+        let head = doc.subviews().iter().find_map(|v| {
+            let b = v.downcast_ref::<NSButton>()?;
+            (b.attributedTitle().string().to_string() == title).then(|| v.frame())
+        });
+        match head {
+            Some(hf) => {
+                let tw = attributed(title, 20.0, true, pal().ink).size().width;
+                ui.chips.setHidden(false);
+                ui.chips
+                    .setFrame(rect(hf.origin.x + tw + 36.0, hf.origin.y - 1.0, x, 34.0));
+            }
+            None => ui.chips.setHidden(true),
+        }
     }
 
     fn home_style_chips(&self) {
@@ -537,6 +541,7 @@ impl Delegate {
     fn home_apply(&self) {
         let mut g = self.ivars().home.borrow_mut();
         let Some(ui) = g.as_mut() else { return };
+        Self::size_chips(ui);
         let plan = home::plan(&ui.input);
         let hero = home::hero(&ui.input);
         if plan.is_empty() && hero.is_none() {
@@ -577,7 +582,8 @@ impl Delegate {
                 short: r.short,
                 heading_target: r.heading_target.clone(),
                 items: r.items.clone(),
-                footer: r.footer.or(r.empty).map(String::from),
+                footer: r.footer.map(String::from),
+                accessory: None,
             })
             .collect();
         let new_shown: Vec<(String, Vec<String>)> = sections
@@ -591,23 +597,23 @@ impl Delegate {
             .iter()
             .map(|s| &s.0)
             .eq(ui.shown.iter().map(|s| &s.0));
-        let mut appended = same_rows;
         if same_rows {
-            for (new, old) in new_shown.iter().zip(&ui.shown) {
-                if new.1 != old.1 && !new.1.starts_with(&old.1) {
-                    appended = false;
+            // Only the rows that differ are touched: a longer list adds its new cards, any
+            // other change goes through `update_section` (kept cards slide, new ones fade).
+            let animate = !crate::startup::reduce_motion();
+            for ((s, row), old) in sections.into_iter().zip(&plan).zip(&ui.shown) {
+                let now = ids(&s.items);
+                if now == old.1 {
+                    continue;
                 }
-            }
-        }
-        if appended {
-            for (s, old) in sections.iter().zip(&ui.shown) {
-                if s.items.len() > old.1.len() {
+                if now.starts_with(&old.1) && !old.1.is_empty() {
                     ui.rows.append(&s.id, &s.items[old.1.len()..]);
+                } else {
+                    ui.rows
+                        .update_section(&s.id, s.items, row.empty.map(String::from), animate);
                 }
             }
         } else {
-            // shortcut: no per-row update in `Rows` yet, so all rows are rebuilt and the
-            // vertical offset restored; replace with `update_section` when B adds it.
             let scroll = ui.rows.scroll_view().retain();
             let y = scroll.contentView().bounds().origin.y;
             ui.rows.set_sections(sections);
@@ -616,7 +622,8 @@ impl Delegate {
             scroll.reflectScrolledClipView(&clip);
         }
         ui.shown = new_shown;
-        Self::place_chips(ui);
+        Self::size_chips(ui);
+        Self::size_chips(ui);
         if first {
             fade_in(ui.rows.view());
         }
