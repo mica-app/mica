@@ -22,7 +22,7 @@ use crate::icons;
 use crate::images::{self, CACHE_BYTES, Lru, Surface};
 use crate::theme::*;
 use crate::{data, guard, state};
-use mica_core::settings::{HistoryPaused, SearchHistoryPaused, SearchSuggestionsOnline};
+use mica_core::settings::{SearchHistoryPaused, SearchSuggestionsOnline};
 
 pub(crate) mod restyle;
 mod shelf;
@@ -2193,9 +2193,7 @@ impl Delegate {
         match r {
             Ok(page) => {
                 self.show_status("", false);
-                if !state::get::<HistoryPaused>()
-                    && !state::get::<mica_core::settings::PrivateSession>()
-                {
+                if state::may_remember() {
                     let row = video_row(&page);
                     state::write(move |s| s.add_history(&row, 0.0));
                 }
@@ -2233,9 +2231,7 @@ impl Delegate {
     // ---- Search suggestions ----
 
     fn remember_search(&self, q: &str) {
-        if state::get::<SearchHistoryPaused>()
-            || state::get::<mica_core::settings::PrivateSession>()
-        {
+        if state::get::<SearchHistoryPaused>() || !state::may_remember() {
             return;
         }
         let q = q.to_owned();

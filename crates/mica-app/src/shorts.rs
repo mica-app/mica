@@ -5,7 +5,6 @@
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 
-use mica_core::settings::{HistoryPaused, PrivateSession};
 use mica_yt::YtError;
 use mica_yt::feed::{Comment, VideoItem};
 use objc2::rc::Retained;
@@ -505,8 +504,7 @@ fn arrive(mtm: MainThreadMarker) {
         build_player(mtm, i);
     }
     if let Some(v) = row
-        && !state::get::<HistoryPaused>()
-        && !state::get::<PrivateSession>()
+        && state::may_remember()
     {
         let r = mica_store::VideoRow {
             id: v.id.clone(),

@@ -5,6 +5,7 @@ pub mod addons;
 pub mod commands;
 pub mod http;
 pub mod look;
+pub mod privacy;
 pub mod runtime;
 pub mod settings;
 pub mod sidebar;

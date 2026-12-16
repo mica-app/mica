@@ -32,6 +32,11 @@ pub fn save_keymap(m: &mica_core::commands::Keymap) {
     settings().set::<mica_core::settings::ShortcutOverrides>(m.to_json());
 }
 
+/// Whether anything about what the user watches may be stored (see `mica_core::privacy`).
+pub fn may_remember() -> bool {
+    mica_core::privacy::may_remember(settings())
+}
+
 pub fn get<S: Setting>() -> S::Value {
     settings().get::<S>()
 }

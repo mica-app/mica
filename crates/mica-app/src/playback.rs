@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 
 use mica_core::settings::{
-    Autoplay, BackgroundPlay, CaptionsDefault, DefaultQuality, HistoryPaused, PrivateSession,
-    Quality, ResumePlayback, SmartQuality,
+    Autoplay, BackgroundPlay, CaptionsDefault, DefaultQuality, Quality, ResumePlayback,
+    SmartQuality,
 };
 use mica_yt::YtError;
 use objc2::rc::Retained;
@@ -597,7 +597,7 @@ pub(crate) fn play_next() -> bool {
 }
 
 pub(crate) fn save_progress(id: &str, p: &Player) {
-    if state::get::<HistoryPaused>() || state::get::<PrivateSession>() {
+    if !state::may_remember() {
         return;
     }
     let (id, pos, dur) = (id.to_owned(), p.position(), p.duration());
@@ -929,8 +929,7 @@ fn tick() {
         }
     });
     if let Some((id, pos, dur)) = save
-        && !state::get::<HistoryPaused>()
-        && !state::get::<PrivateSession>()
+        && state::may_remember()
     {
         state::write(move |s| s.save_progress(&id, pos, dur));
     }
