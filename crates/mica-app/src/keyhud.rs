@@ -28,8 +28,33 @@ thread_local! {
 }
 
 pub(crate) fn set_opacity(v: &NSView, to: f32) {
+    set_opacity_in(v, to, 0.26);
+}
+
+pub(crate) fn set_opacity_in(v: &NSView, to: f32, secs: f64) {
     v.setWantsLayer(true);
-    fade(v, to, 0.26);
+    fade(v, to, secs);
+}
+
+/// The same for a plain layer.
+pub(crate) fn fade_layer(l: &objc2_quartz_core::CALayer, to: f32, secs: f64) {
+    // SAFETY: property read on the main thread.
+    let from = unsafe { l.presentationLayer() }.map_or(l.opacity(), |p| p.opacity());
+    l.setOpacity(to);
+    if crate::startup::reduce_motion() {
+        return;
+    }
+    let a = objc2_quartz_core::CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
+    // SAFETY: plain numbers for a numeric key path.
+    unsafe {
+        a.setFromValue(Some(&NSNumber::new_f32(from)));
+        a.setToValue(Some(&NSNumber::new_f32(to)));
+    }
+    objc2_quartz_core::CAMediaTiming::setDuration(&*a, secs);
+    a.setTimingFunction(Some(
+        &objc2_quartz_core::CAMediaTimingFunction::functionWithControlPoints(0.22, 1.0, 0.36, 1.0),
+    ));
+    l.addAnimation_forKey(&a, Some(ns_string!("mica-hud")));
 }
 
 fn fade(v: &NSView, to: f32, secs: f64) {

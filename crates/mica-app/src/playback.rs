@@ -20,11 +20,31 @@ use crate::keys::Act;
 use crate::player::{self, Height, Player};
 use crate::system::{self, Pip};
 use crate::theme::*;
-use crate::ui::{Route, label, pill_button, rect};
+use crate::ui::{Route, label, pill_button, rect, text_button};
 use crate::{data, guard, state};
 
 /// The strip under the picture that holds the timeline and buttons.
 pub(crate) const STRIP_H: f64 = 82.0;
+/// In the corner player the strip shrinks to the line under the picture that seeks.
+pub(crate) const SEEK_LINE: f64 = 16.0;
+
+thread_local!(static MINI: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// The corner player shows only a seek line under the picture; its other controls are
+/// the hover overlay in `corner.rs`.
+pub(crate) fn set_mini(on: bool) {
+    MINI.set(on);
+}
+
+fn strip_height(host: &NSView) -> f64 {
+    if host.isInFullScreenMode() {
+        0.0
+    } else if MINI.get() {
+        SEEK_LINE
+    } else {
+        STRIP_H
+    }
+}
 const SAVE_EVERY_S: f64 = 5.0;
 const QUALITIES: [(&str, Height); 5] = [
     ("Auto", Height::Auto),
@@ -103,6 +123,15 @@ define_class!(
             })
         }
 
+        #[unsafe(method(cycleSpeed:))]
+        fn cycle_speed(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                if let Some(m) = MainThreadMarker::new() {
+                    cycle_speed(m)
+                }
+            })
+        }
+
         #[unsafe(method(nextVideo:))]
         fn next_video(&self, _s: Option<&AnyObject>) {
             guard(|| {
@@ -172,6 +201,10 @@ struct Controls {
     captions: Retained<NSPopUpButton>,
     pip: Retained<NSButton>,
     full: Retained<NSButton>,
+    speed: Retained<NSButton>,
+    chapter: Retained<NSTextField>,
+    /// Gaps drawn over the timeline at each chapter start.
+    gaps: std::cell::RefCell<Vec<Retained<objc2_quartz_core::CALayer>>>,
 }
 
 struct Notice {
@@ -203,6 +236,8 @@ struct Session {
     last_caption: usize,
     /// The user's pick (`Some(None)` is off); kept across quality changes.
     caption_choice: Option<Option<usize>>,
+    chapters: Vec<(u64, String)>,
+    gap_for: (f64, f64),
     /// Full screen as of the last layout, and ticks since the pointer last moved there.
     fs: bool,
     idle: u32,
@@ -282,6 +317,8 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             captions_checked: false,
             last_caption: 0,
             caption_choice: None,
+            chapters: Vec::new(),
+            gap_for: (0.0, 0.0),
             fs: false,
             idle: 0,
             shown: true,
@@ -455,6 +492,11 @@ fn build_controls(mtm: MainThreadMarker) {
         quality.setTarget(Some(t));
         quality.setAction(Some(sel!(qualityMenu:)));
     }
+    let speed = text_button(mtm, "1x", Some(t), sel!(cycleSpeed:));
+    speed.setAttributedTitle(&crate::ui::attributed("1x", 14.0, true, BADGE_INK));
+    speed.setToolTip(Some(&NSString::from_str("Playback speed")));
+    speed.setAccessibilityLabel(Some(&NSString::from_str("Playback speed")));
+    let chapter = label(mtm, "", 13.0, false, 0xB8C0C4);
     let full = icon(crate::playicons::FULL, "Full screen", sel!(fullScreen:));
     let pip = icon(
         crate::playicons::PIP,
@@ -485,6 +527,8 @@ fn build_controls(mtm: MainThreadMarker) {
         &captions,
         &pip,
         &full,
+        &speed,
+        &chapter,
     ] {
         host.addSubview(v);
     }
@@ -504,6 +548,9 @@ fn build_controls(mtm: MainThreadMarker) {
             captions,
             pip,
             full,
+            speed,
+            chapter,
+            gaps: std::cell::RefCell::new(Vec::new()),
         })
     });
 }
@@ -643,17 +690,20 @@ fn on_key(ev: &NSEvent) -> bool {
 /// The picture's rectangle inside the video area (everything above the strip).
 fn pic_rect(host: &NSView) -> NSRect {
     let b = host.bounds();
-    let strip = if host.isInFullScreenMode() {
-        0.0
-    } else {
-        STRIP_H
-    };
+    let strip = strip_height(host);
     rect(0.0, 0.0, b.size.width, (b.size.height - strip).max(0.0))
 }
 
 fn say(mtm: MainThreadMarker, text: &str) {
     if let Some(host) = with(|s| s.host.clone()) {
         crate::keyhud::flash(mtm, &host, text, pic_rect(&host));
+    }
+}
+
+/// Run an action from outside the player (the corner player's buttons).
+pub(crate) fn act(a: Act) {
+    if let Some(m) = MainThreadMarker::new() {
+        run_act(m, a);
     }
 }
 
@@ -791,6 +841,53 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         }
     };
     if let Some(t) = said {
+        say(mtm, &t);
+    }
+}
+
+/// The chapters of the video on the page: names by the time, gaps in the timeline.
+pub(crate) fn set_chapters(chapters: Vec<(u64, String)>) {
+    with(|s| {
+        s.chapters = chapters;
+        s.gap_for = (0.0, 0.0);
+    });
+}
+
+/// The chapter that `pos` falls in.
+pub(crate) fn chapter_at(chapters: &[(u64, String)], pos: f64) -> Option<&str> {
+    chapters
+        .iter()
+        .rev()
+        .find(|(start, _)| *start as f64 <= pos)
+        .map(|(_, t)| t.as_str())
+}
+
+/// Where the gaps go on a timeline `width` wide: the chapter starts as fractions.
+pub(crate) fn gap_fractions(chapters: &[(u64, String)], duration: f64) -> Vec<f64> {
+    if duration <= 0.0 {
+        return Vec::new();
+    }
+    chapters
+        .iter()
+        .map(|(s, _)| *s as f64 / duration)
+        .filter(|f| *f > 0.001 && *f < 0.999)
+        .collect()
+}
+
+fn cycle_speed(mtm: MainThreadMarker) {
+    let say_it = with(|s| {
+        let p = s.player.as_ref()?;
+        let cur = p.speed().max(0.25);
+        let next = if cur >= 2.0 {
+            0.25
+        } else {
+            crate::keys::step_speed(cur, 1)
+        };
+        p.set_speed(next as f32);
+        Some(format!("Speed {next}x"))
+    })
+    .flatten();
+    if let Some(t) = say_it {
         say(mtm, &t);
     }
 }
@@ -1239,6 +1336,19 @@ fn refresh() {
                 .setAccessibilityLabel(Some(&NSString::from_str(name)));
             crate::playicons::set_icon(m, &c.play, svg, BADGE_INK);
         }
+        let speed = format!("{}x", p.speed().max(0.25));
+        if c.speed.attributedTitle().string().to_string() != speed {
+            c.speed
+                .setAttributedTitle(&crate::ui::attributed(&speed, 14.0, true, BADGE_INK));
+        }
+        let name = chapter_at(&s.chapters, pos).unwrap_or("");
+        if c.chapter.stringValue().to_string() != name {
+            c.chapter.setStringValue(&NSString::from_str(name));
+        }
+        if s.gap_for != (dur, c.seek.frame().size.width) {
+            s.gap_for = (dur, c.seek.frame().size.width);
+            layout_gaps(c, &s.chapters, dur);
+        }
         let muted = p.muted();
         let want = if muted { "muted" } else { "sound" };
         if c.mute.identifier().is_none_or(|i| i.to_string() != want)
@@ -1265,6 +1375,10 @@ fn refresh() {
             fmt_time(pos),
             fmt_time(dur)
         )));
+        crate::corner::tick(
+            p.is_playing(),
+            &format!("{} / {}", fmt_time(pos), fmt_time(dur)),
+        );
         if !s.dragging && dur > 0.0 {
             c.seek.setDoubleValue(pos / dur);
         }
@@ -1272,7 +1386,7 @@ fn refresh() {
 }
 
 impl Controls {
-    fn views(&self) -> [&NSView; 10] {
+    fn views(&self) -> [&NSView; 12] {
         [
             &self.play,
             &self.next,
@@ -1284,6 +1398,8 @@ impl Controls {
             &self.captions,
             &self.pip,
             &self.full,
+            &self.speed,
+            &self.chapter,
         ]
     }
 }
@@ -1308,6 +1424,29 @@ fn auto_hide() {
             }
         }
     });
+}
+
+fn layout_gaps(c: &Controls, chapters: &[(u64, String)], dur: f64) {
+    let fr = gap_fractions(chapters, dur);
+    c.seek.setWantsLayer(true);
+    let Some(root) = c.seek.layer() else { return };
+    let mut gaps = c.gaps.borrow_mut();
+    for g in gaps.drain(..) {
+        g.removeFromSuperlayer();
+    }
+    let w = c.seek.frame().size.width;
+    let h = c.seek.frame().size.height;
+    objc2_quartz_core::CATransaction::begin();
+    objc2_quartz_core::CATransaction::setDisableActions(true);
+    for f in fr {
+        let g = objc2_quartz_core::CALayer::layer();
+        g.setBackgroundColor(Some(&color(0x0D0D0D).CGColor()));
+        // The knob's half width keeps the track clear of the ends.
+        g.setFrame(rect(8.0 + f * (w - 16.0) - 1.5, 0.0, 3.0, h));
+        root.addSublayer(&g);
+        gaps.push(g);
+    }
+    objc2_quartz_core::CATransaction::commit();
 }
 
 /// Fit the video to the view and put the controls along the bottom.
@@ -1352,10 +1491,19 @@ pub(crate) fn relayout() {
             }
         }
         if let Some(c) = &s.controls {
-            let y = h - STRIP_H;
+            let mini = MINI.get();
+            let y = h - if mini { SEEK_LINE } else { STRIP_H };
             // Docked at the top of the right column the strip keeps only play, next,
             // time and the timeline.
             let compact = w < 600.0;
+            for v in [
+                &c.play as &NSView,
+                &c.next,
+                &c.time,
+                &c.chapter,
+            ] {
+                v.setHidden(mini);
+            }
             for v in [
                 &c.volume as &NSView,
                 &c.quality,
@@ -1363,12 +1511,18 @@ pub(crate) fn relayout() {
                 &c.pip,
                 &c.full,
                 &c.mute,
+                &c.speed,
             ] {
-                v.setHidden(compact);
+                v.setHidden(compact || mini);
             }
-            // The timeline has a line of its own across the strip; the buttons sit under it.
-            c.seek
-                .setFrame(rect(16.0, y + 10.0, (w - 32.0).max(40.0), 22.0));
+            if mini {
+                c.seek.setFrame(rect(8.0, y, (w - 16.0).max(40.0), SEEK_LINE));
+            } else {
+                // The timeline has a line of its own across the strip; the buttons sit
+                // under it.
+                c.seek
+                    .setFrame(rect(16.0, y + 10.0, (w - 32.0).max(40.0), 22.0));
+            }
             let row = y + 38.0;
             c.play.setFrame(rect(8.0, row, 36.0, 36.0));
             c.next.setFrame(rect(46.0, row, 36.0, 36.0));
@@ -1378,11 +1532,19 @@ pub(crate) fn relayout() {
                 c.volume.setFrame(rect(x + 38.0, row + 8.0, 84.0, 20.0));
                 x += 130.0;
             }
-            c.time.setFrame(rect(x, row + 9.0, 130.0, 18.0));
+            c.time.setFrame(rect(x, row + 9.0, 110.0, 18.0));
+            let right = if compact { w - 8.0 } else { w - 348.0 };
+            c.chapter
+                .setFrame(rect(x + 114.0, row + 9.0, (right - x - 122.0).max(0.0), 18.0));
+            c.chapter.setHidden(mini || compact);
             c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
             c.pip.setFrame(rect(w - 84.0, row, 36.0, 36.0));
             c.quality.setFrame(rect(w - 184.0, row + 5.0, 92.0, 26.0));
             c.captions.setFrame(rect(w - 296.0, row + 5.0, 104.0, 26.0));
+            c.speed.setFrame(rect(w - 348.0, row + 3.0, 48.0, 30.0));
+            if s.gap_for.1 != c.seek.frame().size.width {
+                s.gap_for = (0.0, 0.0);
+            }
             crate::sponsor::layout(c.seek.frame(), y);
         }
     });

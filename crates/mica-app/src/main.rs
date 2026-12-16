@@ -21,6 +21,7 @@ mod keyhud;
 mod keys;
 mod launch;
 mod menus;
+mod mousemon;
 mod pages;
 mod palette;
 mod palette_logic;

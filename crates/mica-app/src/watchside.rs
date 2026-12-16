@@ -25,6 +25,9 @@ struct Side {
     scroll: Retained<NSScrollView>,
     doc: Retained<FlipView>,
     rows: Vec<Retained<FlipView>>,
+    /// One rounded highlight per row, shown while the pointer is on it.
+    hover: Vec<Retained<objc2_quartz_core::CALayer>>,
+    hot: Option<usize>,
     chapters: Vec<Retained<NSButton>>,
     /// 0 Up next, 1 Chapters.
     tab: usize,
@@ -123,8 +126,8 @@ fn layout_rows(s: &Side) {
     let mut y = 0.0;
     if s.tab == 0 {
         for r in &s.rows {
-            let h = crate::watch::layout_up_next_row(r, w);
-            r.setFrame(rect(0.0, y, w, h));
+            let h = crate::watch::layout_up_next_row(r, w - 16.0);
+            r.setFrame(rect(8.0, y + 6.0, w - 16.0, h));
             y += h + 12.0;
         }
     } else {
@@ -210,6 +213,8 @@ pub(crate) fn build(
         refresh,
         scroll,
         doc,
+        hover: Vec::new(),
+        hot: None,
         rows,
         chapters: chapter_rows,
         tab: 0,
@@ -218,6 +223,7 @@ pub(crate) fn build(
         _target: target,
         size: (SIDE_W, 400.0),
     };
+    side.hover = side.rows.iter().map(hover_layer).collect();
     show_tab(&mut side);
     SIDE.with_borrow_mut(|s| *s = Some(side));
 }
@@ -321,10 +327,71 @@ pub(crate) fn set_rows(rows: Vec<Retained<FlipView>>) {
             }
         }
         s.rows = rows;
+        s.hover = s.rows.iter().map(hover_layer).collect();
+        s.hot = None;
         layout_rows(s);
         s.scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
         for r in &s.rows {
             crate::keyhud::set_opacity(r, 1.0);
         }
     });
+}
+
+/// The rounded highlight behind an Up next row, under its views.
+fn hover_layer(row: &Retained<FlipView>) -> Retained<objc2_quartz_core::CALayer> {
+    row.setWantsLayer(true);
+    let l = objc2_quartz_core::CALayer::layer();
+    l.setBackgroundColor(Some(&color(pal().hov).CGColor()));
+    l.setCornerRadius(16.0);
+    l.setOpacity(0.0);
+    if let Some(root) = row.layer() {
+        root.insertSublayer_atIndex(&l, 0);
+    }
+    l
+}
+
+/// Pointer moved: highlight the Up next row under it.
+pub(crate) fn moved(e: &NSEvent) {
+    SIDE.with_borrow_mut(|s| {
+        let Some(s) = s else { return };
+        let mut now = None;
+        if s.tab == 0 && s.root.window().is_some() {
+            let p = s.doc.convertPoint_fromView(e.locationInWindow(), None);
+            let vis = s.scroll.documentVisibleRect();
+            let inside = p.x >= vis.origin.x
+                && p.x <= vis.origin.x + vis.size.width
+                && p.y >= vis.origin.y
+                && p.y <= vis.origin.y + vis.size.height;
+            if inside {
+                now = s.rows.iter().position(|r| {
+                    let f = r.frame();
+                    p.y >= f.origin.y - 6.0 && p.y <= f.origin.y + f.size.height + 6.0
+                });
+            }
+        }
+        if now == s.hot {
+            return;
+        }
+        if let Some(i) = s.hot
+            && let Some(l) = s.hover.get(i)
+        {
+            crate::keyhud::fade_layer(l, 0.0, 0.14);
+        }
+        if let Some(i) = now
+            && let (Some(l), Some(r)) = (s.hover.get(i), s.rows.get(i))
+        {
+            let f = r.bounds();
+            objc2_quartz_core::CATransaction::begin();
+            objc2_quartz_core::CATransaction::setDisableActions(true);
+            l.setFrame(rect(-8.0, -6.0, f.size.width + 16.0, f.size.height + 12.0));
+            objc2_quartz_core::CATransaction::commit();
+            crate::keyhud::fade_layer(l, 1.0, 0.14);
+        }
+        s.hot = now;
+    });
+}
+
+/// The column's own scroll view, for the scroll bar reveal.
+pub(crate) fn scroll_view() -> Option<Retained<NSScrollView>> {
+    SIDE.with_borrow(|s| s.as_ref().map(|s| s.scroll.clone()))
 }

@@ -171,6 +171,7 @@ impl Delegate {
             .iter()
             .map(|c| (c.start, c.title.clone()))
             .collect();
+        crate::playback::set_chapters(chapters.clone());
         crate::watchside::build(mtm, rows, &chapters);
 
         for c in [
@@ -206,6 +207,7 @@ impl Delegate {
             .reflectScrolledClipView(&v.watch_scroll.contentView());
         v.watch_scroll.setHidden(false);
         self.watch_scroll_observer();
+        crate::mousemon::install();
 
         let token = page.comments_token.clone();
         *self.ivars().watch.borrow_mut() = Some(WatchViews {

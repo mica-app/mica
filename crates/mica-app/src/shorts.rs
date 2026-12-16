@@ -226,6 +226,8 @@ fn new_slot(mtm: MainThreadMarker, idx: usize, item: VideoItem, target: &Target)
 /// Show the Shorts screen for `id`, continuing `FEED`.
 pub(crate) fn open(d: &Delegate, id: &str) {
     stop();
+    // A video kept in the corner must not play under Shorts.
+    crate::playback::stop();
     crate::playback::end_held_now();
     let mtm = d.mtm();
     let idx = FEED.with_borrow_mut(|f| {
