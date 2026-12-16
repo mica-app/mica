@@ -450,6 +450,8 @@ settings! {
     HomeContinue: bool = "home_continue", true;
     HomeSubscriptions: bool = "home_subscriptions", true;
     HomeTopics: bool = "home_topics", true;
+    /// The categories of Home, in order (see `categories`).
+    HomeCategories: String = "home_categories", crate::categories::DEFAULT.to_owned();
     ChipsBar: bool = "chips_bar", true;
     // Sidebar.
     SidebarBadges: bool = "sidebar_badges", true;

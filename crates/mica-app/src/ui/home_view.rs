@@ -7,6 +7,8 @@ use super::rows::{Rows, Section};
 use super::*;
 use crate::home;
 
+const FIELD_H: f64 = 44.0;
+
 pub(crate) struct HomeUi {
     rows: Rows,
     hero: Rc<RefCell<Hero>>,
@@ -15,6 +17,9 @@ pub(crate) struct HomeUi {
     carry_meta: Vec<(f64, String)>,
     /// Feeds of the sources loaded so far; the length row mixes them.
     feeds: Vec<Vec<VideoItem>>,
+    /// The large picture and, under it, the field that adds a category.
+    header: Retained<FlipView>,
+    field: Retained<NSTextField>,
     chips: Retained<FlipView>,
     chip_btns: Vec<Retained<NSButton>>,
     skeleton: Option<Retained<NSView>>,
@@ -44,8 +49,14 @@ impl Delegate {
         rows.on_heading(Rc::new(|t| {
             let t = t.to_owned();
             crate::with_app(move |d| {
-                if t != "length" {
+                if t == "length" {
+                    return;
+                }
+                // A topic page if there is one; any other category is its search.
+                if data::TOPICS.iter().any(|x| x.0 == t) || SIDE.contains(&t.as_str()) {
                     d.go_named(&t);
+                } else {
+                    d.navigate(Route::Search(t));
                 }
             })
         }));
@@ -67,6 +78,20 @@ impl Delegate {
                 d.home_open_video(&id);
             })
         }));
+        let header = flip(mtm, None, 0.0);
+        header.addSubview(hero.borrow().view());
+        let field = NSTextField::new(mtm);
+        field.setPlaceholderString(Some(ns_string!("Find a category for Home")));
+        field.setAccessibilityLabel(Some(ns_string!("Find a category for Home")));
+        field.setFont(Some(&font(14.0, false)));
+        field.setBezeled(true);
+        field.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
+        // SAFETY: the delegate outlives the field; `homeAddCategory:` is one of its methods.
+        unsafe {
+            field.setTarget(self.target());
+            field.setAction(Some(sel!(homeAddCategory:)));
+        }
+        header.addSubview(&field);
         // The scroll view's clip view paints a panel by default; the stone must show through.
         rows.scroll_view().contentView().setDrawsBackground(false);
         let chips = flip(mtm, None, 0.0);
@@ -107,6 +132,8 @@ impl Delegate {
             input: home::Input::default(),
             carry_meta: Vec::new(),
             feeds: Vec::new(),
+            header,
+            field,
             chips,
             chip_btns,
             skeleton: Some(sk),
@@ -198,7 +225,11 @@ impl Delegate {
         ui.layout_pending = false;
         let hh = Hero::height_for(w, h);
         ui.hero.borrow().layout(w, hh);
-        ui.rows.set_header(ui.hero.borrow().view(), hh);
+        ui.hero.borrow().view().setFrame(rect(0.0, 0.0, w, hh));
+        ui.field
+            .setFrame(rect(PAD, hh + 4.0, 320.0_f64.min(w - 2.0 * PAD), 28.0));
+        ui.header.setFrame(rect(0.0, 0.0, w, hh + FIELD_H));
+        ui.rows.set_header(&ui.header, hh + FIELD_H);
         Self::place_chips(ui);
     }
 
@@ -367,7 +398,7 @@ impl Delegate {
     pub(crate) fn home_source(
         &self,
         generation: u64,
-        topic: Option<&'static str>,
+        topic: Option<String>,
         in_mix: bool,
         r: Result<Vec<VideoItem>, YtError>,
     ) {
@@ -396,16 +427,9 @@ impl Delegate {
             let Some(ui) = g.as_mut() else { return };
             ui.fresh = true;
             if let Some(name) = topic {
-                let pos = data::TOPICS.iter().position(|t| t.0 == name).unwrap_or(0);
-                let at = ui
-                    .input
-                    .topics
-                    .iter()
-                    .position(|t| data::TOPICS.iter().position(|x| x.0 == t.0) > Some(pos))
-                    .unwrap_or(ui.input.topics.len());
                 ui.input.topics.retain(|t| t.0 != name);
-                let at = at.min(ui.input.topics.len());
-                ui.input.topics.insert(at, (name.to_owned(), items.clone()));
+                ui.input.topics.push((name.clone(), items.clone()));
+                Self::order_topics(&mut ui.input.topics);
             }
             if in_mix {
                 ui.feeds.push(items);
@@ -415,6 +439,74 @@ impl Delegate {
         };
         self.store_page("home", &mix);
         self.home_apply();
+    }
+
+    /// Topic rows in the order of the categories setting; a removed category's row goes.
+    fn order_topics(topics: &mut Vec<(String, Vec<VideoItem>)>) {
+        let list =
+            mica_core::categories::parse(&state::get::<mica_core::settings::HomeCategories>());
+        topics.retain(|t| list.contains(&t.0));
+        topics.sort_by_key(|t| list.iter().position(|n| *n == t.0));
+    }
+
+    /// Add what the person typed as a category row, or show the one already there.
+    pub(crate) fn home_add_category(&self) {
+        let typed = {
+            let g = self.ivars().home.borrow();
+            let Some(ui) = g.as_ref() else { return };
+            let t = ui.field.stringValue().to_string();
+            ui.field.setStringValue(ns_string!(""));
+            t
+        };
+        let mut list =
+            mica_core::categories::parse(&state::get::<mica_core::settings::HomeCategories>());
+        let before = list.len();
+        match mica_core::categories::add(&mut list, &typed) {
+            Err(line) => self.toast(line),
+            Ok(name) => {
+                if list.len() > before {
+                    state::settings().set::<mica_core::settings::HomeCategories>(
+                        mica_core::categories::join(&list),
+                    );
+                }
+                let have = self
+                    .ivars()
+                    .home
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|u| u.input.topics.iter().any(|t| t.0 == name));
+                if have {
+                    self.home_scroll_to(&name);
+                    return;
+                }
+                let generation = self.ivars().generation.get();
+                let n = name.clone();
+                crate::runtime().spawn(async move {
+                    let r = data::search(&n).await.map(|f| f.videos);
+                    crate::on_main(move |d| {
+                        d.home_source(generation, Some(n.clone()), false, r);
+                        d.home_scroll_to(&n);
+                    });
+                });
+            }
+        }
+    }
+
+    /// Scroll Home so the row titled `title` is at the top.
+    fn home_scroll_to(&self, title: &str) {
+        let g = self.ivars().home.borrow();
+        let Some(ui) = g.as_ref() else { return };
+        let sv = ui.rows.scroll_view();
+        let Some(doc) = sv.documentView() else { return };
+        let y = doc.subviews().iter().find_map(|v| {
+            let b = v.downcast_ref::<NSButton>()?;
+            (b.attributedTitle().string().to_string() == title).then(|| v.frame().origin.y)
+        });
+        if let Some(y) = y {
+            let clip = sv.contentView();
+            clip.scrollToPoint(NSPoint::new(0.0, (y - 24.0).max(0.0)));
+            sv.reflectScrolledClipView(&clip);
+        }
     }
 
     pub(crate) fn home_shorts(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
@@ -542,16 +634,18 @@ impl Delegate {
         let topics_wanted = state::get::<mica_core::settings::HomeTopics>() || !channels;
         let shorts_on = state::get::<mica_core::settings::ShortsOnHome>()
             != mica_core::settings::ShortsMode::Hide;
+        let categories = state::get::<mica_core::settings::HomeCategories>();
         let first: Vec<data::HomeSource> = if channels {
             sources.into_iter().take(2).collect()
         } else {
             Vec::new()
         };
         crate::runtime().spawn(async move {
-            let mut topic_sources: Vec<(&'static str, &'static str)> = Vec::new();
-            if topics_wanted {
-                topic_sources = data::TOPICS.to_vec();
-            }
+            let categories = if topics_wanted {
+                mica_core::categories::parse(&categories)
+            } else {
+                Vec::new()
+            };
             for src in &first {
                 let r = data::home_videos(src).await;
                 crate::on_main(move |d| d.home_source(generation, None, true, r));
@@ -566,8 +660,8 @@ impl Delegate {
                 });
                 crate::on_main(move |d| d.home_shorts(generation, r));
             }
-            for (name, id) in topic_sources {
-                let r = data::topic(id).await.map(|f| f.videos);
+            for name in categories {
+                let r = data::search(&name).await.map(|f| f.videos);
                 crate::on_main(move |d| d.home_source(generation, Some(name), !channels, r));
             }
         });

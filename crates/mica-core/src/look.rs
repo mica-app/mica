@@ -12,6 +12,7 @@ pub const VERSION: u64 = 1;
 const SHORTCUTS: &str = "shortcut_overrides";
 const PICTURE: &str = "background_picture";
 const SIDEBAR_ORDER: &str = "sidebar_order";
+const HOME_CATEGORIES: &str = "home_categories";
 /// A picture larger than this is not a background (ImageIO would still downsample it, but
 /// a file from a look file should not make Mica read gigabytes).
 const MAX_PICTURE_BYTES: u64 = 100 * 1024 * 1024;
@@ -62,6 +63,7 @@ pub fn keys() -> Vec<&'static str> {
         SHORTCUTS,
         PICTURE,
         SIDEBAR_ORDER,
+        HOME_CATEGORIES,
     ]);
     v
 }
@@ -107,6 +109,9 @@ pub fn import(s: &Settings, file: &Value) -> Result<usize, LookError> {
         } else if k == SIDEBAR_ORDER {
             let Some(raw) = v.as_str() else { continue };
             json!(crate::sidebar::sanitize(raw))
+        } else if k == HOME_CATEGORIES {
+            let Some(raw) = v.as_str() else { continue };
+            json!(crate::categories::sanitize(raw))
         } else if k == PICTURE {
             // Untrusted path: only a readable image file, otherwise ignored.
             match v.as_str() {

@@ -1672,6 +1672,7 @@ mod tests {
         "background_picture",
         "shortcut_overrides",
         "sidebar_order",
+        "home_categories",
     ];
 
     #[test]

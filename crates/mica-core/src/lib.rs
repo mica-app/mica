@@ -2,6 +2,7 @@
 //! typed settings and the command registry. Builds and tests without AppKit.
 
 pub mod addons;
+pub mod categories;
 pub mod commands;
 pub mod http;
 pub mod look;

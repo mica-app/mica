@@ -354,6 +354,11 @@ define_class!(
             })
         }
 
+        #[unsafe(method(homeAddCategory:))]
+        fn home_add_category_action(&self, _s: Option<&AnyObject>) {
+            guard(|| self.home_add_category())
+        }
+
         #[unsafe(method(homeLength:))]
         fn home_length(&self, sender: Option<&NSButton>) {
             guard(|| {
