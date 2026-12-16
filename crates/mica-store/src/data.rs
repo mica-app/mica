@@ -423,6 +423,53 @@ impl Store {
         })
     }
 
+    /// Remove every entry of one video from History; returns them, for undo.
+    pub fn remove_history_video(&self, video_id: &str) -> Result<Vec<HistoryRow>> {
+        let vid = video_id.to_owned();
+        self.write(move |c| {
+            let t = c.transaction()?;
+            let rows: Vec<HistoryRow> = {
+                let mut s = t.prepare(
+                    "SELECT id, video_id, title, channel, watched_at, seconds_watched
+                     FROM history WHERE video_id = ?1 AND deleted = 0",
+                )?;
+                collect(s.query_map([&vid], |r| {
+                    Ok(HistoryRow {
+                        id: r.get(0)?,
+                        video_id: r.get(1)?,
+                        title: r.get(2)?,
+                        channel: r.get(3)?,
+                        watched_at: r.get(4)?,
+                        seconds_watched: r.get(5)?,
+                    })
+                })?)?
+            };
+            t.execute(
+                "UPDATE history SET deleted = 1, title = '', channel = '', updated_at = ?2
+                 WHERE video_id = ?1 AND deleted = 0",
+                params![vid, now_ms()],
+            )?;
+            t.commit()?;
+            Ok(rows)
+        })
+    }
+
+    /// Bring back entries returned by [`Store::remove_history_video`].
+    pub fn restore_history(&self, rows: &[HistoryRow]) -> Result<()> {
+        let rows = rows.to_vec();
+        self.write(move |c| {
+            let t = c.transaction()?;
+            for h in &rows {
+                t.execute(
+                    "UPDATE history SET deleted = 0, title = ?2, channel = ?3, updated_at = ?4 WHERE id = ?1",
+                    params![h.id, h.title, h.channel, now_ms()],
+                )?;
+            }
+            t.commit()?;
+            Ok(())
+        })
+    }
+
     pub fn create_playlist(&self, title: &str) -> Result<String> {
         let title = title.trim().to_owned();
         if title.is_empty() {
@@ -450,6 +497,56 @@ impl Store {
             c.execute(
                 "UPDATE playlist SET deleted = 1, updated_at = ?2 WHERE id = ?1",
                 params![id, now_ms()],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Rename a playlist of the person's own (Watch later keeps its name).
+    pub fn rename_playlist(&self, id: &str, title: &str) -> Result<()> {
+        let title = title.trim().to_owned();
+        if title.is_empty() {
+            return Err(StoreError::InvalidInput("playlist title"));
+        }
+        let id = id.to_owned();
+        self.write(move |c| {
+            c.execute(
+                "UPDATE playlist SET title = ?2, updated_at = ?3 WHERE id = ?1 AND kind = 'local'",
+                params![id, title, now_ms()],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The ids of the playlists (Watch later included) that hold this video.
+    pub fn playlists_with(&self, video_id: &str) -> Result<Vec<String>> {
+        self.read(|c| {
+            let mut s = c.prepare(
+                "SELECT i.playlist_id FROM playlist_item i JOIN playlist p ON p.id = i.playlist_id
+                 WHERE i.video_id = ?1 AND i.deleted = 0 AND p.deleted = 0",
+            )?;
+            collect(s.query_map([video_id], |r| r.get(0))?)
+        })
+    }
+
+    /// Put an item back at its old place (undo of a removal).
+    pub fn restore_to_playlist(
+        &self,
+        playlist_id: &str,
+        video_id: &str,
+        position: f64,
+    ) -> Result<()> {
+        let (pl, vid) = (playlist_id.to_owned(), video_id.to_owned());
+        self.write(move |c| {
+            let now = now_ms();
+            c.execute(
+                "UPDATE playlist_item SET deleted = 0, position = ?3, updated_at = ?4
+                 WHERE playlist_id = ?1 AND video_id = ?2",
+                params![pl, vid, position, now],
+            )?;
+            c.execute(
+                "UPDATE playlist SET updated_at = ?2 WHERE id = ?1",
+                params![pl, now],
             )?;
             Ok(())
         })
@@ -963,6 +1060,32 @@ mod tests {
         assert!(s.delete_playlist(WATCH_LATER).is_err());
         s.delete_playlist(&id).unwrap();
         assert_eq!(s.playlists().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rename_membership_and_history_undo() {
+        let (_t, s) = store("rn");
+        let id = s.create_playlist("Old").unwrap();
+        s.rename_playlist(&id, " New ").unwrap();
+        assert!(s.rename_playlist(&id, " ").is_err());
+        s.rename_playlist(WATCH_LATER, "Nope").unwrap();
+        let pls = s.playlists().unwrap();
+        assert_eq!(pls[0].title, s.playlists().unwrap()[0].title);
+        assert!(pls.iter().any(|p| p.title == "New"));
+        assert!(!pls.iter().any(|p| p.title == "Nope"));
+        s.add_to_playlist(&id, &vid("a", "UCa", 0)).unwrap();
+        assert_eq!(s.playlists_with("a").unwrap(), std::slice::from_ref(&id));
+        s.remove_from_playlist(&id, "a").unwrap();
+        assert!(s.playlists_with("a").unwrap().is_empty());
+        s.restore_to_playlist(&id, "a", 1.0).unwrap();
+        assert_eq!(s.playlists_with("a").unwrap(), [id]);
+        s.add_history(&vid("a", "UCa", 0), 1.0).unwrap();
+        s.add_history(&vid("b", "UCa", 0), 1.0).unwrap();
+        let gone = s.remove_history_video("a").unwrap();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(s.history(10).unwrap().len(), 1);
+        s.restore_history(&gone).unwrap();
+        assert_eq!(s.history(10).unwrap().len(), 2);
     }
 
     #[test]

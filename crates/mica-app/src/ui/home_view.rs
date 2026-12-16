@@ -70,6 +70,7 @@ thread_local! {
     static REMOVED: RefCell<Option<Removed>> = const { RefCell::new(None) };
     static UNDO_BAR: RefCell<Option<Retained<FlipView>>> = const { RefCell::new(None) };
     static UNDO_SEQ: Cell<u64> = const { Cell::new(0) };
+    static UNDO_ACTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
 /// The categories Home shows now: the list without the ones turned off.
@@ -855,6 +856,7 @@ impl Delegate {
                 (!items.is_empty()).then_some((n, items))
             })
             .collect();
+        crate::playlists::drop_hidden_home(&mut ui.input);
         let plan = home::plan(&ui.input);
         let hero = home::hero(&ui.input);
         if plan.is_empty() && hero.is_none() {
@@ -1287,7 +1289,7 @@ impl Delegate {
             })
         });
         self.home_categories_changed();
-        self.undo_bar_show(&format!("Removed {name}"));
+        self.undo_bar_show(&format!("Removed {name}"), sel!(homeCatUndo:));
     }
 
     pub(crate) fn home_cat_undo(&self) {
@@ -1323,7 +1325,7 @@ impl Delegate {
     }
 
     /// "Removed X   Undo", low and centred like the toast, for six seconds.
-    fn undo_bar_show(&self, text: &str) {
+    fn undo_bar_show(&self, text: &str, undo: objc2::runtime::Sel) {
         self.undo_bar_hide();
         let mtm = self.mtm();
         let p = pal();
@@ -1332,7 +1334,7 @@ impl Delegate {
         let l = label(mtm, text, 14.0, false, p.ink);
         let lw = attributed(text, 14.0, false, p.ink).size().width.ceil();
         l.setFrame(rect(20.0, 12.0, lw + 4.0, 20.0));
-        let b = pill_button(mtm, "Undo", self.target(), sel!(homeCatUndo:), false);
+        let b = pill_button(mtm, "Undo", self.target(), undo, false);
         b.setAttributedTitle(&attributed("Undo", 13.0, true, p.ink));
         b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{text}. Undo"))));
         b.setFrame(rect(lw + 36.0, 6.0, 64.0, 32.0));
@@ -1360,6 +1362,63 @@ impl Delegate {
                 }
             });
         });
+    }
+
+    /// A removal's line with an Undo that runs `undo` once.
+    pub(crate) fn toast_undo(&self, text: &str, undo: Box<dyn FnOnce()>) {
+        UNDO_ACTION.with(|u| *u.borrow_mut() = Some(undo));
+        self.undo_bar_show(text, sel!(undoToast:));
+    }
+
+    pub(crate) fn run_toast_undo(&self) {
+        self.undo_bar_hide();
+        if let Some(f) = UNDO_ACTION.with(|u| u.borrow_mut().take()) {
+            f();
+        }
+    }
+
+    /// The video with this id, from whatever Home holds.
+    pub(crate) fn home_item(&self, id: &str) -> Option<VideoItem> {
+        let g = self.ivars().home.borrow();
+        let i = &g.as_ref()?.input;
+        i.carry_on
+            .iter()
+            .chain(&i.fresh)
+            .chain(&i.mix)
+            .chain(&i.shorts)
+            .chain(i.topics.iter().chain(&i.more).flat_map(|t| &t.1))
+            .chain(i.personal.iter().flat_map(|p| &p.3))
+            .find(|v| v.id == id)
+            .cloned()
+    }
+
+    /// The video under a view in Home's large picture.
+    pub(crate) fn home_hero_video(&self, v: &NSView) -> Option<VideoItem> {
+        let g = self.ivars().home.borrow();
+        let h = g.as_ref()?.hero.borrow();
+        h.video_under(v)
+    }
+
+    /// Take a hidden video out of everything Home holds, then draw again.
+    pub(crate) fn home_drop_video(&self, id: &str) {
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            let keep = |v: &VideoItem| v.id != id;
+            let i = &mut ui.input;
+            for l in [&mut i.carry_on, &mut i.fresh, &mut i.mix, &mut i.shorts] {
+                l.retain(keep);
+            }
+            for t in i.topics.iter_mut().chain(i.more.iter_mut()) {
+                t.1.retain(keep);
+            }
+            for p in &mut i.personal {
+                p.3.retain(keep);
+            }
+            ui.feeds.iter_mut().for_each(|f| f.retain(keep));
+            ui.pools.values_mut().for_each(|p| p.drop_video(id));
+        }
+        self.home_apply();
     }
 
     fn undo_bar_hide(&self) {

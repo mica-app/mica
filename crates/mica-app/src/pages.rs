@@ -198,7 +198,7 @@ impl Delegate {
     pub(crate) fn page_head(&self, r: &Route) -> bool {
         match r {
             Route::Page(i) => has_head(*i),
-            Route::Search(_) => true,
+            Route::Search(_) | Route::Playlist(_) => true,
             _ => false,
         }
     }
@@ -221,12 +221,16 @@ impl Delegate {
         if let Some(t) = tagged(&head, "title") {
             t.setFrame(rect(PAD, TITLE_Y, (inner - 240.0).max(120.0), TITLE_H));
         }
-        if let Some(b) = tagged(&head, "action") {
-            let w = b.frame().size.width;
-            b.setFrame(rect(cw - PAD - w, TITLE_Y + 4.0, w, 36.0));
+        let mut right = cw - PAD;
+        for id in ["action", "action2", "action3"] {
+            if let Some(b) = tagged(&head, id) {
+                let w = b.frame().size.width;
+                b.setFrame(rect(right - w, TITLE_Y + 4.0, w, 36.0));
+                right -= w + 8.0;
+            }
         }
         // History's controls share the row with the tabs, right-aligned.
-        let mut right = cw - PAD;
+        right = cw - PAD;
         for (id, fixed) in [
             ("hctl-clear", 0.0),
             ("hctl-pause", 0.0),
@@ -297,6 +301,33 @@ impl Delegate {
         tabs.setFrame(rect(PAD, TABS_Y, x, CHIP_TAB_H));
         head.addSubview(&tabs);
         self.layout_page_head(head.frame().size.width);
+    }
+
+    /// A button at the right of the title row, `slot` counting from the right.
+    fn head_action(&self, title: &str, sel: objc2::runtime::Sel, slot: &str, primary: bool) {
+        let b = pill_button(self.mtm(), title, self.target(), sel, primary);
+        identify(&b, slot);
+        b.setFrameSize(NSSize::new(
+            b.attributedTitle().size().width.ceil() + 32.0,
+            36.0,
+        ));
+        self.views().head.addSubview(&b);
+    }
+
+    /// A playlist of the person's: its name, and play, rename and delete.
+    fn playlist_head(&self, id: &str) {
+        let name = if id == WATCH_LATER {
+            "Watch later".to_owned()
+        } else {
+            crate::playlists::title_of(id).unwrap_or_else(|| "Playlist".into())
+        };
+        self.page_title(&name);
+        self.head_action("Play all", sel!(playlistPlay:), "action3", true);
+        if id != WATCH_LATER {
+            self.head_action("Rename", sel!(playlistRename:), "action2", false);
+            self.head_action("Delete", sel!(playlistDelete:), "action", false);
+        }
+        self.layout_page_head(self.views().head.frame().size.width);
     }
 
     /// Subscriptions: the title, the import button and the row of channel pictures.
@@ -430,6 +461,7 @@ impl Delegate {
                 }
             }
             Route::Search(q) => self.search_head(q),
+            Route::Playlist(id) => self.playlist_head(id),
             _ => {}
         }
     }
@@ -470,7 +502,11 @@ impl Delegate {
                 WATCH_LATER.into(),
                 "Nothing saved yet. Open a video and choose Save to Watch later.",
             ),
-            "Playlists" => self.load_playlists(),
+            "Playlists" => {
+                self.head_action("New playlist", sel!(newPlaylist:), "action", true);
+                self.layout_page_head(self.views().head.frame().size.width);
+                self.load_playlists()
+            }
             "Subscriptions" => {
                 self.subscriptions_head();
                 self.load_subscriptions()

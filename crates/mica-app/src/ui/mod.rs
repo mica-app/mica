@@ -25,6 +25,7 @@ use crate::{data, guard, state};
 use mica_core::settings::SearchHistoryPaused;
 
 mod bar;
+mod ctxmenu;
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 mod demo;
 pub(crate) mod filter;
@@ -47,6 +48,7 @@ use bar::{CONTENT_X, fade_in};
 pub(crate) fn content_x() -> f64 {
     CONTENT_X
 }
+pub(crate) use ctxmenu::{Entry, note as note_item, popup};
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
@@ -61,6 +63,12 @@ struct Paging {
 
 thread_local! {
     static PAGING: RefCell<Option<Paging>> = const { RefCell::new(None) };
+}
+
+thread_local! {
+    /// The card pressed on a saved list, opened when the button comes up unless a drag began.
+    static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
+    static DRAG_FROM: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// Remember where the list on screen continues (`None` when it has no next page).
@@ -287,6 +295,8 @@ define_class!(
                 self.navigate(first.unwrap_or(Route::Home));
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 test_tour();
+                #[cfg(feature = "test-hooks")]
+                ctxmenu::test_run();
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
@@ -428,13 +438,69 @@ define_class!(
                     matches!(e.r#type(), NSEventType::LeftMouseDown | NSEventType::LeftMouseUp)
                 });
                 if let (true, Some(p)) = (clicked, paths.anyObject()) {
-                    self.open_card_slot(p.item() as usize);
+                    if self.is_saved_list() {
+                        // A press may start a drag; the card opens when the button comes up.
+                        PRESSED.set(Some(p.item() as usize));
+                    } else {
+                        self.open_card_slot(p.item() as usize);
+                    }
                 }
             })
         }
     }
 
     impl Delegate {
+        #[unsafe(method(collectionView:canDragItemsAtIndexPaths:withEvent:))]
+        fn can_drag(&self, _cv: &NSCollectionView, _p: &NSSet<NSIndexPath>, _e: &NSEvent) -> bool {
+            guard(|| self.reorderable())
+        }
+
+        #[unsafe(method(collectionView:pasteboardWriterForItemAtIndexPath:))]
+        fn drag_writer(
+            &self,
+            _cv: &NSCollectionView,
+            p: &NSIndexPath,
+        ) -> *mut NSString {
+            guard(|| {
+                PRESSED.set(None);
+                DRAG_FROM.set(Some(p.item() as usize));
+                Retained::autorelease_return(NSString::from_str("mica-card"))
+            })
+        }
+
+        #[unsafe(method(collectionView:validateDrop:proposedIndexPath:dropOperation:))]
+        unsafe fn drag_validate(
+            &self,
+            _cv: &NSCollectionView,
+            _info: &ProtocolObject<dyn NSDraggingInfo>,
+            _path: *mut *mut NSIndexPath,
+            op: std::ptr::NonNull<NSCollectionViewDropOperation>,
+        ) -> NSDragOperation {
+            guard(|| {
+                // SAFETY: AppKit passes a valid pointer for the call.
+                unsafe { *op.as_ptr() = NSCollectionViewDropOperation::Before };
+                NSDragOperation::Move
+            })
+        }
+
+        #[unsafe(method(collectionView:acceptDrop:indexPath:dropOperation:))]
+        fn drag_accept(
+            &self,
+            _cv: &NSCollectionView,
+            _info: &ProtocolObject<dyn NSDraggingInfo>,
+            p: &NSIndexPath,
+            _op: NSCollectionViewDropOperation,
+        ) -> bool {
+            guard(|| {
+                let (Some(from), Route::Playlist(_) | Route::Page(_)) =
+                    (DRAG_FROM.take(), self.ivars().route.borrow().clone())
+                else {
+                    return false;
+                };
+                self.reorder_card(from, p.item() as usize)
+            })
+        }
+
         /// View > Show sidebar: hide or show the bar.
         #[unsafe(method(toggleSidebar:))]
         fn toggle_sidebar(&self, _s: Option<&AnyObject>) {
@@ -470,6 +536,11 @@ define_class!(
                     self.home_cat_remove(&n.to_string());
                 }
             })
+        }
+
+        #[unsafe(method(undoToast:))]
+        fn undo_toast_clicked(&self, _sender: Option<&AnyObject>) {
+            guard(|| self.run_toast_undo())
         }
 
         #[unsafe(method(homeCatUndo:))]
@@ -595,10 +666,53 @@ define_class!(
                     self.toast("Couldn't save that. Try again.");
                     return;
                 };
-                state::with_store(
-                    move |s| s.add_to_playlist(mica_store::WATCH_LATER, &row),
-                    |d, r| d.toast(if r.is_some() { "Saved to Watch later" } else { "Couldn't save that. Try again." }),
-                );
+                crate::playlists::toggle_later(self, &row);
+            })
+        }
+
+        #[unsafe(method(addToPlaylist:))]
+        fn add_to_playlist_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                let (Some(row), Some(b)) = (self.watch_video_row(), sender) else { return };
+                let list = crate::playlists::playlist_entries(&row);
+                popup(self.mtm(), &list, b, NSPoint::new(0.0, b.bounds().size.height + 4.0));
+            })
+        }
+
+        #[unsafe(method(newPlaylist:))]
+        fn new_playlist_clicked(&self, _s: Option<&AnyObject>) {
+            guard(|| crate::playlists::new_playlist(self, None))
+        }
+
+        #[unsafe(method(playlistPlay:))]
+        fn playlist_play_clicked(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let first = self.ivars().items.borrow().iter().find(|v| !v.short).cloned();
+                if let Some(v) = first {
+                    crate::playlists::note_open(self);
+                    self.seed_watch(v.clone());
+                    self.navigate(Route::Watch(v.id));
+                }
+            })
+        }
+
+        #[unsafe(method(playlistRename:))]
+        fn playlist_rename_clicked(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let r = self.ivars().route.borrow().clone();
+                if let Route::Playlist(id) = r {
+                    crate::playlists::rename(self, &id);
+                }
+            })
+        }
+
+        #[unsafe(method(playlistDelete:))]
+        fn playlist_delete_clicked(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let r = self.ivars().route.borrow().clone();
+                if let Route::Playlist(id) = r {
+                    crate::playlists::delete(self, &id);
+                }
             })
         }
 
@@ -1332,6 +1446,9 @@ impl Delegate {
             grid.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
         grid.setSelectable(true);
+        // SAFETY: a framework constant, only read.
+        grid.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeString }]));
+        grid.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
         grid.setBackgroundColors(Some(&NSArray::from_retained_slice(&[
             crate::background::panel(pal().bg),
         ])));
@@ -1627,6 +1744,7 @@ impl Delegate {
         if let Some(m) = m {
             let _ = self.ivars().swipe_monitor.set(m);
         }
+        ctxmenu::install();
     }
 
     fn on_scroll(&self, e: &NSEvent) {
@@ -1728,7 +1846,10 @@ impl Delegate {
                 crate::shorts::open(self, &id);
             }
             Route::Page(i) => self.show_page(i),
-            Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
+            Route::Playlist(id) => {
+                self.fill_head_for(&Route::Playlist(id.clone()));
+                self.load_playlist(id, "This playlist is empty.")
+            }
             Route::Settings => crate::timed("settings enter", || crate::settings::enter(self)),
         }
         if !refreshing {
@@ -1934,7 +2055,16 @@ impl Delegate {
                 {
                     let mut items = self.ivars().items.borrow_mut();
                     let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
-                    items.extend(f.videos.into_iter().filter(|v| !seen.contains(&v.id)));
+                    let head = self.ivars().head_page.borrow();
+                    items.extend(f.videos.into_iter().filter(|v| !seen.contains(&v.id)).map(
+                        |mut v| {
+                            if let (true, Some(h)) = (v.channel.is_empty(), head.as_ref()) {
+                                v.channel = h.title.clone();
+                                v.avatar = h.avatar.clone();
+                            }
+                            v
+                        },
+                    ));
                 }
                 self.views().grid.reloadData();
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -2017,6 +2147,12 @@ impl Delegate {
             return;
         }
         crate::startup::home_ready();
+        let r = r.map(|mut items| {
+            if !self.is_saved_list() {
+                crate::playlists::drop_hidden(&mut items);
+            }
+            items
+        });
         if *self.ivars().route.borrow() == Route::Home {
             crate::pages::report_start_time();
         }
@@ -2095,6 +2231,7 @@ impl Delegate {
                     v.channel = page.title.clone();
                     v.avatar = page.avatar.clone();
                 }
+                set_paging(generation, false, page.feed.continuation.clone());
                 crate::channel::fill_head(self, &page);
                 *self.ivars().head_page.borrow_mut() = Some(page);
                 self.relayout();
@@ -2147,6 +2284,7 @@ impl Delegate {
         if self.open_playlist_card(i) {
             return;
         }
+        crate::playlists::note_open(self);
         let item = self.ivars().items.borrow().get(i).cloned();
         if let Some(v) = item {
             let all = self.ivars().grid_kind.get() == crate::pages::GridKind::Shorts;

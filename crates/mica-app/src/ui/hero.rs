@@ -325,6 +325,32 @@ impl Hero {
         self.show_current();
     }
 
+    /// The video of the small picture `i`, or the large one.
+    pub(crate) fn video_at(&self, i: Option<usize>) -> Option<VideoItem> {
+        let s = self.st.borrow();
+        s.items.get(i.unwrap_or(s.current)).map(|h| h.video.clone())
+    }
+
+    /// The video a view inside the hero stands for: a small picture's, else the large one's.
+    pub(crate) fn video_under(&self, v: &NSView) -> Option<VideoItem> {
+        let mut cur = Some(v.retain());
+        while let Some(c) = cur {
+            if let Some(i) = self
+                .minis
+                .iter()
+                .position(|m| std::ptr::eq(&**m as &NSView, &*c))
+            {
+                return self.video_at(Some(i));
+            }
+            if std::ptr::eq(&*c, &**self.root as &NSView) {
+                return self.video_at(None);
+            }
+            // SAFETY: reading the view tree on the main thread.
+            cur = unsafe { c.superview() };
+        }
+        None
+    }
+
     /// Switch the large picture to the small one at `i`.
     pub(crate) fn select(&mut self, i: usize) {
         if i < self.st.borrow().items.len() {

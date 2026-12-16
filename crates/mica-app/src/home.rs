@@ -32,6 +32,10 @@ impl Pool {
         }
     }
 
+    pub(crate) fn drop_video(&mut self, id: &str) {
+        self.all.retain(|v| v.id != id);
+    }
+
     /// `n` videos from place `from` of the answer (a second line under a row).
     pub(crate) fn slice(&self, from: usize, n: usize) -> Vec<VideoItem> {
         self.all.iter().skip(from).take(n).cloned().collect()

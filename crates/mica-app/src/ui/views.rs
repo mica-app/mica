@@ -88,6 +88,17 @@ define_class!(
     pub struct GridView;
 
     impl GridView {
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            guard(|| {
+                // SAFETY: the superclass implements this method with this signature.
+                let _: () = unsafe { msg_send![super(self), mouseUp: event] };
+                if let Some(ci) = super::PRESSED.take() {
+                    crate::with_app(|d| d.open_card_slot(ci));
+                }
+            })
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             guard(|| {

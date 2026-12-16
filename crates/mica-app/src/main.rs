@@ -33,6 +33,7 @@ mod picstore;
 mod playback;
 mod player;
 mod playicons;
+mod playlists;
 mod preview;
 mod richtext;
 mod settings;

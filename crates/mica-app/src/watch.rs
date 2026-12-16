@@ -260,7 +260,8 @@ impl Delegate {
         let save = pill_button(mtm, "Watch later", t, sel!(saveWatchLater:), false);
         let share = pill_button(mtm, "Copy link", t, sel!(copyLink:), false);
         share.setToolTip(Some(&NSString::from_str("Copy the video's link")));
-        let pills = vec![save, share];
+        let add = pill_button(mtm, "Add to playlist", t, sel!(addToPlaylist:), false);
+        let pills = vec![save, add, share];
         for b in pills.iter().chain([&subscribe]) {
             if let Some(l) = b.layer() {
                 l.setCornerRadius(15.0);
@@ -498,12 +499,15 @@ impl Delegate {
         };
         crate::system::set_meta(&page.id, &page.title, &page.channel);
         crate::playback::set_chapters(chapters.clone());
-        crate::playback::set_next(&page.id, page.related.first().map(|r| r.id.clone()));
+        let next = crate::playlists::next_after(&page.id)
+            .unwrap_or_else(|| page.related.first().map(|r| r.id.clone()));
+        crate::playback::set_next(&page.id, next);
         crate::watchside::fill(rows, &chapters);
         if let Some(s) = skel {
             crate::ui::remove_after_fade(s.outer);
         }
         self.layout_watch();
+        self.sync_save_pill(&page.id);
         if let Some(token) = page.comments_token {
             self.fetch_comments(token);
         } else {
@@ -637,6 +641,7 @@ impl Delegate {
     }
 
     pub(crate) fn up_next_row(&self, r: &VideoItem) -> Retained<FlipView> {
+        crate::ui::note_item(r);
         let mtm = self.mtm();
         let row = flip(mtm, None, 0.0);
         let (tw, th) = UP_NEXT_THUMB;
@@ -997,6 +1002,27 @@ impl Delegate {
             c.author, c.text
         ))));
         row
+    }
+
+    /// Watch later's button says "Saved" while the page's video is in it.
+    pub(crate) fn sync_save_pill(&self, video: &str) {
+        {
+            let g = self.ivars().watch.borrow();
+            let Some(w) = g.as_ref().filter(|w| w.page.id == video) else {
+                return;
+            };
+            let saved = crate::playlists::is_saved(video);
+            if let Some(b) = w.pills.first() {
+                let t = if saved { "Saved" } else { "Watch later" };
+                b.setAttributedTitle(&attributed(t, 14.0, true, pal().ink));
+                b.setAccessibilityLabel(Some(&NSString::from_str(if saved {
+                    "Saved to Watch later. Press to remove"
+                } else {
+                    "Save to Watch later"
+                })));
+            }
+        }
+        self.layout_watch();
     }
 
     pub(crate) fn watch_video_row(&self) -> Option<mica_store::VideoRow> {
