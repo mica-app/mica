@@ -1,0 +1,190 @@
+# UI build 2: the new frame, instant loading, nothing wasted
+
+Status: the owner approved this look for building on 2026-12-16 ("Yes, build it"). Challenged on 2026-12-16 by a reviewer who did not write it: 12 problems, 4 of them blocking. All are settled below and the blocking ones were confirmed closed. **APPROVED for building, 2026-12-16.**
+
+The design is `docs/design/ui-build-2.html` (a clickable page). Where this text and the page disagree on looks, the page wins; on behaviour, this text wins.
+
+## What the owner asked for (2026-12-16)
+
+1. Easy to navigate, attractive, negligible memory, and a reason to come back, in that order.
+2. The look: the TV-style layout (large Home picture, sideways rows, slim floating bar, full-width video) in black stone, dark glass and white. No colour except the videos.
+3. Skeletons instead of blank screens, everywhere something loads.
+4. Transitions that are smooth: no grain, no banding, no stutter.
+5. Nothing is rendered, decoded or fetched for things nobody can see.
+6. The link between Mica and YouTube is secure and carries nothing private about the user.
+7. A simple prediction model decides what to keep ready: often used stays quick to reach, rarely used is frozen.
+8. Upscaling and interpolation cost nothing until they are used.
+9. Settings and every feature are easy to find.
+10. Every optimisation found earlier is in the product.
+11. Process: the plan is finished before building, reviewers come in blind, and lessons feed the next step.
+
+## Done means
+
+| # | Check | Target |
+|---|---|---|
+| 1 | Every place and setting reachable | 2 actions or fewer from Home (click or key), tested from a list |
+| 2 | Blank screens | none: content or a skeleton in the first frame after any navigation |
+| 3 | Return visit to Home, Subscriptions, Library | content from disk on screen in under 100 ms, network refresh in place after |
+| 4 | Cold start to Home content (second launch on) | under 500 ms |
+| 5 | Transitions | 120 ms to 260 ms; no frame over 16.7 ms on the main thread, measured with signposts over 20 navigations |
+| 6 | Cards with views | visible ones plus one screen-width each side, never more |
+| 7 | Pictures decoded | visible cards only, at display size; none for a hidden window |
+| 8 | Memory | idle 50 MB or less with the large Home picture; playing 130 / 180; leaving a video 55 MB or less in 10 s |
+| 9 | Private data in requests | none, per the audit's request table |
+| 10 | Upscaling and interpolation switched off | no code path loaded, 0 bytes, proved by a symbol and footprint check |
+
+Memory is checked after each part lands, not at the end. A part that goes over its budget is fixed before the next one merges.
+
+## Design decisions
+
+### Frame
+- Floating bar on the left: Home, Shorts, Subscriptions, Library, Search, and Settings below a line. Always labelled, never moves, hides only while a video plays untouched.
+- Search is the existing ⌘K bar. The top bar, its separate search field, suggestion list and the long sidebar go away, with their code.
+- Library holds Carry on, Watch later, History and Playlists as tabs. No Downloads tab or button until downloads work.
+- Back appears only where the bar is not enough (a video, a channel, a list, search results). ⌘[ and Esc always work.
+- Routes, command ids and shortcuts keep their names, so saved shortcuts and old exports still work. Only where things are shown changes; see "What stays, what goes".
+- The bar stays reachable by keyboard and VoiceOver while it is hidden during a video; focusing it shows it.
+
+### Material
+- Stone is a new built-in theme and the default: ground #0B0B0B, text #F5F5F5, secondary #BCBCBC, selected white with black text. Every view still takes its colours from `pal()`, so the existing themes, light mode, Follow the Mac, accents, text size, thumbnail corners, density and own background pictures all keep working. Nothing in the new frame hard-codes a colour. The first launch of this version switches to Stone once; the old choice is one click away in Appearance.
+- `DESIGN.md`, `design/tokens.json` and `build.rs` get the Stone tokens, and the contrast gate covers them.
+- The rock is a new `BackgroundKind` in the existing `background.rs`, which already owns the one layer under the content. No second layer, no `stone.rs`. The picture (`.shared/new-look/stone-dark.png`, made by `docs/design/stone.py`, our own work) is darkened in floating point before it is rounded to 8 bits, so it does not band. Budget 2 MB: try a one-channel IOSurface first, because Core Animation may expand grey to four channels (9 MB); if it does, use a smaller picture. With Plain black it is not loaded at all.
+- Glass is drawn, not live blur: a dark translucent fill, a light top edge and a hairline. The page the owner approved used live blur on the bar, Back and the corner player. The bar floats over moving cards, so the substitute is a fill of #181818 at 90 %, the light edge and a soft shadow; compare it side by side with the page before settling it. The ⌘K bar keeps the blur it has, since it is only there while open. No `NSVisualEffectView` or `NSGlassEffectView` in the frame: live blur costs memory and redraws on every scroll.
+- The large picture fades into the stone with two fixed gradient masks that never animate.
+
+### Home
+- One large picture for the video to carry on with, small ones to switch, then rows: new since last time (ends in "You're all caught up"), "How long have you got?", Shorts, then topics.
+- Rows are sections of the one existing `NSCollectionView`, using `NSCollectionViewCompositionalLayout` with sideways-scrolling sections and header views. AppKit then recycles the cards and VoiceOver can reach every item. Only if a 30 minute trial shows it cannot hit the smoothness or memory target does `rows.rs` become our own recycled pool, which must then expose off-screen items to VoiceOver itself.
+- Topics (Music, Gaming, News and the rest) are rows on Home; their headings open the topic page.
+- The large picture replaces about four small ones on screen. Start at 960 x 540 (2 MB); go to 1280 x 720 (3.6 MB) only if the measured budget allows. One at a time; the previous one is released when the fade ends.
+
+### Watching
+- The video takes the window width. Chapters, Up next (a row) and comments are below and load when scrolled near.
+- Leaving a playing video keeps it in a small corner player; leaving a paused one frees the player.
+
+### Motion
+- Only `opacity` and `transform` animate, on Core Animation's own thread. No animated blur, shadow, mask, gradient or layout.
+- The background never changes with the video, so there is nothing to cross-fade and nothing to band.
+- A picture fades in over 120 ms only after it is fully decoded, so nothing pops or shows half-drawn.
+- No decode, SQLite, JSON or layout of hidden views on the main thread. Reduce Motion replaces every slide with a cut, and a test checks it. The launch animation keeps its setting; content loads underneath it and start time is measured to content ready.
+
+### What is kept ready (prediction)
+- `mica-core/src/predict.rs`, a plain struct with no dependencies: each thing the user opens (a place, a channel, a topic, a playlist) has a score that rises on use and halves every 7 days, plus a count of "after X they open Y". Score = own score + share of visits that went from here to there. No network, no identifiers, a few KB.
+- Three states: **ready** (in memory: the current screen, plus the item list and scroll position of the one before it, no views and no pictures), **stored** (our own small item lists on disk, not YouTube's raw pages, so reading one back costs almost nothing), **frozen** (the same, compressed with the system's libcompression, first to be deleted). Moving between them is by score, checked when idle.
+- With prediction off, stored pages go by age alone: 7 days, newest 40.
+- It never downloads ahead. It decides what stays quick to open and what is frozen or deleted. That keeps "nothing fetched that nobody can see" true with no exception.
+- It learns nothing in a private session or while history is paused, is cleared with history, and can be turned off in Settings > Privacy. Off means no prediction data on disk.
+
+### The YouTube link
+Audit of 2026-12-16 (code only, no traffic capture). What already holds: TLS checked everywhere, every request and redirect limited to listed hosts, no cookies, no account, no system details, locale or time zone (fixed values are sent), YouTube's visitor id kept in memory only and gone when Mica quits, data folder readable by the owner only. YouTube necessarily sees the internet address and which videos, channels and searches are requested.
+
+To fix, all in part A unless noted:
+
+| Leak | Checked | Fix |
+|---|---|---|
+| DeArrow thumbnails send the full id of every card shown to a third party, though titles use a hash prefix | yes | Titles only. Thumbnails become a separate switch, off, whose text says it sends video ids |
+| SponsorBlock is on from the first launch, against PRODUCT.md principle 3 (opt-in and explained); it sends a short hash prefix per video | yes | Off until answered: the intro asks once, in one plain line. People who already have Mica keep it: a one-time step writes `true` where the intro is done and the key is absent, before the default flips. Tested |
+| A private session still writes add-on answers (with the video id) and error-log rows (with the video id) | yes | No `cache_put` and no `video_id` in `log_error` while private or paused. One helper, `may_remember()`, decides for every writer: history, progress, searches, Shorts, page store, picture store, prediction, add-on answers, error log. Clear history clears the page store, picture store and prediction too; none of them is ever exported. Instant return (target 3) applies when remembering is allowed |
+| Private session survives a restart, so it can stay on or be forgotten | reported | `private_session` is reset to off at launch |
+| AVPlayer fetches variant playlists itself, outside the allowlist | structure yes, exploit not shown | Part C: filter variant playlists through the loader that already serves the master. Segments go straight to googlevideo.com |
+| CoreMedia may keep cookies or a disk cache | not known | Part C: check the app's container after playing, then clear or turn off |
+| Image and text clients connect before refusing a wrong redirect host | reported | Give each client its own redirect list |
+| Hosts allowed with no code using them (github.com, githubusercontent.com, returnyoutubedislikeapi.com) | yes | Remove; Sparkle brings its own when it lands |
+
+- RSS requests go out without the visitor id, so reading the feed does not tie the whole subscription list to one viewing session.
+- The visitor id is never written to disk. Remove the unused `set_visitor_data`, with the tests that call it, so nobody wires it up.
+- A test lists every field Mica may send, per host, and fails when a request carries anything else. After the build, one real traffic capture on test data confirms it.
+
+### Upscaling and interpolation
+- Not built yet. When they are, they live behind one type created only when the switch is on and a video is playing, and dropped with the player. Nothing from MetalFX or VideoToolbox processing is linked at launch.
+
+### What the blind review changed (2026-12-16)
+The reviewer had no background. Claims marked checked were confirmed in the code by the orchestrator.
+
+| Finding | Checked | Decision | Part |
+|---|---|---|---|
+| Subscriptions are shown two channels at a time, alternating, never by date | yes | Real feed: each channel's public RSS file, at most 4 at once, merged by publish time into the existing `video` and `feed_item` tables, which nothing fills today. Home's "new since last time" and the Subscriptions count come from `feed_item.seen` | A |
+| Every Back and every place change asks YouTube again | yes | Show stored content first, refresh in place. Keep the rows and scroll offset of the one screen before | A, D |
+| Home's sources load one after the other; loading five at once broke the idle limit (2 to 3 MB left behind per page parse) | yes | Do not load in parallel. RSS parses are small and stored pages need no parse | A |
+| Closing the window quits and stops the music | yes | Closing hides the window while something plays and quits when nothing does, or when Background play is off. The Dock icon brings it back. Menu-bar control stays a separate item | C |
+| The search page never shows channels; only the ⌘K search does | yes | Channels row on top of results; `Feed.channels` is already parsed | D |
+| "Watched", "New to you" and "Mixes" search YouTube for those words; Downloads only says it comes later | yes | Remove the chips. Nothing visible may be a stand-in: Downloads, Trending and the dimmed search filters are hidden until they work | D |
+| Subscriptions chosen in the first-run intro are never imported | yes | Import the saved path on first Home load, report the result, then clear the key | A |
+| Every failure blames the connection | yes | Separate lines for offline, YouTube changed, and too slow; log the kind; "Open in browser" on every video error | D |
+| A panic in a callback ends the app | yes | The abort stays (unwinding through AppKit is undefined), and parser panics on background tasks become a normal load error | A |
+| The next Short's player is built ahead | suspected | Measure; keep only if it costs under 10 MB | C |
+| `reloadData()` on every append | yes | Insert the new items only | B, D |
+
+## Order of work
+
+| Wave | Part | Owns these files |
+|---|---|---|
+| 0 | `gate ram` and the baseline | done |
+| 1 | **A. Data and privacy:** RSS feed by date (small hand-written reader, no new dependency), page store, `predict.rs`, intro import and SponsorBlock question, parser panics become load errors, private session, redirect lists, unused hosts out, request-field test, setting keys | mica-core, mica-store, mica-yt except `hls.rs` and `extractor.rs`; `data.rs`, `sponsor.rs`, `dearrow.rs`, `startup.rs`, `intro.rs`, `welcome.html`, `settings.rs`, `spec.rs` |
+| 1 | **B. Home's parts:** Stone theme and rock, fonts, picture sizes and picture store, large picture, rows, skeletons for every kind of screen; a test-hooks screen that shows them together | `background.rs`, `theme.rs`, `themes.rs`, `fonts.rs`, `images.rs`, `ui/thumbs.rs`, `ui/shelf.rs`, `ui/skeleton.rs`, new `hero.rs` and `rows.rs`, `DESIGN.md`, `tokens.json`, `build.rs`, contrast gate |
+| 1 | **C. Player:** memory after a video first, then full-width watch page, corner player, close keeps playing, resolution follows size, timers, hidden window | `playback.rs`, `watch.rs`, `player.rs`, `system.rs`, `shorts.rs`, `hls.rs`, `extractor.rs`, `pages.rs` (meter timer), `xtask bundle` |
+| 2 | **D. The frame:** bar, Home, Library, search results with channels, routes, transitions with timing marks, error lines, resize, old shell removed | `ui/mod.rs`, `pages.rs`, `menus.rs`, `commands.rs`, `customize.rs` |
+| 3 | **E. Settings and reach:** tidy Settings, the list of every place and feature with how to reach it, tested | `settings/`, `spec.rs` |
+| 4 | Memory three times, smoothness, traffic capture, blind review by someone new who uses every screen, fixes, delivery | all |
+
+`ui/mod.rs` in wave 1, named functions only: **A** `load_home`, `load_home_from`, `more_home`, `on_more`, `on_videos`, `load_channel`, the `log_error` call, the private checks. **B** one line to open its test screen. **C** `last_window_closed`, a new reopen handler, the corner player's host in `relayout`. `main.rs`: `mod` lines, plus C's memory-pressure handler. A owns `more_home` and `on_more`; B's rows take item lists and never fetch.
+
+Two small commits go first, within about 15 minutes of starting, so nobody waits later: **A1** publishes `may_remember()` in mica-core (B's picture store calls it). **B1** adds the Stone theme and background values, makes them the default and adds the switch-once step; these lines of `settings.rs`, `spec.rs` and `startup.rs` are B's. Both merge at once and the others rebase. After that, parts merge in the order they are READY.
+
+Counting: B adds test-hooks counters for live card views and decoded picture bytes (targets 6 and 7). D adds timing marks around navigation (target 5). Target 10 is checked with `nm` and `otool -L` in wave 4; there is no upscaling code today, so it only proves nothing crept in.
+
+### What stays, what goes
+
+| Today | In the new frame |
+|---|---|
+| Home, Shorts, Subscriptions | Bar |
+| History, Watch later, Playlists | Tabs in Library; their commands open that tab |
+| Music, Gaming, News, Sports, Live | Rows on Home, each opens its page |
+| Trending | Gone from view: it was only a search for "trending" |
+| Downloads | Hidden until it works |
+| Help, keyboard shortcuts | Help menu as now, and a row in Settings |
+| Home chips | Replaced by rows and "How long have you got?" |
+| Open on: Watch later | Opens Library on Watch later |
+| Sidebar order, pins, rail settings | Rows leave Settings; stored values are ignored, and old exports still import |
+| Themes, light mode, accents, text size, density, corners, own background | Stay, in Appearance |
+| Customize drawer | Stays, minus the sidebar options |
+
+## Optimisations that must be present
+
+Audit of 2026-12-16, code only, nothing measured again. Gains marked est. were estimates when written down.
+
+| Missing today | Gain on record | Goes in |
+|---|---|---|
+| First cards stored on disk and painted at launch | 350 to 800 ms (est.) | A |
+| Pictures kept on disk (7 days, 300 MB at most, cleared with one button), so Back downloads nothing | none recorded | B |
+| Channel, watch and comment pages parsed as a stream, as Home and search already are | idle 41 to 33 MB when Home got its pruned parse | A |
+| Shorts row: decode only the cards in view (today all 12, at full size) | about 5 MB idle | B |
+| Grid pictures fetched at 1280 x 720 for nearly every card | none recorded | B |
+| Font: static 400 and 600 files cut with fonttools in place of the variable font, and fonts reused between labels | 3.3 MB of font data today | B |
+| `MallocSpaceEfficient=1` (must be in the bundle's `LSEnvironment`, set by `xtask bundle`; the gate starts the program directly, so it must set it too), and a fresh player item, for the memory left after a video (88.6 MB against 55) | unknown, try first | C |
+| Video resolution follows the player's size as it changes, corner player and PiP included; bitrate limit to match | 30 to 50 MB in small players (est.) | C |
+| While the window is hidden or covered, detach the player from its layer so no picture is decoded, and lower the bitrate; reattach within 1 s | 1080p about 85 to 20 MB (owner's estimate) | C, last |
+| Timers that stop when paused or hidden (0.5 s playback, 5 s memory meter) | 30 to 90 wakeups a minute (est.) | C, D |
+| Layout on resize at most once per frame | none recorded | D |
+| Shrink buffer and caches when the Mac runs short of memory | none recorded | C |
+| `cargo xtask gate ram` | enforces the limits | done, a350be3 |
+
+Not doing: keeping YouTube's visitor id on disk (an old follow-up; the privacy audit overrules it). Later, each on its own: AV1 for 60 fps, native intro, download muxer savings, system SQLite.
+Tried before and not to be repeated: longer buffers, 16-bit pictures, decoding Home at 2x or 1.5x, autorelease pools around decoding, releasing memory every 5 s while playing (still in the code: remove it).
+
+## Risks
+
+- RSS has no video lengths. "How long have you got?" needs them, so lengths come from pages already loaded, and videos without a known length are left out of that row, never guessed.
+
+- Baseline from `cargo xtask gate ram` on cda0f6f (2026-12-16, one run, measure profile with test hooks, 1440x900): idle 55.4 MB, playing 114.6 MB, 10 s after leaving a video 88.6 MB. Idle and after-video are already over their limits before anything is added; the older readings (49 and 63 to 69) came from other builds or methods. Repeat it three times and once on a release build before drawing conclusions from small differences.
+- The large Home picture and the stone against a 50 MB idle limit that today's app already misses. Room has to come from the list below: the Shorts row (about 5 MB) and the font (about 3 MB) first. B measures it alone, before D builds on it. Fallback: 960 x 540.
+- `ui/mod.rs` is 2,643 lines and everything passes through it. D replaces the shell instead of adding to it, and leaves it smaller.
+- Cached pages can show a removed video. Refresh in place and drop it quietly.
+
+## What we learn goes here
+
+Dated, one line each, and the next brief includes them.
+
+- 2026-12-16: the blind reviewer's best findings were about what the app does, not how it looks. Every later review is also asked to use it as a new user.
+- 2026-12-16: private session had gaps because every writer checks for itself. New code that stores anything goes through the one shared check.
+- 2026-12-16: one reviewer suggestion (load sources in parallel) would have undone a measured memory fix. Check each suggestion against earlier measurements before accepting it.
