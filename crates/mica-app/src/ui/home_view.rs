@@ -522,8 +522,10 @@ impl Delegate {
             if ui.cat_tools.iter().any(|(x, _)| *x == n) {
                 continue;
             }
-            let own = true;
             let v = flip(mtm, None, 0.0);
+            v.setIdentifier(Some(ns_string!("icons")));
+            // 16 pt icons with the same space between them as before them.
+            let side = 16.0 + 2.0 * super::rows::ICON_INSET;
             let mk = |sym: &str, tip: &str, act: Sel, x: f64| {
                 let b = text_button(mtm, "", self.target(), act);
                 b.setImage(
@@ -537,7 +539,7 @@ impl Delegate {
                 b.setIdentifier(Some(&NSString::from_str(&n)));
                 b.setToolTip(Some(&NSString::from_str(tip)));
                 b.setAccessibilityLabel(Some(&NSString::from_str(tip)));
-                b.setFrame(rect(x, 0.0, 34.0, 34.0));
+                b.setFrame(rect(x, 0.0, side, 32.0));
                 v.addSubview(&b);
             };
             mk(
@@ -546,17 +548,13 @@ impl Delegate {
                 sel!(homeCatRefresh:),
                 0.0,
             );
-            let mut w = 34.0;
-            if own {
-                mk(
-                    "xmark",
-                    &format!("Remove {n} from Home"),
-                    sel!(homeCatRemove:),
-                    36.0,
-                );
-                w = 70.0;
-            }
-            v.setFrame(rect(0.0, 0.0, w, 34.0));
+            mk(
+                "xmark",
+                &format!("Remove {n} from Home"),
+                sel!(homeCatRemove:),
+                side,
+            );
+            v.setFrame(rect(0.0, 0.0, 2.0 * side, 32.0));
             ui.cat_tools.push((n, v));
         }
     }
