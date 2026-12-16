@@ -452,6 +452,8 @@ settings! {
     HomeTopics: bool = "home_topics", true;
     /// The categories of Home, in order (see `categories`).
     HomeCategories: String = "home_categories", crate::categories::DEFAULT.to_owned();
+    /// Categories of Home that are turned off but kept (see `categories`).
+    HomeCategoriesOff: String = "home_categories_off", String::new();
     ChipsBar: bool = "chips_bar", true;
     // Sidebar.
     SidebarBadges: bool = "sidebar_badges", true;

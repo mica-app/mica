@@ -66,6 +66,47 @@ pub fn move_by(list: &mut [String], name: &str, delta: i32) {
     }
 }
 
+/// Names offered as one-click additions.
+pub const QUICK: [&str; 6] = ["Football", "Cricket", "Cooking", "Gaming", "Cars", "Comedy"];
+
+/// The rows Home shows: the list without the ones turned off, in order.
+pub fn active(list: &[String], off: &[String]) -> Vec<String> {
+    list.iter()
+        .filter(|n| !off.iter().any(|o| o.eq_ignore_ascii_case(n)))
+        .cloned()
+        .collect()
+}
+
+/// Turn a category off or on; `off` keeps only names that are in `list`.
+pub fn set_off(list: &[String], off: &mut Vec<String>, name: &str, is_off: bool) {
+    off.retain(|o| !o.eq_ignore_ascii_case(name) && list.iter().any(|l| l == o));
+    if is_off && list.iter().any(|l| l == name) {
+        off.push(name.to_owned());
+    }
+}
+
+/// Take `name` out; returns where it was, for Undo.
+pub fn remove(list: &mut Vec<String>, name: &str) -> Option<usize> {
+    let i = list.iter().position(|o| o == name)?;
+    list.remove(i);
+    Some(i)
+}
+
+/// Put `name` back at `index` (or at the end), unless it is there or the list is full.
+pub fn insert_at(list: &mut Vec<String>, name: &str, index: usize) {
+    if list.len() < MAX && !list.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+        list.insert(index.min(list.len()), name.to_owned());
+    }
+}
+
+/// Move the entry at `from` so it ends at `to` (a drag).
+pub fn move_to(list: &mut Vec<String>, from: usize, to: usize) {
+    if from < list.len() && to < list.len() && from != to {
+        let n = list.remove(from);
+        list.insert(to, n);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +144,27 @@ mod tests {
         assert_eq!(l, ["B", "A", "C"]);
         move_by(&mut l, "nope", 1);
         assert_eq!(l, ["B", "A", "C"]);
+    }
+
+    #[test]
+    fn off_remove_undo_and_drag_keep_the_list_consistent() {
+        let mut l = parse("A,B,C,D");
+        let mut off = Vec::new();
+        set_off(&l, &mut off, "B", true);
+        assert_eq!(active(&l, &off), ["A", "C", "D"]);
+        set_off(&l, &mut off, "B", false);
+        assert!(off.is_empty());
+        set_off(&l, &mut off, "C", true);
+        let at = remove(&mut l, "C").expect("was there");
+        set_off(&l, &mut off, "C", false);
+        assert!(off.is_empty(), "an off name that is gone is dropped");
+        insert_at(&mut l, "C", at);
+        assert_eq!(l, ["A", "B", "C", "D"]);
+        insert_at(&mut l, "c", 0);
+        assert_eq!(l.len(), 4, "no second copy");
+        move_to(&mut l, 0, 2);
+        assert_eq!(l, ["B", "C", "A", "D"]);
+        move_to(&mut l, 3, 9);
+        assert_eq!(l, ["B", "C", "A", "D"]);
     }
 }

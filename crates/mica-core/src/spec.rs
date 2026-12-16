@@ -1673,6 +1673,7 @@ mod tests {
         "shortcut_overrides",
         "sidebar_order",
         "home_categories",
+        "home_categories_off",
         "look_surface",
         "look_colour",
         "look_strength",
