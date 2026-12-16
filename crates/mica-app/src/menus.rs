@@ -33,7 +33,6 @@ const IMPLEMENTED: &[&str] = &[
     "go.history",
     "go.playlists",
     "go.watch_later",
-    "go.downloads",
     "video.copy_link",
     "window.minimize",
     "help.intro",
@@ -41,17 +40,17 @@ const IMPLEMENTED: &[&str] = &[
     "playback.captions",
 ];
 
-/// Sidebar destination for a `go.*` command.
+/// Place a `go.*` command opens: History, Watch later and Playlists are Library tabs,
+/// Explore is the topic rows on Home. Downloads stays dimmed until it works.
 pub(crate) fn destination(id: &str) -> Option<&'static str> {
     Some(match id {
         "go.home" => "Home",
         "go.shorts" => "Shorts",
         "go.subscriptions" => "Subscriptions",
-        "go.explore" => "Trending",
+        "go.explore" => "Home",
         "go.history" => "History",
         "go.playlists" => "Playlists",
         "go.watch_later" => "Watch later",
-        "go.downloads" => "Downloads",
         _ => return None,
     })
 }

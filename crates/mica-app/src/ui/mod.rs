@@ -22,110 +22,42 @@ use crate::icons;
 use crate::images::{self, CACHE_BYTES, Lru, Surface};
 use crate::theme::*;
 use crate::{data, guard, state};
-use mica_core::settings::{SearchHistoryPaused, SearchSuggestionsOnline};
+use mica_core::settings::SearchHistoryPaused;
 
 pub(crate) mod restyle;
 mod shelf;
+mod bar;
 mod skeleton;
 mod thumbs;
 mod views;
 mod widgets;
 
+use bar::{CONTENT_X, TOP_PAD};
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
 
 const CARD_ID: &str = "card";
 const SHELF_ID: &str = "shorts-shelf";
-const CHIP_BAR_H: f64 = 56.0;
 
-/// Search filters (plan §4 `SearchVC`): name, YouTube's filter code, or the line saying
-/// when it arrives.
-pub(crate) const SEARCH_FILTERS: [(&str, Result<Option<&str>, &str>); 9] = [
-    ("All", Ok(None)),
-    ("Videos", Ok(Some("EgIQAQ=="))),
-    (
-        "Channels",
-        Err("Channel results arrive later in this build"),
-    ),
-    (
-        "Playlists",
-        Err("Playlist results arrive later in this build"),
-    ),
-    (
-        "Unwatched",
-        Err("Unwatched needs History, which arrives later in this build"),
-    ),
-    ("Under 4 minutes", Ok(Some("EgIYAQ=="))),
-    ("4–20 minutes", Ok(Some("EgIYAw=="))),
-    ("Over 20 minutes", Ok(Some("EgIYAg=="))),
-    ("This week", Ok(Some("EgIIAw=="))),
-];
-const CHIPS: [&str; 10] = [
-    "All",
+/// Every place a command or the bar can open, by name. `Route::Page` holds an index into
+/// this list, so saved routes and command ids keep their meaning. Index 0 is Home.
+pub(crate) const SIDE: [&str; 11] = [
+    "Home",
+    "Shorts",
+    "Subscriptions",
+    "Carry on",
+    "Watch later",
+    "History",
+    "Playlists",
     "Music",
-    "Podcasts",
-    "Live",
-    "Mixes",
-    "Cooking",
-    "Travel",
-    "Recently uploaded",
-    "Watched",
-    "New to you",
+    "Gaming",
+    "News",
+    "Help",
 ];
 
-#[derive(Clone, Copy)]
-pub(crate) enum Side {
-    /// Name, icon, kept in the collapsed rail.
-    Item(&'static str, &'static str, bool),
-    Header(&'static str),
-    Rule,
-}
-
-pub(crate) const SIDE: [Side; 19] = [
-    Side::Item("Home", icons::HOME, true),
-    Side::Item("Shorts", icons::SHORTS, true),
-    Side::Item("Subscriptions", icons::SUBS, true),
-    Side::Rule,
-    Side::Header("You"),
-    Side::Item("History", icons::HISTORY, true),
-    Side::Item("Playlists", icons::PLAYLISTS, true),
-    Side::Item("Watch later", icons::WATCH_LATER, true),
-    Side::Item("Downloads", icons::DOWNLOADS, true),
-    Side::Rule,
-    Side::Header("Explore"),
-    Side::Item("Trending", icons::TRENDING, false),
-    Side::Item("Music", icons::MUSIC, false),
-    Side::Item("Gaming", icons::GAMING, false),
-    Side::Item("News", icons::NEWS, false),
-    Side::Rule,
-    Side::Item("Settings", icons::SETTINGS, false),
-    Side::Item("Help", icons::HELP, false),
-    Side::Rule,
-];
-
-/// Whether the sidebar editor hides this destination (Home, Settings and Help always show).
-fn side_hidden(name: &str) -> bool {
-    use mica_core::settings as s;
-    match name {
-        "Shorts" => !state::get::<s::SidebarShowShorts>(),
-        "Subscriptions" => !state::get::<s::SidebarShowSubscriptions>(),
-        "History" => !state::get::<s::SidebarShowHistory>(),
-        "Playlists" => !state::get::<s::SidebarShowPlaylists>(),
-        "Watch later" => !state::get::<s::SidebarShowWatchLater>(),
-        "Downloads" => !state::get::<s::SidebarShowDownloads>(),
-        "Trending" | "Music" | "Gaming" | "News" => !state::get::<s::SidebarShowExplore>(),
-        _ => false,
-    }
-}
-
-/// The destination a sidebar setting key (`shorts`, `watch_later`, ...) stands for.
-pub(crate) fn sidebar_name(key: &str) -> Option<&'static str> {
-    mica_core::sidebar::GROUPS
-        .iter()
-        .flat_map(|g| g.iter().copied())
-        .find(|n| n.to_lowercase().replace(' ', "_") == key)
-}
+/// The tabs of Library, in order.
+pub(crate) const LIBRARY_TABS: [&str; 4] = ["Carry on", "Watch later", "History", "Playlists"];
 
 pub(crate) fn sidebar_pinned(name: &str) -> bool {
     use mica_core::settings as s;
@@ -140,26 +72,16 @@ pub(crate) fn sidebar_pinned(name: &str) -> bool {
     }
 }
 
-/// `SIDE` indices in the order the sidebar shows them: movable items keep their group's
-/// slots but take the saved order and pins.
-fn side_order() -> Vec<usize> {
-    let mut idx: Vec<usize> = (0..SIDE.len()).collect();
-    let order = state::get::<mica_core::settings::SidebarOrder>();
-    for group in mica_core::sidebar::GROUPS {
-        let slots: Vec<usize> = group.iter().filter_map(|n| side_index(n)).collect();
-        let shown = mica_core::sidebar::arrange(group, &order, sidebar_pinned);
-        for (slot, name) in slots.iter().zip(shown) {
-            if let Some(k) = side_index(name) {
-                idx[*slot] = k;
-            }
-        }
-    }
-    idx
+/// The destination a sidebar setting key (`shorts`, `watch_later`, ...) stands for.
+pub(crate) fn sidebar_name(key: &str) -> Option<&'static str> {
+    mica_core::sidebar::GROUPS
+        .iter()
+        .flat_map(|g| g.iter().copied())
+        .find(|n| n.to_lowercase().replace(' ', "_") == key)
 }
 
 fn side_index(name: &str) -> Option<usize> {
-    SIDE.iter()
-        .position(|e| matches!(e, Side::Item(n, ..) if *n == name))
+    SIDE.iter().position(|n| *n == name)
 }
 
 /// Where the main window is. Back and forward keep only these values; screens are
@@ -179,14 +101,30 @@ pub(crate) enum Route {
 }
 
 impl Route {
-    /// The sidebar row to highlight.
+    /// The bar item to highlight (index into `bar::DESTS`).
     fn nav(&self) -> Option<usize> {
         match self {
             Route::Home => Some(0),
-            Route::Page(i) => Some(*i),
-            Route::Playlist(_) => side_index("Playlists"),
+            Route::Shorts(_) => Some(1),
+            Route::Page(i) => match SIDE[*i] {
+                "Shorts" => Some(1),
+                "Subscriptions" => Some(2),
+                "Carry on" | "Watch later" | "History" | "Playlists" => Some(3),
+                _ => None,
+            },
+            Route::Playlist(_) => Some(3),
+            Route::Search(_) => Some(4),
             _ => None,
         }
+    }
+
+    /// Back is shown only where the bar is not enough to get out: a video, a channel,
+    /// a list or search results.
+    pub(crate) fn wants_back(&self) -> bool {
+        matches!(
+            self,
+            Route::Watch(_) | Route::Channel(_) | Route::Playlist(_) | Route::Search(_)
+        )
     }
 }
 
@@ -199,7 +137,6 @@ pub struct Ivars {
     fwd: RefCell<Vec<Visit>>,
     /// Scroll offset to restore once the screen reached by Back or Forward has loaded.
     pending_y: Cell<Option<f64>>,
-    filter: Cell<usize>,
     swipe_x: Cell<f64>,
     swipe_monitor: OnceCell<Retained<AnyObject>>,
     items: RefCell<Vec<VideoItem>>,
@@ -208,12 +145,14 @@ pub struct Ivars {
     inflight: RefCell<HashSet<String>>,
     /// Views outside the grid waiting for a thumbnail (watch page, Up next).
     pub(crate) waiting: RefCell<HashMap<String, Vec<Retained<NSView>>>>,
-    collapsed: Cell<bool>,
-    /// Whether the rail was showing at the last layout.
-    rail_shown: Cell<bool>,
-    chip: Cell<usize>,
-    /// Bumped per keystroke so a late online answer for older text is dropped.
-    suggest_seq: Cell<u64>,
+    /// The bar is hidden by View > Show sidebar.
+    bar_hidden: Cell<bool>,
+    /// Videos in Subscriptions that have not been seen yet.
+    pub(crate) subs_new: Cell<usize>,
+    /// The Library tab opened last, for the Library item of the bar.
+    pub(crate) library_tab: Cell<&'static str>,
+    /// Channels matching the search on screen, for the row above its results.
+    pub(crate) search_channels: RefCell<Vec<mica_yt::feed::ChannelItem>>,
     /// The channel on screen (channel page or watch page), for Subscribe.
     pub(crate) channel_row: RefCell<Option<mica_store::ChannelRow>>,
     /// The loaded channel header, kept so a look change can redraw it without a request.
@@ -239,24 +178,7 @@ pub struct Ivars {
 
 pub(crate) struct Views {
     pub(crate) root: Retained<RootView>,
-    top: Retained<FlipView>,
-    menu: Retained<NSButton>,
-    logo: Retained<NSImageView>,
-    name: Retained<NSTextField>,
-    home: Retained<NSButton>,
-    pill: Retained<FlipView>,
-    field: Retained<NSTextField>,
-    go: Retained<NSButton>,
-    suggest: Retained<FlipView>,
-    downloads: Retained<NSButton>,
-    customize: Retained<NSButton>,
-    side_scroll: Retained<NSScrollView>,
-    side_doc: Retained<FlipView>,
-    side: Vec<Retained<FlipView>>,
-    chip_bar: Retained<FlipView>,
-    chips: Vec<Retained<NSButton>>,
-    filters: Retained<FlipView>,
-    filter_chips: Vec<Retained<NSButton>>,
+    pub(crate) bar: bar::NavBar,
     pub(crate) head: Retained<FlipView>,
     pub(crate) scroll: Retained<NSScrollView>,
     grid: Retained<GridView>,
@@ -346,52 +268,6 @@ define_class!(
         }
     }
 
-    unsafe impl NSControlTextEditingDelegate for Delegate {
-        #[unsafe(method(controlTextDidBeginEditing:))]
-        fn begin_editing(&self, _n: &NSNotification) {
-            guard(|| {
-                self.pill_focus(true);
-                self.update_suggestions();
-            })
-        }
-
-        #[unsafe(method(controlTextDidChange:))]
-        fn text_changed(&self, _n: &NSNotification) {
-            guard(|| self.update_suggestions())
-        }
-
-        #[unsafe(method(controlTextDidEndEditing:))]
-        fn end_editing(&self, _n: &NSNotification) {
-            guard(|| {
-                self.pill_focus(false);
-                self.views().suggest.setHidden(true);
-            })
-        }
-
-        /// Down arrow moves into the suggestions; Escape closes them.
-        #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn do_command(&self, _c: &NSControl, _t: &NSTextView, cmd: Sel) -> bool {
-            guard(|| {
-                let v = self.views();
-                if cmd == sel!(cancelOperation:) && !v.suggest.isHidden() {
-                    v.suggest.setHidden(true);
-                    return true;
-                }
-                if cmd == sel!(moveDown:) && !v.suggest.isHidden() {
-                    if let (Some(first), Some(w)) =
-                        (v.suggest.subviews().firstObject(), self.ivars().window.get())
-                    {
-                        w.makeFirstResponder(Some(&first));
-                    }
-                    return true;
-                }
-                false
-            })
-        }
-    }
-
-    unsafe impl NSTextFieldDelegate for Delegate {}
-
     unsafe impl NSCollectionViewDataSource for Delegate {
         #[unsafe(method(collectionView:numberOfItemsInSection:))]
         fn number_of_items(&self, _cv: &NSCollectionView, _section: NSInteger) -> NSInteger {
@@ -462,74 +338,31 @@ define_class!(
     }
 
     impl Delegate {
+        /// View > Show sidebar: hide or show the bar.
         #[unsafe(method(toggleSidebar:))]
         fn toggle_sidebar(&self, _s: Option<&AnyObject>) {
             guard(|| {
-                let c = &self.ivars().collapsed;
+                let c = &self.ivars().bar_hidden;
                 c.set(!c.get());
                 self.relayout();
             })
         }
 
-        #[unsafe(method(runSearch:))]
-        fn run_search(&self, _s: Option<&AnyObject>) {
+        #[unsafe(method(libraryTab:))]
+        fn library_tab_clicked(&self, sender: Option<&NSButton>) {
             guard(|| {
-                let v = self.views();
-                let q = v.field.stringValue().to_string().trim().to_owned();
-                if !q.is_empty() {
-                    v.suggest.setHidden(true);
-                    self.ivars().filter.set(0);
-                    self.navigate(Route::Search(q));
+                let Some(i) = sender.map(|b| b.tag() as usize) else { return };
+                if let Some(name) = LIBRARY_TABS.get(i) {
+                    self.go_named(name);
                 }
             })
         }
 
-        #[unsafe(method(pickSuggestion:))]
-        fn pick_suggestion(&self, sender: Option<&NSButton>) {
-            guard(|| {
-                let Some(b) = sender else { return };
-                let q = b.title().to_string();
-                self.views().field.setStringValue(&NSString::from_str(&q));
-                self.views().suggest.setHidden(true);
-                self.navigate(Route::Search(q));
-            })
-        }
-
-        #[unsafe(method(navClicked:))]
-        fn nav_clicked(&self, sender: Option<&NSButton>) {
+        #[unsafe(method(barClicked:))]
+        fn bar_clicked(&self, sender: Option<&NSButton>) {
             guard(|| {
                 let Some(i) = sender.map(|b| b.tag() as usize) else { return };
-                if matches!(SIDE[i], Side::Item("Settings", ..)) {
-                    crate::settings::show(self.mtm(), Some(mica_core::spec::Pane::General), None);
-                    return;
-                }
-                self.navigate(if i == 0 { Route::Home } else { Route::Page(i) });
-            })
-        }
-
-        #[unsafe(method(chipClicked:))]
-        fn chip_clicked(&self, sender: Option<&NSButton>) {
-            guard(|| {
-                let Some(i) = sender.map(|b| b.tag() as usize) else { return };
-                self.ivars().chip.set(i);
-                self.style_chips();
-                self.next_generation();
-                self.ivars().items.borrow_mut().clear();
-                self.views().grid.reloadData();
-                self.load_home();
-            })
-        }
-
-        #[unsafe(method(filterClicked:))]
-        fn filter_clicked(&self, sender: Option<&NSButton>) {
-            guard(|| {
-                let Some(i) = sender.map(|b| b.tag() as usize) else { return };
-                if SEARCH_FILTERS.get(i).is_none_or(|f| f.1.is_err()) {
-                    return;
-                }
-                self.ivars().filter.set(i);
-                let r = self.ivars().route.borrow().clone();
-                self.show(r);
+                self.open_bar(i);
             })
         }
 
@@ -571,22 +404,10 @@ define_class!(
             guard(|| self.go(1))
         }
 
+        /// Search is the ⌘K bar.
         #[unsafe(method(focusSearch:))]
         fn focus_search(&self, _s: Option<&AnyObject>) {
-            guard(|| {
-                if let Some(w) = self.ivars().window.get() {
-                    w.makeFirstResponder(Some(&self.views().field));
-                }
-            })
-        }
-
-        #[unsafe(method(showDownloads:))]
-        fn show_downloads(&self, _s: Option<&AnyObject>) {
-            guard(|| {
-                if let Some(i) = side_index("Downloads") {
-                    self.navigate(Route::Page(i));
-                }
-            })
+            guard(|| crate::palette::toggle(self.mtm()))
         }
 
         #[unsafe(method(openWatchTarget:))]
@@ -838,7 +659,6 @@ impl Delegate {
             back: RefCell::new(Vec::new()),
             fwd: RefCell::new(Vec::new()),
             pending_y: Cell::new(None),
-            filter: Cell::new(0),
             swipe_x: Cell::new(0.0),
             swipe_monitor: OnceCell::new(),
             items: RefCell::new(Vec::new()),
@@ -846,10 +666,10 @@ impl Delegate {
             cache: RefCell::new(Lru::new(CACHE_BYTES)),
             inflight: RefCell::new(HashSet::new()),
             waiting: RefCell::new(HashMap::new()),
-            collapsed: Cell::new(false),
-            rail_shown: Cell::new(false),
-            chip: Cell::new(0),
-            suggest_seq: Cell::new(0),
+            bar_hidden: Cell::new(false),
+            subs_new: Cell::new(0),
+            library_tab: Cell::new("Carry on"),
+            search_channels: RefCell::new(Vec::new()),
             channel_row: RefCell::new(None),
             head_page: RefCell::new(None),
             watch: RefCell::new(None),
@@ -881,13 +701,12 @@ impl Delegate {
             Route::Shorts(_) => Screen::Shorts,
             Route::Playlist(_) => Screen::Playlist,
             Route::Page(i) => match SIDE[*i] {
-                Side::Item("Shorts", ..) => Screen::Shorts,
-                Side::Item("Subscriptions", ..) => Screen::Subscriptions,
-                Side::Item("History", ..) => Screen::History,
-                Side::Item("Playlists", ..) => Screen::Playlists,
-                Side::Item("Watch later", ..) => Screen::WatchLater,
-                Side::Item("Downloads", ..) => Screen::Downloads,
-                Side::Item("Help", ..) => Screen::Help,
+                "Shorts" => Screen::Shorts,
+                "Subscriptions" => Screen::Subscriptions,
+                "History" => Screen::History,
+                "Playlists" => Screen::Playlists,
+                "Watch later" | "Carry on" => Screen::WatchLater,
+                "Help" => Screen::Help,
                 _ => Screen::Explore,
             },
         };
@@ -900,9 +719,11 @@ impl Delegate {
         }
     }
 
-    /// Go to a sidebar destination by name.
+    /// Go to a place by name (a command, the ⌘K bar or a menu item asks for it).
     pub(crate) fn go_named(&self, name: &str) {
-        if let Some(i) = side_index(name) {
+        if name == "Settings" {
+            crate::settings::show(self.mtm(), Some(mica_core::spec::Pane::General), None);
+        } else if let Some(i) = side_index(name) {
             self.navigate(if i == 0 { Route::Home } else { Route::Page(i) });
         }
     }
@@ -1020,7 +841,7 @@ impl Delegate {
                 }
                 self.views().grid.reloadData();
             }
-            "font" | "contrast_boost" | "window_background" | "chips_bar" | "background"
+            "font" | "contrast_boost" | "window_background" | "background"
             | "background_builtin" | "background_picture" | "background_dim"
             | "background_blur" | "*" => self.rebuild(),
             "shorts_on_home" => {
@@ -1032,12 +853,6 @@ impl Delegate {
             "history_retention" => self.prune_history(),
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
-            k if k.starts_with("sidebar_show_")
-                || k.starts_with("sidebar_pin_")
-                || k == "sidebar_order" =>
-            {
-                self.relayout()
-            }
             "show_avatar" | "show_views" | "show_age" | "show_duration" | "thumb_radius"
             | "title_lines" => {
                 self.views().grid.reloadData();
@@ -1046,12 +861,6 @@ impl Delegate {
             "density" | "videos_per_row" | "card_size" | "list_view" => {
                 self.apply_theme();
                 self.views().layout.setMinimumLineSpacing(gap_y());
-                self.relayout();
-            }
-            "sidebar_collapsed" => {
-                self.ivars()
-                    .collapsed
-                    .set(state::get::<mica_core::settings::SidebarCollapsed>());
                 self.relayout();
             }
             _ => {}
@@ -1073,8 +882,6 @@ impl Delegate {
         crate::settings::restyle(self.mtm(), old, old_scale);
         crate::background::sync(&v.root);
         self.style_nav();
-        self.style_chips();
-        self.style_filters();
         v.layout.setMinimumLineSpacing(gap_y());
         self.relayout();
         v.layout.invalidateLayout();
@@ -1097,10 +904,6 @@ impl Delegate {
         window.setContentView(Some(&v.root));
         crate::background::sync(&v.root);
         *self.ivars().v.borrow_mut() = Some(v);
-        // Flip the remembered rail state so the next layout restyles the new nav rows.
-        self.ivars().rail_shown.set(!self.ivars().rail_shown.get());
-        self.style_chips();
-        self.style_filters();
         let r = self.ivars().route.borrow().clone();
         if !self.keeps_data(&r) {
             self.show(r);
@@ -1108,9 +911,6 @@ impl Delegate {
         }
         // Look settings only repaint: the items and cached images stay, no request is made.
         let v = self.views();
-        v.chip_bar
-            .setHidden(!matches!(r, Route::Home) || !state::get::<mica_core::settings::ChipsBar>());
-        v.filters.setHidden(!matches!(r, Route::Search(_)));
         match &r {
             Route::Channel(_) => {
                 if let Some(page) = self.ivars().head_page.borrow().as_ref() {
@@ -1118,14 +918,8 @@ impl Delegate {
                 }
                 v.head.setHidden(false);
             }
-            Route::Page(i) if crate::pages::has_head(*i) => {
-                self.subscriptions_head();
-                v.head.setHidden(false);
-            }
+            _ if self.page_head(&r) => v.head.setHidden(false),
             _ => v.head.setHidden(true),
-        }
-        if let Route::Search(q) = &r {
-            v.field.setStringValue(&NSString::from_str(q));
         }
         v.scroll.setHidden(false);
         self.show_status(&status.to_string(), !retry);
@@ -1142,9 +936,7 @@ impl Delegate {
             Route::Home | Route::Search(_) | Route::Playlist(_) => true,
             Route::Channel(_) => self.ivars().head_page.borrow().is_some(),
             Route::Page(i) => {
-                crate::pages::has_head(*i)
-                    || matches!(SIDE[*i], Side::Item(n, ..)
-                        if n == "Trending" || data::TOPICS.iter().any(|t| t.0 == n))
+                crate::pages::has_head(*i) || data::TOPICS.iter().any(|t| t.0 == SIDE[*i])
             }
             _ => false,
         }
@@ -1168,9 +960,6 @@ impl Delegate {
         });
         self.apply_theme();
         crate::appicon::apply(mtm);
-        self.ivars()
-            .collapsed
-            .set(state::get::<mica_core::settings::SidebarCollapsed>());
         app.setMainMenu(Some(&crate::menus::main_menu(mtm)));
 
         let style = NSWindowStyleMask::Titled
@@ -1206,16 +995,9 @@ impl Delegate {
         let v = self.build_views(mtm);
         window.setContentView(Some(&v.root));
         crate::background::sync(&v.root);
-        // SAFETY: all three views live in this window's view tree.
-        unsafe {
-            window.setInitialFirstResponder(Some(&v.field));
-            v.field.setNextKeyView(Some(&v.grid));
-            v.grid.setNextKeyView(Some(&v.field));
-        }
+        window.setInitialFirstResponder(Some(&v.grid));
         *self.ivars().v.borrow_mut() = Some(Rc::new(v));
         let _ = self.ivars().window.set(window.clone());
-        self.style_chips();
-        self.style_filters();
         self.watch_swipes();
         crate::hover::attach(mtm, &window);
         self.watch_settings();
@@ -1255,170 +1037,7 @@ impl Delegate {
             l.setBackgroundColor(Some(&color(pal().bg).CGColor()));
         }
 
-        // Top bar.
-        let top = flip(mtm, None, 0.0);
-        crate::background::soften(&top, pal().bg);
-        let menu = icon_button(
-            mtm,
-            icons::MENU,
-            "Show or hide sidebar",
-            t,
-            sel!(toggleSidebar:),
-        );
-        let logo = NSImageView::new(mtm);
-        logo.setImage(logo_image().as_deref());
-        logo.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-        logo.setAccessibilityLabel(Some(ns_string!("Mica")));
-        let name = label(mtm, "Mica", 18.0, true, pal().ink);
-        // Clicking the logo or name goes Home; sidebar index 0 is Home.
-        let home = text_button(mtm, "", t, sel!(navClicked:));
-        home.setTransparent(true);
-        home.setTag(0);
-        home.setAccessibilityLabel(Some(ns_string!("Home")));
-        let pill = flip(mtm, Some(pal().bg), 20.0);
-        if let Some(l) = pill.layer() {
-            l.setBorderWidth(1.0);
-            l.setBorderColor(Some(&color(pal().line).CGColor()));
-            l.setMasksToBounds(true);
-        }
-        let field = NSTextField::new(mtm);
-        field.setBordered(false);
-        field.setDrawsBackground(false);
-        field.setFocusRingType(NSFocusRingType::None);
-        field.setFont(Some(&font(14.0, false)));
-        field.setTextColor(Some(&color(pal().ink)));
-        field.setPlaceholderAttributedString(Some(&attributed("Search", 14.0, false, pal().mute)));
-        field.setAccessibilityLabel(Some(ns_string!("Search YouTube")));
-        // SAFETY: the delegate (target and text-field delegate) outlives the field, and
-        // `runSearch:` is one of its methods.
-        unsafe {
-            field.setTarget(t);
-            field.setAction(Some(sel!(runSearch:)));
-            field.setDelegate(Some(ProtocolObject::from_ref(self)));
-        }
-        let go = icon_button(mtm, icons::SEARCH, "Search", t, sel!(runSearch:));
-        go.setWantsLayer(true);
-        if let Some(l) = go.layer() {
-            l.setBackgroundColor(Some(&color(pal().soft).CGColor()));
-        }
-        let divider = flip(mtm, Some(pal().line), 0.0);
-        pill.addSubview(&field);
-        pill.addSubview(&go);
-        pill.addSubview(&divider);
-        let suggest = flip(mtm, Some(pal().soft), 12.0);
-        suggest.setHidden(true);
-        // SAFETY: framework constants, only read.
-        suggest.setAccessibilityRole(Some(unsafe { NSAccessibilityListRole }));
-        suggest.setAccessibilityLabel(Some(ns_string!("Search suggestions")));
-        let downloads = icon_button(mtm, icons::DOWNLOADS, "Downloads", t, sel!(showDownloads:));
-        let customize = icon_button(mtm, icons::CUSTOMIZE, "Customize", t, sel!(showCustomize:));
-        for v in [
-            &*menu as &NSView,
-            &logo,
-            &name,
-            &home,
-            &pill,
-            &downloads,
-            &customize,
-        ] {
-            top.addSubview(v);
-        }
-
-        // Sidebar.
-        let side_doc = flip(mtm, Some(pal().bg), 0.0);
-        crate::background::soften(&side_doc, pal().bg);
-        let mut side = Vec::new();
-        for (i, entry) in SIDE.iter().enumerate() {
-            let row = flip(mtm, None, 10.0);
-            match *entry {
-                Side::Item(text, svg, _) => {
-                    // The fill is still rounded; labels in the rail may overhang it.
-                    if let Some(l) = row.layer() {
-                        l.setMasksToBounds(false);
-                    }
-                    row.addSubview(&icons::view(mtm, svg, 20.0, &color(pal().ink).CGColor()));
-                    row.addSubview(&label(mtm, text, 14.0, false, pal().ink));
-                    let hit = text_button(mtm, "", t, sel!(navClicked:));
-                    hit.setTransparent(true);
-                    hit.setTag(i as NSInteger);
-                    hit.setAccessibilityLabel(Some(&NSString::from_str(text)));
-                    row.addSubview(&hit);
-                }
-                Side::Header(text) => row.addSubview(&label(mtm, text, 15.0, true, pal().ink)),
-                Side::Rule => {
-                    row.setWantsLayer(true);
-                    if let Some(l) = row.layer() {
-                        l.setBackgroundColor(Some(&color(pal().line).CGColor()));
-                    }
-                }
-            }
-            side_doc.addSubview(&row);
-            side.push(row);
-        }
-        let side_scroll = NSScrollView::new(mtm);
-        side_scroll.setDocumentView(Some(&side_doc));
-        side_scroll.setDrawsBackground(false);
-        // The unified toolbar would otherwise inset the rail 16 pt and show the background as a bar.
-        side_scroll.setAutomaticallyAdjustsContentInsets(false);
-        side_scroll.setContentInsets(objc2_foundation::NSEdgeInsets {
-            top: 0.0,
-            left: 0.0,
-            bottom: 0.0,
-            right: 0.0,
-        });
-        // No scroller: it would take 15 pt of the 72 pt rail; wheel and trackpad still scroll.
-        side_scroll.setHasVerticalScroller(false);
-
-        // Chip bar (Home only).
-        let chip_bar = flip(mtm, Some(pal().bg), 0.0);
-        crate::background::soften(&chip_bar, pal().bg);
-        // SAFETY: framework constants, only read.
-        chip_bar.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
-        chip_bar.setAccessibilityLabel(Some(ns_string!("Topics")));
-        let chips: Vec<_> = CHIPS
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let b = text_button(mtm, c, t, sel!(chipClicked:));
-                b.setWantsLayer(true);
-                if let Some(l) = b.layer() {
-                    l.setCornerRadius(8.0);
-                }
-                b.setTag(i as NSInteger);
-                // SAFETY: framework constants, only read.
-                b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
-                chip_bar.addSubview(&b);
-                b
-            })
-            .collect();
-
-        // Search filters (Search only).
-        let filters = flip(mtm, Some(pal().bg), 0.0);
-        crate::background::soften(&filters, pal().bg);
-        filters.setHidden(true);
-        // SAFETY: framework constants, only read.
-        filters.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
-        filters.setAccessibilityLabel(Some(ns_string!("Search filters")));
-        let filter_chips: Vec<_> = SEARCH_FILTERS
-            .iter()
-            .enumerate()
-            .map(|(i, (name, kind))| {
-                let b = text_button(mtm, name, t, sel!(filterClicked:));
-                b.setWantsLayer(true);
-                if let Some(l) = b.layer() {
-                    l.setCornerRadius(8.0);
-                }
-                b.setTag(i as NSInteger);
-                // SAFETY: framework constants, only read.
-                b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
-                b.setAccessibilityLabel(Some(&NSString::from_str(name)));
-                if let Err(when) = kind {
-                    dim(&b, when);
-                }
-                filters.addSubview(&b);
-                b
-            })
-            .collect();
+        let bar = bar::build(mtm, t);
 
         // Channel header (Channel only), filled in `fill_head`.
         let head = flip(mtm, Some(pal().bg), 0.0);
@@ -1495,44 +1114,24 @@ impl Delegate {
         show_log.setHidden(true);
 
         for v in [
-            &*top as &NSView,
-            &side_scroll,
-            &chip_bar,
-            &filters,
-            &head,
+            &head as &NSView,
             &scroll,
             &watch_scroll,
             &status,
             &retry,
-            &suggest,
             &toast,
             &meter,
             &browser,
             &another,
             &show_log,
+            &bar.root,
+            &bar.back,
         ] {
             root.addSubview(v);
         }
         Views {
             root,
-            top,
-            menu,
-            logo,
-            name,
-            home,
-            pill,
-            field,
-            go,
-            suggest,
-            downloads,
-            customize,
-            side_scroll,
-            side_doc,
-            side,
-            chip_bar,
-            chips,
-            filters,
-            filter_chips,
+            bar,
             head,
             scroll,
             grid,
@@ -1556,134 +1155,35 @@ impl Delegate {
             width: w,
             height: h,
         } = v.root.bounds().size;
-        let collapsed = self.rail(w);
-        if collapsed != self.ivars().rail_shown.replace(collapsed) {
-            self.style_nav();
-        }
-        let sw = if collapsed { RAIL } else { SIDEBAR };
-
         self.refresh_skeleton();
-        // Top bar: controls start after the traffic lights.
-        v.top.setFrame(rect(0.0, 0.0, w, TOP_BAR));
-        let lx = 80.0;
-        v.menu.setFrame(rect(lx, 8.0, 40.0, 40.0));
-        v.logo.setFrame(rect(lx + 52.0, 13.0, 30.0, 30.0));
-        v.name.sizeToFit();
-        let nh = v.name.frame().size.height;
-        v.name
-            .setFrame(rect(lx + 90.0, (TOP_BAR - nh) / 2.0, 60.0, nh));
-        v.home.setFrame(rect(lx + 52.0, 8.0, 98.0, 40.0));
-        v.customize.setFrame(rect(w - 16.0 - 40.0, 8.0, 40.0, 40.0));
-        v.downloads.setFrame(rect(w - 16.0 - 84.0, 8.0, 40.0, 40.0));
-        let pw = (w - 2.0 * (lx + 170.0)).clamp(200.0, 620.0);
-        let px = (w - pw) / 2.0;
-        v.pill.setFrame(rect(px, 8.0, pw, 40.0));
-        v.field.setFrame(rect(16.0, 11.0, pw - 54.0 - 24.0, 18.0));
-        v.go.setFrame(rect(pw - 54.0, 0.0, 54.0, 40.0));
-        if let Some(i) = v.go.subviews().iter().next() {
-            i.setFrameOrigin(NSPoint::new(17.0, 10.0));
-        }
-        if let Some(d) = v.pill.subviews().iter().nth(2) {
-            d.setFrame(rect(pw - 55.0, 0.0, 1.0, 40.0));
-        }
-        let rows = v.suggest.subviews().count() as f64;
-        v.suggest
-            .setFrame(rect(px, 52.0, pw - 64.0, rows * 36.0 + 12.0));
-
-        // Sidebar.
-        let mut y = 4.0;
-        for (row, entry) in side_order().into_iter().map(|k| (&v.side[k], SIDE[k])) {
-            let subs = row.subviews();
-            let sub = |k: usize| subs.iter().nth(k);
-            match entry {
-                Side::Item(name, _, in_rail) => {
-                    let visible = (!collapsed || in_rail) && !side_hidden(name);
-                    row.setHidden(!visible);
-                    if !visible {
-                        continue;
-                    }
-                    let (Some(icon), Some(text), Some(hit)) = (sub(0), sub(1), sub(2)) else {
-                        continue;
-                    };
-                    let text = text.downcast::<NSTextField>().ok();
-                    let th = text.as_ref().map_or(18.0, |t| t.frame().size.height);
-                    if collapsed {
-                        // The label may be wider than the row (it is not clipped, see
-                        // `build_views`): centre it on the whole rail.
-                        row.setFrame(rect(2.0, y, RAIL - 4.0, 68.0));
-                        icon.setFrame(rect((RAIL - 4.0 - 20.0) / 2.0, 14.0, 20.0, 20.0));
-                        if let Some(t) = &text {
-                            t.setAlignment(NSTextAlignment::Center);
-                            t.setFrame(rect(-2.0, 42.0, RAIL, th));
-                        }
-                        hit.setFrame(rect(0.0, 0.0, RAIL - 4.0, 68.0));
-                        y += 68.0;
-                    } else {
-                        row.setFrame(rect(12.0, y, SIDEBAR - 24.0, 40.0));
-                        icon.setFrame(rect(12.0, 10.0, 20.0, 20.0));
-                        if let Some(t) = &text {
-                            t.setAlignment(NSTextAlignment::Left);
-                            t.setFrame(rect(48.0, (40.0 - th) / 2.0, SIDEBAR - 24.0 - 60.0, th));
-                        }
-                        hit.setFrame(rect(0.0, 0.0, SIDEBAR - 24.0, 40.0));
-                        y += 40.0;
-                    }
-                }
-                Side::Header(name) => {
-                    row.setHidden(collapsed || (name == "Explore" && side_hidden("Trending")));
-                    if !collapsed && !(name == "Explore" && side_hidden("Trending")) {
-                        row.setFrame(rect(12.0, y, SIDEBAR - 24.0, 34.0));
-                        if let Some(t) = sub(0) {
-                            t.setFrame(rect(12.0, 8.0, SIDEBAR - 48.0, 20.0));
-                        }
-                        y += 34.0;
-                    }
-                }
-                Side::Rule => {
-                    row.setHidden(collapsed);
-                    if !collapsed {
-                        row.setFrame(rect(12.0, y + 12.0, SIDEBAR - 24.0, 1.0));
-                        y += 25.0;
-                    }
-                }
-            }
-        }
-        v.side_scroll.setFrame(rect(0.0, TOP_BAR, sw, h - TOP_BAR));
-        let clip = v.side_scroll.contentSize();
-        v.side_doc
-            .setFrame(rect(0.0, 0.0, clip.width, y.max(clip.height)));
-
-        // Content: chips or channel header above the grid, or the watch page.
+        self.layout_bar(&v, w, h);
+        let sw = CONTENT_X;
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();
-        let above = match route {
-            Route::Home if !state::get::<mica_core::settings::ChipsBar>() => 0.0,
-            Route::Home | Route::Search(_) => CHIP_BAR_H,
+        // Pages with their own title row start at the top of the window; the rest start
+        // below the Back button.
+        let own_head = matches!(route, Route::Home) || self.page_head(&route);
+        let top = if own_head { 0.0 } else { TOP_PAD };
+        let above = match &route {
             Route::Channel(_) => crate::channel::head_height(&v.head, cw),
-            Route::Page(i) if crate::pages::has_head(i) => crate::pages::HEAD_H,
+            r if self.page_head(r) => self.page_head_height(r),
             _ => 0.0,
         };
-        for (bar, chips) in [(&v.chip_bar, &v.chips), (&v.filters, &v.filter_chips)] {
-            bar.setFrame(rect(sw, TOP_BAR, cw, CHIP_BAR_H));
-            let mut x = PAD;
-            for c in chips {
-                let tw = c.attributedTitle().size().width.ceil();
-                c.setFrame(rect(x, 12.0, tw + 24.0, CHIP_H));
-                x += tw + 24.0 + 12.0;
-            }
-        }
-        v.head.setFrame(rect(sw, TOP_BAR, cw, above));
+        v.head.setFrame(rect(sw, top, cw, above));
         if matches!(route, Route::Channel(_)) {
             crate::channel::layout_head(&v.head, cw);
+        } else if self.page_head(&route) {
+            self.layout_page_head(cw);
         }
-        let ch = h - TOP_BAR - above;
-        v.scroll.setFrame(rect(sw, TOP_BAR + above, cw, ch));
+        let ch = h - top - above;
+        v.scroll.setFrame(rect(sw, top + above, cw, ch));
         v.layout.invalidateLayout();
         if self.shelf_slot() != self.ivars().shelf_slot_seen.get() {
             v.grid.reloadData();
         }
         self.size_cache(cw, ch);
-        v.watch_scroll.setFrame(rect(sw, TOP_BAR, cw, h - TOP_BAR));
+        let wy = if above > 0.0 { top + above } else { TOP_PAD };
+        v.watch_scroll.setFrame(rect(sw, wy, cw, h - wy));
         if !v.watch_scroll.isHidden() {
             if crate::shorts::active() {
                 crate::shorts::relayout(v.watch_scroll.contentSize());
@@ -1692,13 +1192,9 @@ impl Delegate {
             }
             self.layout_history();
         }
-        v.status.setFrame(rect(
-            sw + PAD,
-            TOP_BAR + above + ch / 3.0,
-            cw - 2.0 * PAD,
-            20.0,
-        ));
-        v.meter.setFrame(rect(24.0, h - 32.0, SIDEBAR - 48.0, 18.0));
+        v.status
+            .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
+        v.meter.setFrame(rect(CONTENT_X + PAD, h - 32.0, 240.0, 18.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
         // visible ones centred.
         let row: Vec<&NSButton> = [&v.another, &v.retry, &v.browser, &v.show_log]
@@ -1713,49 +1209,13 @@ impl Delegate {
         let total = widths.iter().sum::<f64>() + 8.0 * widths.len().saturating_sub(1) as f64;
         let mut bx = sw + (cw - total) / 2.0;
         for (b, w) in row.iter().zip(widths) {
-            b.setFrame(rect(bx, TOP_BAR + above + ch / 3.0 + 36.0, w, 36.0));
+            b.setFrame(rect(bx, top + above + ch / 3.0 + 36.0, w, 36.0));
             bx += w + 8.0;
         }
     }
 
-    /// The rail shows when the user collapsed the sidebar or the window is 760 pt or
-    /// narrower (the prototype's breakpoint).
-    fn rail(&self, window_w: f64) -> bool {
-        self.ivars().collapsed.get() || window_w <= 760.0
-    }
-
-    /// Fonts and fills for the nav rows; only on navigation or rail changes, never per
-    /// resize step (review G-9).
     fn style_nav(&self) {
-        let nav = self.ivars().route.borrow().nav();
-        let rail = self.ivars().rail_shown.get();
-        for (k, row) in self.views().side.iter().enumerate() {
-            if !matches!(SIDE[k], Side::Item(..)) {
-                continue;
-            }
-            let on = nav == Some(k);
-            row.setWantsLayer(true);
-            if let Some(l) = row.layer() {
-                let fill = on.then(|| color(pal().soft).CGColor());
-                l.setBackgroundColor(fill.as_deref());
-            }
-            if let Some(t) = row
-                .subviews()
-                .iter()
-                .nth(1)
-                .and_then(|t| t.downcast::<NSTextField>().ok())
-            {
-                t.setFont(Some(&font(if rail { 10.0 } else { 14.0 }, on)));
-                t.sizeToFit();
-                if rail && t.frame().size.width > RAIL - 2.0 {
-                    t.setFont(Some(&font(9.0, on)));
-                    t.sizeToFit();
-                }
-            }
-            if let Some(hit) = row.subviews().iter().nth(2) {
-                hit.setAccessibilitySelected(on);
-            }
-        }
+        self.style_bar();
     }
 
     // ---- Router ----
@@ -1895,31 +1355,18 @@ impl Delegate {
         crate::channel::clear_head(&v.head);
         self.ivars().head_page.take();
         self.purge_images();
-        v.chip_bar.setHidden(
-            !matches!(route, Route::Home) || !state::get::<mica_core::settings::ChipsBar>(),
-        );
-        v.filters.setHidden(!matches!(route, Route::Search(_)));
-        v.head.setHidden(!match &route {
-            Route::Channel(_) => true,
-            Route::Page(i) => crate::pages::has_head(*i),
-            _ => false,
-        });
+        self.ivars().search_channels.borrow_mut().clear();
+        v.head
+            .setHidden(!(matches!(route, Route::Channel(_)) || self.page_head(&route)));
         v.scroll.setHidden(false);
-        if !matches!(route, Route::Search(_)) {
-            v.field.setStringValue(ns_string!(""));
-        }
         self.style_nav();
+        self.refresh_subs_new();
         self.relayout();
         match route {
             Route::Home => self.load_home(),
             Route::Search(q) => {
-                v.field.setStringValue(&NSString::from_str(&q));
                 self.remember_search(&q);
-                self.style_filters();
-                let params = SEARCH_FILTERS[self.ivars().filter.get()].1.ok().flatten();
-                self.load_grid(
-                    async move { data::search_with(&q, params).await.map(|f| f.videos) },
-                );
+                self.load_search(q);
             }
             Route::Channel(id) => self.load_channel(id),
             Route::Watch(id) => {
@@ -1936,42 +1383,22 @@ impl Delegate {
     }
 
     fn show_page(&self, i: usize) {
-        let Side::Item(name, ..) = SIDE[i] else {
-            return;
-        };
+        let name = SIDE[i];
         if self.show_library(name) {
             return;
         }
         let topic = data::TOPICS.iter().find(|(n, _)| *n == name).map(|t| t.1);
         if let Some(id) = topic {
             self.load_grid(async move { data::topic(id).await.map(|f| f.videos) });
-        } else if name == "Trending" {
-            // shortcut: YouTube removed its Trending page in 2025; a "trending" search
-            // stands in until Explore gets its own source.
-            self.load_grid(async { data::search("trending").await.map(|f| f.videos) });
         } else {
-            // Milestone B builds these screens.
             self.show_status(&format!("{name} arrives later in this build."), false);
         }
     }
 
-    /// Home: the latest from subscribed channels, else the topic channels (spec "Data");
-    /// a chip browses or searches its topic.
+    /// Home: the latest from subscribed channels, else the topic channels (spec "Data").
     fn load_home(&self) {
-        let chip = self.ivars().chip.get();
         self.ivars().more_topics.borrow_mut().clear();
         self.prune_history();
-        if chip > 0 {
-            let name = CHIPS[chip];
-            // Chips that are topic channels browse them; the rest search.
-            if let Some((_, id)) = data::TOPICS.iter().find(|(n, _)| *n == name) {
-                self.load_grid(async move { data::topic(id).await.map(|f| f.videos) });
-            } else {
-                let q = name.to_lowercase();
-                self.load_grid(async move { data::search(&q).await.map(|f| f.videos) });
-            }
-            return;
-        }
         let generation = self.ivars().generation.get();
         self.show_status("Loading videos…", false);
         self.show_stored_page("home", generation);
@@ -2275,7 +1702,7 @@ impl Delegate {
         }
     }
 
-    // ---- Search suggestions ----
+    // ---- Search ----
 
     fn remember_search(&self, q: &str) {
         if state::get::<SearchHistoryPaused>() || !state::may_remember() {
@@ -2283,43 +1710,6 @@ impl Delegate {
         }
         let q = q.to_owned();
         state::write(move |s| s.record_search(&q));
-    }
-
-    /// Past searches starting with what is typed, then YouTube's suggestions when the
-    /// user has switched them on (Settings → Privacy; off by default).
-    fn update_suggestions(&self) {
-        let typed = self.views().field.stringValue().to_string();
-        let local = state::read_now(|s| s.recent_searches(typed.trim(), 8)).unwrap_or_default();
-        self.show_suggestions(merge_suggestions(local.clone(), Vec::new(), &typed));
-        let seq = self.ivars().suggest_seq.get() + 1;
-        self.ivars().suggest_seq.set(seq);
-        if typed.trim().is_empty() || !state::get::<SearchSuggestionsOnline>() {
-            return;
-        }
-        crate::runtime().spawn(async move {
-            let online = data::online_suggestions(typed.trim()).await;
-            crate::on_main(move |d| {
-                if d.ivars().suggest_seq.get() == seq {
-                    d.show_suggestions(merge_suggestions(local, online, &typed));
-                }
-            });
-        });
-    }
-
-    fn show_suggestions(&self, matches: Vec<String>) {
-        let v = self.views();
-        for old in v.suggest.subviews().iter() {
-            old.removeFromSuperview();
-        }
-        for (i, q) in matches.iter().enumerate() {
-            let b = text_button(self.mtm(), q, self.target(), sel!(pickSuggestion:));
-            b.setAttributedTitle(&attributed(q, 14.0, false, pal().ink));
-            b.setAlignment(NSTextAlignment::Left);
-            b.setFrame(rect(16.0, 6.0 + i as f64 * 36.0, 400.0, 36.0));
-            v.suggest.addSubview(&b);
-        }
-        v.suggest.setHidden(matches.is_empty());
-        self.relayout();
     }
 
     /// A short line at the bottom of the window for 3 s, also read by VoiceOver.
@@ -2344,47 +1734,7 @@ impl Delegate {
         });
     }
 
-    // ---- Chips, status ----
-
-    fn style_filters(&self) {
-        let on = self.ivars().filter.get();
-        for (i, c) in self.views().filter_chips.iter().enumerate() {
-            let (fg, bg) = if i == on {
-                (pal().bg, pal().ink)
-            } else {
-                (pal().ink, pal().soft)
-            };
-            c.setAttributedTitle(&attributed(SEARCH_FILTERS[i].0, 14.0, true, fg));
-            c.setAccessibilitySelected(i == on);
-            if let Some(l) = c.layer() {
-                l.setBackgroundColor(Some(&color(bg).CGColor()));
-            }
-        }
-    }
-
-    fn style_chips(&self) {
-        let on = self.ivars().chip.get();
-        for (i, c) in self.views().chips.iter().enumerate() {
-            let (fg, bg) = if i == on {
-                (pal().bg, pal().ink)
-            } else {
-                (pal().ink, pal().soft)
-            };
-            c.setAttributedTitle(&attributed(CHIPS[i], 14.0, true, fg));
-            c.setAccessibilitySelected(i == on);
-            if let Some(l) = c.layer() {
-                l.setBackgroundColor(Some(&color(bg).CGColor()));
-            }
-        }
-    }
-
-    fn pill_focus(&self, on: bool) {
-        if let Some(l) = self.views().pill.layer() {
-            l.setBorderColor(Some(
-                &color(if on { pal().acc } else { pal().line }).CGColor(),
-            ));
-        }
-    }
+    // ---- Status ----
 
     pub(crate) fn show_status(&self, text: &str, retry: bool) {
         let v = self.views();
@@ -2438,10 +1788,6 @@ impl Delegate {
     /// The one line shown when the current screen's grid comes back empty.
     pub(crate) fn set_empty_line(&self, line: &'static str) {
         self.ivars().empty_line.set(line);
-    }
-
-    pub(crate) fn rail_now(&self) -> bool {
-        self.ivars().rail_shown.get()
     }
 
     /// [`Self::load_grid`] with the line to show if it comes back empty.
@@ -2588,22 +1934,6 @@ pub(crate) fn sync_subscribe(b: &NSButton, channel_id: String) {
     );
 }
 
-/// Past searches first, then online ones, without repeats or the typed text itself;
-/// at most 10.
-fn merge_suggestions(local: Vec<String>, online: Vec<String>, typed: &str) -> Vec<String> {
-    let typed = typed.trim().to_lowercase();
-    let mut seen = HashSet::new();
-    local
-        .into_iter()
-        .chain(online)
-        .filter(|q| {
-            let k = q.trim().to_lowercase();
-            k != typed && seen.insert(k)
-        })
-        .take(10)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2615,18 +1945,6 @@ mod tests {
         assert_eq!(cols_for(859.0), 2);
         assert_eq!(cols_for(520.0), 2);
         assert_eq!(cols_for(519.0), 1);
-    }
-
-    #[test]
-    fn suggestions_put_history_first_without_repeats() {
-        let local = vec!["rust talks".to_string(), "rust".into()];
-        let online = vec!["Rust Talks".to_string(), "rust book".into()];
-        assert_eq!(
-            merge_suggestions(local, online, "Rust"),
-            ["rust talks", "rust book"]
-        );
-        let many: Vec<String> = (0..20).map(|i| format!("q{i}")).collect();
-        assert_eq!(merge_suggestions(many, vec![], "").len(), 10);
     }
 
     #[test]
@@ -2651,17 +1969,6 @@ mod tests {
         assert_eq!(swipe_step(200.0), -1);
         assert_eq!(swipe_step(-200.0), 1);
         assert_eq!(swipe_step(40.0), 0);
-    }
-
-    #[test]
-    fn filters_without_data_say_when_they_arrive() {
-        for (name, kind) in SEARCH_FILTERS {
-            match kind {
-                Ok(Some(p)) => assert!(p.ends_with("=="), "{name}"),
-                Ok(None) => assert_eq!(name, "All"),
-                Err(when) => assert!(when.contains("arrive"), "{name}"),
-            }
-        }
     }
 
     #[test]

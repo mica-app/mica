@@ -1,0 +1,250 @@
+//! The floating bar on the left (Home, Shorts, Subscriptions, Library, Search, and Settings
+//! below a line) and the Back pill. Glass is drawn, not live blur: a translucent fill, a
+//! light edge and a soft shadow, all from `pal()` (docs/ui-build-2.md "Material"). Sizes
+//! are from `#bar` and `#bk` of docs/design/ui-build-2.html.
+
+use super::*;
+
+/// Where the content starts: cards sit 128 pt from the window edge, as on the approved page
+/// (the grid adds `PAD` itself).
+pub(crate) const CONTENT_X: f64 = 128.0 - PAD;
+/// Room above pages that have no title row of their own, for the Back pill.
+pub(crate) const TOP_PAD: f64 = 56.0;
+
+const BAR_X: f64 = 16.0;
+const BAR_W: f64 = 92.0;
+const BAR_PAD: f64 = 8.0;
+const ITEM_W: f64 = 76.0;
+const ITEM_H: f64 = 66.0;
+const RULE_H: f64 = 13.0;
+const BACK_H: f64 = 40.0;
+const BACK_W: f64 = 92.0;
+
+/// Name, icon. Order is the bar's order; index 5 sits below the line.
+pub(crate) const DESTS: [(&str, &str); 6] = [
+    ("Home", icons::HOME),
+    ("Shorts", icons::SHORTS),
+    ("Subscriptions", icons::SUBS),
+    ("Library", icons::LIBRARY),
+    ("Search", icons::SEARCH),
+    ("Settings", icons::SETTINGS),
+];
+
+const BAR_H: f64 = 2.0 * BAR_PAD + 6.0 * ITEM_H + RULE_H;
+
+pub(crate) struct BarItem {
+    host: Retained<FlipView>,
+    icon: Retained<FlipView>,
+    label: Retained<NSTextField>,
+    hit: Retained<NSButton>,
+    badge: Retained<NSTextField>,
+}
+
+pub(crate) struct NavBar {
+    pub(crate) root: Retained<FlipView>,
+    items: Vec<BarItem>,
+    rule: Retained<FlipView>,
+    pub(crate) back: Retained<NSButton>,
+}
+
+/// Fill of the glass: `soft` nearly opaque, so cards moving under the bar do not show.
+fn glass() -> Retained<NSColor> {
+    color_a(pal().soft, 0.92)
+}
+
+fn style_glass(v: &NSView, radius: f64) {
+    v.setWantsLayer(true);
+    if let Some(l) = v.layer() {
+        l.setBackgroundColor(Some(&glass().CGColor()));
+        l.setCornerRadius(radius);
+        l.setBorderWidth(1.0);
+        l.setBorderColor(Some(&color_a(pal().ink, 0.15).CGColor()));
+        l.setMasksToBounds(false);
+        l.setShadowColor(Some(&color(pal().bg).CGColor()));
+        l.setShadowOpacity(0.5);
+        l.setShadowRadius(20.0);
+        l.setShadowOffset(NSSize::new(0.0, -10.0));
+    }
+}
+
+pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar {
+    let root = flip(mtm, None, 0.0);
+    style_glass(&root, 26.0);
+    // SAFETY: framework constants, only read.
+    root.setAccessibilityRole(Some(unsafe { NSAccessibilityToolbarRole }));
+    root.setAccessibilityLabel(Some(ns_string!("Main")));
+    let mut items = Vec::new();
+    for (i, (name, _)) in DESTS.iter().enumerate() {
+        let host = flip(mtm, None, 19.0);
+        let icon = flip(mtm, None, 0.0);
+        let label = label(mtm, name, 11.5, false, pal().mute);
+        label.setAlignment(NSTextAlignment::Center);
+        let hit = text_button(mtm, "", target, sel!(barClicked:));
+        hit.setTransparent(true);
+        hit.setTag(i as NSInteger);
+        hit.setAccessibilityLabel(Some(&NSString::from_str(name)));
+        hit.setToolTip(Some(&NSString::from_str(name)));
+        let badge = label_badge(mtm);
+        for v in [&*icon as &NSView, &label, &badge, &hit] {
+            host.addSubview(v);
+        }
+        root.addSubview(&host);
+        items.push(BarItem {
+            host,
+            icon,
+            label,
+            hit,
+            badge,
+        });
+    }
+    let rule = flip(mtm, Some(pal().ink), 0.0);
+    if let Some(l) = rule.layer() {
+        l.setOpacity(0.15);
+    }
+    root.addSubview(&rule);
+
+    let back = text_button(mtm, "", target, sel!(goBack:));
+    style_glass(&back, BACK_H / 2.0);
+    let arrow = icons::view(mtm, icons::BACK, 18.0, &color(pal().ink).CGColor());
+    arrow.setFrameOrigin(NSPoint::new(10.0, 11.0));
+    back.addSubview(&arrow);
+    let text = label_ink(mtm, "Back");
+    text.setFrame(rect(34.0, 11.0, 50.0, 18.0));
+    back.addSubview(&text);
+    back.setAccessibilityLabel(Some(ns_string!("Back")));
+    back.setToolTip(Some(ns_string!("Back (⌘[)")));
+    back.setHidden(true);
+    NavBar {
+        root,
+        items,
+        rule,
+        back,
+    }
+}
+
+fn label_ink(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
+    label(mtm, text, 14.0, true, pal().ink)
+}
+
+/// The count of new videos on Subscriptions.
+fn label_badge(mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let b = label(mtm, "", 11.0, true, pal().on_acc);
+    b.setAlignment(NSTextAlignment::Center);
+    b.setDrawsBackground(true);
+    b.setBackgroundColor(Some(&color(pal().acc)));
+    b.setWantsLayer(true);
+    if let Some(l) = b.layer() {
+        l.setCornerRadius(9.0);
+        l.setMasksToBounds(true);
+    }
+    b.setHidden(true);
+    b.setAccessibilityElement(false);
+    b
+}
+
+impl Delegate {
+    /// A bar item was chosen by mouse, keyboard or VoiceOver.
+    pub(super) fn open_bar(&self, i: usize) {
+        match DESTS[i].0 {
+            "Home" => self.navigate(Route::Home),
+            "Search" => crate::palette::toggle(self.mtm()),
+            "Settings" => {
+                crate::settings::show(self.mtm(), Some(mica_core::spec::Pane::General), None)
+            }
+            "Library" => self.go_named(self.library_tab()),
+            name => self.go_named(name),
+        }
+    }
+
+    /// The Library tab shown last, else Carry on.
+    fn library_tab(&self) -> &'static str {
+        self.ivars().library_tab.get()
+    }
+
+    pub(super) fn layout_bar(&self, v: &Views, w: f64, h: f64) {
+        let b = &v.bar;
+        let hidden = self.ivars().bar_hidden.get();
+        b.root.setHidden(hidden);
+        let y = ((h - BAR_H) / 2.0).max(TOP_PAD);
+        b.root.setFrame(rect(BAR_X, y, BAR_W, BAR_H));
+        let mut iy = BAR_PAD;
+        for (i, it) in b.items.iter().enumerate() {
+            if i == DESTS.len() - 1 {
+                b.rule.setFrame(rect(BAR_PAD + 14.0, iy + 6.0, ITEM_W - 28.0, 1.0));
+                iy += RULE_H;
+            }
+            it.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ITEM_H));
+            it.icon.setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0, 23.0, 23.0));
+            it.label.setFrame(rect(-6.0, 40.0, ITEM_W + 12.0, 16.0));
+            it.hit.setFrame(rect(0.0, 0.0, ITEM_W, ITEM_H));
+            it.badge.setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0, 18.0, 18.0));
+            iy += ITEM_H;
+        }
+        let route = self.ivars().route.borrow().clone();
+        b.back.setHidden(!route.wants_back());
+        b.back.setFrame(rect(128.0, 16.0, BACK_W, BACK_H));
+        let _ = w;
+    }
+
+    /// Selected item white with black text, the rest quiet; the count on Subscriptions.
+    pub(super) fn style_bar(&self) {
+        let v = self.views();
+        let on = self.ivars().route.borrow().nav();
+        let new = self.ivars().subs_new.get();
+        for (i, it) in v.bar.items.iter().enumerate() {
+            let sel = on == Some(i);
+            let (fg, fill) = if sel {
+                (pal().bg, Some(pal().ink))
+            } else {
+                (pal().mute, None)
+            };
+            it.host.setWantsLayer(true);
+            if let Some(l) = it.host.layer() {
+                l.setBackgroundColor(fill.map(|c| color(c).CGColor()).as_deref());
+            }
+            for old in it.icon.subviews().iter() {
+                old.removeFromSuperview();
+            }
+            it.icon
+                .addSubview(&icons::view(self.mtm(), DESTS[i].1, 23.0, &color(fg).CGColor()));
+            it.label.setFont(Some(&font(11.5, sel)));
+            it.label.setTextColor(Some(&color(fg)));
+            it.hit.setAccessibilitySelected(sel);
+            let count = (DESTS[i].0 == "Subscriptions" && new > 0).then_some(new);
+            it.badge.setHidden(count.is_none());
+            if let Some(n) = count {
+                it.badge
+                    .setStringValue(&NSString::from_str(&if n > 99 { "99+".into() } else { n.to_string() }));
+                let (tc, bc) = if sel {
+                    (pal().ink, pal().bg)
+                } else {
+                    (pal().on_acc, pal().acc)
+                };
+                it.badge.setTextColor(Some(&color(tc)));
+                it.badge.setBackgroundColor(Some(&color(bc)));
+            }
+            let said = match count {
+                Some(n) => format!("{}, {n} new", DESTS[i].0),
+                None => DESTS[i].0.to_owned(),
+            };
+            it.hit.setAccessibilityLabel(Some(&NSString::from_str(&said)));
+        }
+        // Back's fill and edge follow the palette too.
+        if let Some(l) = v.bar.back.layer() {
+            l.setBackgroundColor(Some(&glass().CGColor()));
+        }
+    }
+
+    /// Recount the new videos behind the Subscriptions item (off the main thread).
+    pub(crate) fn refresh_subs_new(&self) {
+        state::with_store(
+            |s| Ok(s.feed(500)?.iter().filter(|(_, seen)| !seen).count()),
+            |d, n| {
+                let n = n.unwrap_or(0);
+                if d.ivars().subs_new.replace(n) != n && d.built() {
+                    d.style_bar();
+                }
+            },
+        );
+    }
+}

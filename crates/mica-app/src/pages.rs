@@ -7,11 +7,11 @@ use mica_yt::feed::VideoItem;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, sel};
 use objc2_app_kit::*;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSSize, NSString, ns_string};
 
 use crate::state;
 use crate::theme::*;
-use crate::ui::{Delegate, Route, flip, label, pill_button, rect, wrapping};
+use crate::ui::{Delegate, Route, attributed, flip, label, pill_button, rect, text_button, wrapping};
 
 /// What the grid shows; playlist cards open a playlist, everything else a video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -106,14 +106,31 @@ fn clock(s: i64) -> String {
     }
 }
 
-pub(crate) const HEAD_H: f64 = 72.0;
+const TITLE_Y: f64 = 58.0;
+const TITLE_H: f64 = 44.0;
+const ROW_Y: f64 = 106.0;
+const TABS_Y: f64 = 112.0;
+const CHIP_TAB_H: f64 = 38.0;
+const AVATAR: f64 = 72.0;
+const CHANNEL_CELL: f64 = 92.0;
+const CHANNEL_ROW_H: f64 = 104.0;
 
-/// Sidebar pages with a title row and buttons above their grid.
+/// Pages with a title row (and tabs or a row of channels) above their grid.
 pub(crate) fn has_head(side_index: usize) -> bool {
-    matches!(
-        crate::ui::SIDE[side_index],
-        crate::ui::Side::Item("Subscriptions", ..)
-    )
+    let n = crate::ui::SIDE[side_index];
+    n == "Subscriptions" || crate::ui::LIBRARY_TABS.contains(&n)
+}
+
+fn tag_of(v: &NSView, id: &str) -> bool {
+    v.identifier().is_some_and(|i| i.to_string() == id)
+}
+
+fn tagged(head: &NSView, id: &str) -> Option<Retained<NSView>> {
+    head.subviews().iter().find(|v| tag_of(v, id))
+}
+
+fn identify(v: &NSView, id: &str) {
+    v.setIdentifier(Some(&NSString::from_str(id)));
 }
 
 /// A file chosen in an open panel, or `None` if the user cancelled.
@@ -175,9 +192,95 @@ pub(crate) fn confirm_clear_history(mtm: objc2::MainThreadMarker) -> bool {
 }
 
 impl Delegate {
-    /// Title row for History and Subscriptions: Title 2 and the screen's buttons.
-    /// The Subscriptions header: the title and the import button.
+    /// Whether this route has a title row above its grid.
+    pub(crate) fn page_head(&self, r: &Route) -> bool {
+        match r {
+            Route::Page(i) => has_head(*i),
+            Route::Search(_) => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn page_head_height(&self, r: &Route) -> f64 {
+        match r {
+            Route::Page(i) if crate::ui::SIDE[*i] == "Subscriptions" => {
+                ROW_Y + CHANNEL_ROW_H + 8.0
+            }
+            Route::Page(_) => TABS_Y + CHIP_TAB_H + 18.0,
+            Route::Search(_) if !self.ivars().search_channels.borrow().is_empty() => {
+                ROW_Y + CHANNEL_ROW_H + 8.0
+            }
+            _ => TITLE_Y + TITLE_H + 12.0,
+        }
+    }
+
+    /// The title row, tabs and channel row follow the width.
+    pub(crate) fn layout_page_head(&self, cw: f64) {
+        let head = self.views().head.clone();
+        let inner = cw - 2.0 * PAD;
+        if let Some(t) = tagged(&head, "title") {
+            t.setFrame(rect(PAD, TITLE_Y, (inner - 240.0).max(120.0), TITLE_H));
+        }
+        if let Some(b) = tagged(&head, "action") {
+            let w = b.frame().size.width;
+            b.setFrame(rect(cw - PAD - w, TITLE_Y + 4.0, w, 36.0));
+        }
+        if let Some(r) = tagged(&head, "channels") {
+            r.setFrame(rect(0.0, ROW_Y, cw, CHANNEL_ROW_H));
+        }
+    }
+
+    fn page_title(&self, title: &str) {
+        let head = self.views().head.clone();
+        crate::channel::clear_head(&head);
+        let t = label(self.mtm(), title, 34.0, true, pal().ink);
+        identify(&t, "title");
+        t.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        head.addSubview(&t);
+    }
+
+    /// Library: the title and the tabs, the open one in white.
+    fn library_head(&self, current: &str) {
+        let mtm = self.mtm();
+        self.page_title("Library");
+        let head = self.views().head.clone();
+        let tabs = flip(mtm, None, 0.0);
+        identify(&tabs, "tabs");
+        // SAFETY: framework constants, only read.
+        tabs.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioGroupRole }));
+        tabs.setAccessibilityLabel(Some(ns_string!("Library")));
+        let mut x = 0.0;
+        for (i, name) in crate::ui::LIBRARY_TABS.iter().enumerate() {
+            let on = *name == current;
+            let b = text_button(mtm, name, self.target(), sel!(libraryTab:));
+            b.setTag(i as isize);
+            let (fg, bg) = if on {
+                (pal().bg, pal().ink)
+            } else {
+                (pal().ink, pal().soft)
+            };
+            b.setAttributedTitle(&attributed(name, 14.0, on, fg));
+            b.setWantsLayer(true);
+            if let Some(l) = b.layer() {
+                l.setCornerRadius(13.0);
+                l.setBackgroundColor(Some(&color(bg).CGColor()));
+            }
+            // SAFETY: framework constants, only read.
+            b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
+            b.setAccessibilityLabel(Some(&NSString::from_str(name)));
+            b.setAccessibilitySelected(on);
+            let w = b.attributedTitle().size().width.ceil() + 32.0;
+            b.setFrame(rect(x, 0.0, w, CHIP_TAB_H));
+            tabs.addSubview(&b);
+            x += w + 8.0;
+        }
+        tabs.setFrame(rect(PAD, TABS_Y, x, CHIP_TAB_H));
+        head.addSubview(&tabs);
+    }
+
+    /// Subscriptions: the title, the import button and the row of channel pictures.
     pub(crate) fn subscriptions_head(&self) {
+        self.page_title("Subscriptions");
         let import = pill_button(
             self.mtm(),
             "Import subscriptions",
@@ -188,29 +291,153 @@ impl Delegate {
         import.setToolTip(Some(&NSString::from_str(
             "From a Google Takeout subscriptions.csv or an OPML file",
         )));
-        self.fill_page_head("Subscriptions", &[import]);
+        identify(&import, "action");
+        import.setFrameSize(NSSize::new(
+            import.attributedTitle().size().width.ceil() + 32.0,
+            36.0,
+        ));
+        self.views().head.addSubview(&import);
+        let generation = self.ivars().generation.get();
+        state::with_store(
+            |s| s.subscriptions(),
+            move |d, subs| {
+                if generation != d.ivars().generation.get() {
+                    return;
+                }
+                let chans: Vec<(String, String, Option<String>)> = subs
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| (c.id, c.title, c.avatar_url))
+                    .collect();
+                d.channel_row(&chans);
+            },
+        );
     }
 
-    fn fill_page_head(&self, title: &str, buttons: &[Retained<NSButton>]) {
-        let mtm = self.mtm();
-        let head = self.views().head.clone();
-        crate::channel::clear_head(&head);
-        let t = label(mtm, title, 24.0, true, pal().ink);
-        t.setFrame(rect(PAD, 20.0, 300.0, 32.0));
-        head.addSubview(&t);
-        let mut x = PAD + 300.0;
-        for b in buttons {
-            let w = b.attributedTitle().size().width.ceil() + 32.0;
-            b.setFrame(rect(x, 18.0, w, 36.0));
-            head.addSubview(b);
-            x += w + 8.0;
+    /// Search results: the query as the title, matching channels above the videos.
+    fn search_head(&self, q: &str) {
+        self.page_title(q);
+        let chans: Vec<_> = self
+            .ivars()
+            .search_channels
+            .borrow()
+            .iter()
+            .map(|c| (c.id.clone(), c.title.clone(), c.avatar.clone()))
+            .collect();
+        if !chans.is_empty() {
+            self.channel_row(&chans);
         }
     }
 
-    /// Sidebar destinations other than Home and Explore. Returns false for the ones
+    /// Channels found by the search on screen; the head grows to hold their row.
+    pub(crate) fn set_search_channels(
+        &self,
+        generation: u64,
+        channels: Vec<mica_yt::feed::ChannelItem>,
+    ) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        *self.ivars().search_channels.borrow_mut() = channels;
+        let r = self.ivars().route.borrow().clone();
+        if let Route::Search(q) = r {
+            self.search_head(&q);
+            self.relayout();
+        }
+    }
+
+    /// A sideways row of 72 pt channel pictures with their names; each opens the channel.
+    fn channel_row(&self, chans: &[(String, String, Option<String>)]) {
+        if chans.is_empty() {
+            return;
+        }
+        let mtm = self.mtm();
+        let head = self.views().head.clone();
+        if let Some(old) = tagged(&head, "channels") {
+            old.removeFromSuperview();
+        }
+        let scroll = NSScrollView::new(mtm);
+        identify(&scroll, "channels");
+        scroll.setDrawsBackground(false);
+        scroll.setHasHorizontalScroller(false);
+        scroll.setHasVerticalScroller(false);
+        scroll.setAccessibilityLabel(Some(ns_string!("Channels")));
+        let doc = flip(mtm, None, 0.0);
+        for (i, (id, title, avatar)) in chans.iter().enumerate() {
+            let x = PAD + i as f64 * (CHANNEL_CELL + 10.0);
+            let pic = flip(mtm, Some(crate::ui::avatar_hue(title)), 24.0);
+            pic.setFrame(rect(x + (CHANNEL_CELL - AVATAR) / 2.0, 6.0, AVATAR, AVATAR));
+            match avatar {
+                Some(url) => self.image_into(&pic, url, url, 160),
+                None => {
+                    let initial = title.chars().next().map(String::from).unwrap_or_default();
+                    let l = label(mtm, &initial, 28.0, true, pal().ink);
+                    l.setAlignment(NSTextAlignment::Center);
+                    l.setFrame(rect(0.0, 16.0, AVATAR, 36.0));
+                    pic.addSubview(&l);
+                }
+            }
+            let name = label(mtm, title, 12.5, false, pal().ink);
+            name.setAlignment(NSTextAlignment::Center);
+            name.setFrame(rect(x, 6.0 + AVATAR + 9.0, CHANNEL_CELL, 18.0));
+            let hit = text_button(mtm, "", self.target(), sel!(openWatchTarget:));
+            hit.setTransparent(true);
+            hit.setIdentifier(Some(&NSString::from_str(&format!("channel:{id}"))));
+            hit.setAccessibilityLabel(Some(&NSString::from_str(title)));
+            hit.setFrame(rect(x, 0.0, CHANNEL_CELL, CHANNEL_ROW_H));
+            for v in [&*pic as &NSView, &name, &hit] {
+                doc.addSubview(v);
+            }
+        }
+        let total = PAD * 2.0 + chans.len() as f64 * (CHANNEL_CELL + 10.0);
+        doc.setFrame(rect(0.0, 0.0, total, CHANNEL_ROW_H));
+        scroll.setDocumentView(Some(&doc));
+        head.addSubview(&scroll);
+        self.layout_page_head(head.frame().size.width);
+    }
+
+    /// The head for the screen being opened (Library tab, Subscriptions or search).
+    pub(crate) fn fill_head_for(&self, r: &Route) {
+        match r {
+            Route::Page(i) => {
+                let n = crate::ui::SIDE[*i];
+                if n == "Subscriptions" {
+                    self.subscriptions_head();
+                } else if crate::ui::LIBRARY_TABS.contains(&n) {
+                    self.library_head(n);
+                }
+            }
+            Route::Search(q) => self.search_head(q),
+            _ => {}
+        }
+    }
+
+    /// Search: videos and channels from one request.
+    pub(crate) fn load_search(&self, q: String) {
+        let generation = self.ivars().generation.get();
+        self.fill_head_for(&Route::Search(q.clone()));
+        self.show_status("Loading videos…", false);
+        crate::runtime().spawn(async move {
+            let r = crate::data::search(&q).await;
+            crate::on_main(move |d| match r {
+                Ok(f) => {
+                    d.set_search_channels(generation, f.channels);
+                    d.on_videos(generation, Ok(f.videos));
+                }
+                Err(e) => d.on_videos(generation, Err(e)),
+            });
+        });
+    }
+
+    /// Places other than Home. Returns false for the ones
     /// this module does not build.
     pub(crate) fn show_library(&self, name: &str) -> bool {
+        if let Some(tab) = crate::ui::LIBRARY_TABS.iter().find(|t| **t == name) {
+            self.ivars().library_tab.set(tab);
+            self.library_head(name);
+        }
         match name {
+            "Carry on" => self.load_carry_on(),
             "History" => self.show_history(None),
             "Watch later" => self.load_playlist(
                 WATCH_LATER.into(),
@@ -232,14 +459,27 @@ impl Delegate {
                     })
                 });
             }
-            "Downloads" => self.show_status(
-                "Downloaded videos appear here. Downloads arrive in a later build.",
-                false,
-            ),
             "Help" => self.show_help(),
             _ => return false,
         }
         true
+    }
+
+    /// Videos with a saved position that are not finished, newest first.
+    fn load_carry_on(&self) {
+        self.load_store("Videos you stop partway appear here.", |s| {
+            let mut seen = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for h in s.history(300)? {
+                if out.len() >= 40 {
+                    break;
+                }
+                if seen.insert(h.video_id.clone()) && s.resume_position(&h.video_id)?.is_some() {
+                    out.push(item_from_history(&h));
+                }
+            }
+            Ok(out)
+        });
     }
 
     pub(crate) fn load_playlist(&self, id: String, empty: &'static str) {
@@ -451,7 +691,7 @@ impl Delegate {
             .window
             .get()
             .is_some_and(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
-        v.meter.setHidden(!on || self.rail_now());
+        v.meter.setHidden(!on);
         if on && (visible || v.meter.stringValue().length() == 0) {
             let mb = footprint_bytes().map_or(0, |b| b / (1024 * 1024));
             v.meter

@@ -39,6 +39,12 @@ define_class!(
             })
         }
 
+        /// Esc goes back, like ⌘[.
+        #[unsafe(method(cancelOperation:))]
+        fn cancel_operation(&self, _s: Option<&AnyObject>) {
+            guard(|| crate::with_app(|d| d.go(-1)))
+        }
+
         #[unsafe(method(swipeWithEvent:))]
         fn swipe(&self, event: &NSEvent) {
             guard(|| {

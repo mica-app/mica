@@ -164,13 +164,9 @@ pub const BADGE_BG: (u32, CGFloat) = (tokens::fixed::BADGE_BG, tokens::fixed::BA
 /// (blue, teal, green, olive, amber, slate; never red, pink or purple).
 pub const AVATARS: [u32; 6] = [0x5B7A90, 0x3F7F78, 0x5E8A62, 0x8A8656, 0xA0784A, 0x6A7480];
 
-pub const TOP_BAR: CGFloat = layout::TOP_BAR;
-pub const SIDEBAR: CGFloat = layout::SIDEBAR;
-pub const RAIL: CGFloat = layout::RAIL;
 pub const PAD: CGFloat = layout::CONTENT_PAD;
 pub const GAP_X: CGFloat = layout::GRID_GAP_X;
 pub const CARD_RADIUS: CGFloat = radius::CARD;
-pub const CHIP_H: CGFloat = layout::CHIP_HEIGHT;
 
 pub fn color(hex: u32) -> Retained<NSColor> {
     color_a(hex, 1.0)

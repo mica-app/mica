@@ -106,6 +106,7 @@ pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
 
 /// YouTube's suggestions for `q` (only reachable while the user has them switched on:
 /// the host policy follows the setting). Empty on any failure.
+#[allow(dead_code)] // the ⌘K bar will take over the online suggestions
 pub async fn online_suggestions(q: &str) -> Vec<String> {
     let Some(http) = crate::state::http() else {
         return Vec::new();
@@ -124,6 +125,7 @@ pub async fn online_suggestions(q: &str) -> Vec<String> {
 }
 
 /// `["query", ["s1", "s2", ...]]`.
+#[allow(dead_code)]
 fn parse_suggestions(body: &[u8]) -> Vec<String> {
     serde_json::from_slice::<serde_json::Value>(body)
         .ok()

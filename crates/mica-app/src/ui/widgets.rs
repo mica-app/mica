@@ -133,16 +133,6 @@ pub(crate) fn attributed(
     }
 }
 
-/// The Reel-less mark at 2x its 30 pt size. A PNG rendered from
-/// design/icons/mica-mark.svg, because drawing that SVG (drop-shadow filters) loads
-/// CoreImage and Metal into the process: +11 MB footprint, measured 2026-12-06.
-pub(crate) fn logo_image() -> Option<Retained<NSImage>> {
-    let png = NSData::with_bytes(include_bytes!("../../assets/mica-mark-60.png"));
-    let img = NSImage::initWithData(NSImage::alloc(), &png)?;
-    img.setSize(NSSize::new(30.0, 30.0));
-    Some(img)
-}
-
 pub(crate) fn text_button(
     mtm: MainThreadMarker,
     title: &str,
@@ -198,24 +188,6 @@ pub(crate) fn dim(b: &NSButton, when: &str) {
     b.setAccessibilityHelp(Some(&NSString::from_str(when)));
     // SAFETY: the selector exists on the delegate (`laterNote:`).
     unsafe { b.setAction(Some(sel!(laterNote:))) };
-}
-
-/// A 40 × 40 borderless button showing one of Mica's icons (DESIGN.md §4: icon buttons
-/// in the top bar are at least 40 pt).
-pub(crate) fn icon_button(
-    mtm: MainThreadMarker,
-    svg: &str,
-    a11y: &str,
-    target: Option<&AnyObject>,
-    action: Sel,
-) -> Retained<NSButton> {
-    let b = text_button(mtm, "", target, action);
-    let icon = icons::view(mtm, svg, 20.0, &color(pal().ink).CGColor());
-    icon.setFrameOrigin(NSPoint::new(10.0, 10.0));
-    b.addSubview(&icon);
-    b.setAccessibilityLabel(Some(&NSString::from_str(a11y)));
-    b.setToolTip(Some(&NSString::from_str(a11y)));
-    b
 }
 
 /// Duration badge: fixed colours, it sits on video (DESIGN.md §2).
