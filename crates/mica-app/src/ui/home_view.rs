@@ -91,6 +91,10 @@ impl Delegate {
                 if t == "length" {
                     return;
                 }
+                if let Some(c) = t.strip_prefix("channel:") {
+                    d.navigate(Route::Channel(c.to_owned()));
+                    return;
+                }
                 // A topic page if there is one; any other category is its search.
                 if data::TOPICS.iter().any(|x| x.0 == t) || SIDE.contains(&t.as_str()) {
                     d.go_named(&t);
@@ -409,12 +413,11 @@ impl Delegate {
             }
             keep
         });
-        let defaults = mica_core::categories::parse(mica_core::categories::DEFAULT);
         for n in names {
             if ui.cat_tools.iter().any(|(x, _)| *x == n) {
                 continue;
             }
-            let own = !defaults.iter().any(|d| d.eq_ignore_ascii_case(&n));
+            let own = true;
             let v = flip(mtm, None, 0.0);
             let mk = |sym: &str, tip: &str, act: Sel, x: f64| {
                 let b = text_button(mtm, "", self.target(), act);
@@ -733,6 +736,15 @@ impl Delegate {
         let mut g = self.ivars().home.borrow_mut();
         let Some(ui) = g.as_mut() else { return };
         Self::size_chips(ui);
+        // Home keeps its depth: with fewer categories, the ones left get a second line.
+        let names: Vec<String> = ui.input.topics.iter().map(|t| t.0.clone()).collect();
+        ui.input.more = home::extra_lines(&names)
+            .into_iter()
+            .filter_map(|(n, k)| {
+                let items = ui.pools.get(&n)?.slice(home::ROW_N, home::ROW_N * k);
+                (!items.is_empty()).then_some((n, items))
+            })
+            .collect();
         let plan = home::plan(&ui.input);
         let hero = home::hero(&ui.input);
         if plan.is_empty() && hero.is_none() {
@@ -850,6 +862,7 @@ impl Delegate {
                 Self::order_topics(&mut ui.input.topics);
             }
         }
+        self.home_load_personal();
         // Someone with no subscriptions has their first category for the mix.
         let eager: Vec<String> = if channels {
             Vec::new()
@@ -958,6 +971,94 @@ fn placeholders(name: &str) -> Vec<VideoItem> {
 }
 
 // ---- Category rows on Home: refresh, remove with Undo, follow the settings ----
+
+impl Delegate {
+    /// Rows from the local history: the channels watched most lately, and the newest
+    /// videos of each, read from the stored subscription feed. Nothing leaves the Mac.
+    fn home_load_personal(&self) {
+        if !state::get::<mica_core::settings::HomeFollows>() || !state::may_remember() {
+            if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
+                ui.input.personal.clear();
+            }
+            return;
+        }
+        let generation = self.ivars().generation.get();
+        state::with_store(
+            |s| Ok((s.history(400)?, s.feed(300)?)),
+            move |d, r| {
+                if generation != d.ivars().generation.get() {
+                    return;
+                }
+                let Some((hist, feed)) = r else { return };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |t| t.as_millis() as i64);
+                let hist: Vec<(String, i64)> = hist
+                    .into_iter()
+                    .map(|h| (h.channel, h.watched_at))
+                    .collect();
+                let top = mica_core::personal::top_channels(&hist, now, 3);
+                let of = |name: &str| -> Vec<(String, Option<String>, VideoItem)> {
+                    feed.iter()
+                        .filter(|(v, _)| {
+                            v.channel_title
+                                .as_deref()
+                                .is_some_and(|c| c.to_lowercase() == name)
+                        })
+                        .map(|(v, _)| {
+                            (
+                                v.channel_title.clone().unwrap_or_default(),
+                                v.channel_id.clone(),
+                                crate::pages::item_from_row(v),
+                            )
+                        })
+                        .collect()
+                };
+                let mut rows = Vec::new();
+                if top.len() >= 2 {
+                    let mut all: Vec<(i64, VideoItem)> = Vec::new();
+                    for (v, _) in &feed {
+                        if v.channel_title
+                            .as_deref()
+                            .is_some_and(|c| top.contains(&c.to_lowercase()))
+                        {
+                            all.push((v.published_at.unwrap_or(0), crate::pages::item_from_row(v)));
+                        }
+                    }
+                    all.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+                    let items: Vec<VideoItem> =
+                        all.into_iter().map(|(_, v)| v).take(home::ROW_N).collect();
+                    if items.len() >= 4 {
+                        rows.push((
+                            "personal:mix".to_owned(),
+                            "Channels you keep coming back to".to_owned(),
+                            None,
+                            items,
+                        ));
+                    }
+                }
+                for name in &top {
+                    let found = of(name);
+                    if found.len() < 3 {
+                        continue;
+                    }
+                    let (title, id) = (found[0].0.clone(), found[0].1.clone());
+                    let items = found.into_iter().map(|f| f.2).take(home::ROW_N).collect();
+                    rows.push((
+                        format!("personal:{name}"),
+                        format!("New from {title}"),
+                        id.map(|i| format!("channel:{i}")),
+                        items,
+                    ));
+                }
+                if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
+                    ui.input.personal = rows;
+                }
+                d.home_apply();
+            },
+        );
+    }
+}
 
 impl Delegate {
     /// The list or the off marks changed: rows come and go, the others stay as they are.

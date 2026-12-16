@@ -53,7 +53,8 @@ pub struct Ivars {
     field: RefCell<Option<Retained<NSTextField>>>,
     field_box: RefCell<Option<Retained<NSView>>>,
     add: RefCell<Option<Retained<NSButton>>>,
-    quick: RefCell<Vec<(&'static str, Retained<NSButton>)>>,
+    quick: RefCell<Vec<(String, Retained<NSButton>)>>,
+    follows: RefCell<Vec<Retained<NSView>>>,
     note: RefCell<Option<Retained<NSTextField>>>,
     undo: RefCell<Option<Retained<NSButton>>>,
     desc: RefCell<Option<Retained<NSTextField>>>,
@@ -150,8 +151,15 @@ define_class!(
         #[unsafe(method(quickClicked:))]
         fn quick_clicked(&self, b: Option<&NSButton>) {
             guard(|| {
-                if let Some(n) = b.and_then(|b| QUICK.get(b.tag() as usize)) {
-                    self.add(n);
+                let name = b.and_then(|b| {
+                    self.ivars()
+                        .quick
+                        .borrow()
+                        .get(b.tag() as usize)
+                        .map(|q| q.0.clone())
+                });
+                if let Some(n) = name {
+                    self.add(&n);
                 }
             })
         }
@@ -191,6 +199,17 @@ define_class!(
             guard(|| {
                 if let Some(name) = b.and_then(|b| b.identifier()).map(|i| i.to_string()) {
                     self.remove(&name);
+                }
+            })
+        }
+
+        #[unsafe(method(followsToggled:))]
+        fn follows_toggled(&self, s: Option<&NSSwitch>) {
+            guard(|| {
+                if let Some(s) = s {
+                    state::settings().set::<mica_core::settings::HomeFollows>(
+                        s.state() == NSControlStateValueOn,
+                    );
                 }
             })
         }
@@ -239,6 +258,7 @@ impl Card {
             field_box: RefCell::default(),
             add: RefCell::default(),
             quick: RefCell::default(),
+            follows: RefCell::default(),
             note: RefCell::default(),
             undo: RefCell::default(),
             desc: RefCell::default(),
@@ -328,7 +348,14 @@ impl Card {
         ] {
             self.addSubview(v);
         }
-        for (i, q) in QUICK.iter().enumerate() {
+        // The suggestions, then the built-in rows, so a removed one can come back.
+        let mut picks: Vec<String> = QUICK.iter().map(|q| (*q).to_owned()).collect();
+        for d in categories::parse(categories::DEFAULT) {
+            if !picks.iter().any(|q| q.eq_ignore_ascii_case(&d)) {
+                picks.push(d);
+            }
+        }
+        for (i, q) in picks.iter().enumerate() {
             let b = crate::ui::pill_button(mtm, q, Some(me), sel!(quickClicked:), false);
             b.setTag(i as isize);
             b.setAttributedTitle(&attributed(q, 14.0, false, p.ink));
@@ -337,7 +364,7 @@ impl Card {
                 l.setCornerRadius(PILL_H / 2.0);
             }
             self.addSubview(&b);
-            self.ivars().quick.borrow_mut().push((q, b));
+            self.ivars().quick.borrow_mut().push((q.clone(), b));
         }
         *self.ivars().head.borrow_mut() = vec![
             Retained::into_super(Retained::into_super(ic)),
@@ -349,6 +376,36 @@ impl Card {
         *self.ivars().add.borrow_mut() = Some(add);
         *self.ivars().note.borrow_mut() = Some(note);
         *self.ivars().undo.borrow_mut() = Some(undo);
+        let ft = label(mtm, "Home follows what you watch", 15.0, true, p.ink);
+        let fd = wrapping(
+            mtm,
+            "Adds rows such as New from a channel you watch a lot. They are worked out on this Mac from your history; nothing is sent.",
+            12.0,
+            false,
+            p.mute,
+            0,
+        );
+        let fs = NSSwitch::new(mtm);
+        fs.setState(if state::get::<mica_core::settings::HomeFollows>() {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        fs.setAccessibilityLabel(Some(ns_string!("Home follows what you watch")));
+        super::contrast_switch(&fs);
+        // SAFETY: the card owns the switch and outlives it.
+        unsafe {
+            fs.setTarget(Some(me));
+            fs.setAction(Some(sel!(followsToggled:)));
+        }
+        for v in [ft.as_ref() as &NSView, &fd, fs.as_ref()] {
+            self.addSubview(v);
+        }
+        *self.ivars().follows.borrow_mut() = vec![
+            Retained::into_super(Retained::into_super(ft)),
+            Retained::into_super(Retained::into_super(fd)),
+            Retained::into_super(Retained::into_super(fs)),
+        ];
         let list = categories::parse(&state::get::<HomeCategories>());
         *self.ivars().off.borrow_mut() = categories::parse(&state::get::<HomeCategoriesOff>());
         for n in &list {
@@ -496,7 +553,17 @@ impl Card {
             }
             self.place(s, i, w);
         }
-        y += iv.slots.borrow().len() as f64 * ROW_H + 6.0;
+        y += iv.slots.borrow().len() as f64 * ROW_H + 10.0;
+        if let [t, d, sw] = &iv.follows.borrow()[..] {
+            let tw = inner - 70.0;
+            t.setFrame(rect(PADX, y, tw, 20.0));
+            let dh = d
+                .downcast_ref::<NSTextField>()
+                .map_or(16.0, |d| crate::ui::text_height(d, tw).ceil());
+            d.setFrame(rect(PADX, y + 24.0, tw, dh));
+            sw.setFrame(rect(PADX + inner - 38.0, y + 4.0, 38.0, 22.0));
+            y += 24.0 + dh + 14.0;
+        }
         if let (Some(n), Some(u)) = (iv.note.borrow().as_ref(), iv.undo.borrow().as_ref()) {
             let uw = 70.0;
             n.setFrame(rect(PADX, y + 10.0, inner - uw - 10.0, 20.0));
