@@ -448,6 +448,11 @@ pub(crate) fn moved(e: &NSEvent) {
     });
 }
 
+/// The pointer is over the corner player (Space, arrows, Home and End are its only then).
+pub(crate) fn pointer_over() -> bool {
+    CORNER.with_borrow(|c| c.as_ref().is_some_and(|c| c.shown))
+}
+
 /// The player's host, taken back for the video page.
 pub(crate) fn take() -> Option<Retained<NSView>> {
     let c = CORNER.with_borrow_mut(Option::take)?;

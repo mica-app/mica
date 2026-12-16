@@ -727,6 +727,13 @@ fn on_key(ev: &NSEvent) -> bool {
     if busy || editing || !ours {
         return false;
     }
+    // The page under the corner player owns Space, the arrows, Home and End.
+    if MINI.get()
+        && matches!(ev.keyCode(), 49 | 115 | 119 | 123..=126)
+        && !crate::corner::pointer_over()
+    {
+        return false;
+    }
     let on_button = responder
         .as_ref()
         .is_some_and(|r| r.isKindOfClass(NSButton::class()));
