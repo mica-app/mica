@@ -16,36 +16,68 @@ use serde_json::Value;
 
 use crate::guard;
 use crate::icons;
-use crate::theme::{color, color_a, pal, tokens};
+use crate::theme::{color, color_a, pal};
 use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
 
 mod look_card;
 
-const NAV_W: f64 = 220.0;
 const ROW_H: f64 = 64.0;
+const PAD: f64 = crate::theme::PAD;
+/// Top of the heading, of the pills and of the scrolling content, under the search bar.
+const HEAD_Y: f64 = 84.0;
+const PILL_Y: f64 = 136.0;
+const BODY_Y: f64 = 184.0;
+const COL_GAP: f64 = 20.0;
 
-/// The `sparkles` mark that flags a key setting or a tab that holds one.
-fn key_mark(mtm: MainThreadMarker, x: f64, y: f64, tint: u32) -> Retained<NSImageView> {
-    let v = NSImageView::new(mtm);
-    v.setFrame(rect(x, y, 16.0, 16.0));
-    let img = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        ns_string!("sparkles"),
-        Some(ns_string!("Key setting")),
-    );
-    v.setImage(img.as_deref());
-    v.setContentTintColor(Some(&color(tint)));
-    v.setAccessibilityLabel(Some(ns_string!("Key setting")));
-    v
+/// The sections of the page, in order of the pills.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Section {
+    Look,
+    Playback,
+    Downloads,
+    Privacy,
+    Shortcuts,
+    More,
 }
 
-#[derive(Clone, PartialEq)]
+const SECTIONS: [(Section, &str); 6] = [
+    (Section::Look, "Look"),
+    (Section::Playback, "Playback"),
+    (Section::Downloads, "Downloads"),
+    (Section::Privacy, "Privacy"),
+    (Section::Shortcuts, "Shortcuts"),
+    (Section::More, "More"),
+];
+
+impl Section {
+    /// The panes whose rows the section shows, in order.
+    fn panes(self) -> &'static [Pane] {
+        match self {
+            Section::Look => &[Pane::Appearance],
+            Section::Playback => &[Pane::Playback],
+            Section::Downloads => &[Pane::Downloads],
+            Section::Privacy => &[Pane::Privacy],
+            Section::Shortcuts => &[Pane::Shortcuts],
+            Section::More => &[Pane::General, Pane::Addons, Pane::Advanced],
+        }
+    }
+
+    fn of(p: Pane) -> Section {
+        match p {
+            Pane::Appearance => Section::Look,
+            Pane::Playback => Section::Playback,
+            Pane::Downloads => Section::Downloads,
+            Pane::Privacy => Section::Privacy,
+            Pane::Shortcuts => Section::Shortcuts,
+            Pane::General | Pane::Addons | Pane::Advanced => Section::More,
+        }
+    }
+}
+
 enum View {
-    Pane(Pane),
+    Section(Section),
     Search(String),
 }
-
-/// Rows a pane shows before "Show more" (plan §21).
-const VISIBLE_ROWS: usize = 7;
 
 /// Write one setting from a control: a layout preset also sets its group, and the network
 /// policy follows. False if the value was refused.
@@ -76,17 +108,19 @@ pub struct Ivars {
     capturing: Cell<Option<usize>>,
     key_monitor: RefCell<Option<Retained<AnyObject>>>,
     key_message: RefCell<String>,
-    expanded: Cell<bool>,
-    window: OnceCell<Retained<NSWindow>>,
+    host: OnceCell<Retained<FlipView>>,
+    /// The section shown before a search, for when the search is cleared.
+    last: Cell<Section>,
+    heading: OnceCell<Retained<NSTextField>>,
+    pills: RefCell<Vec<Retained<NSButton>>>,
+    bar: OnceCell<crate::ui::searchbar::SearchBar>,
     view: RefCell<View>,
     flash: RefCell<Option<&'static str>>,
-    field: OnceCell<Retained<NSSearchField>>,
+    field: OnceCell<Retained<NSTextField>>,
     scroll: OnceCell<Retained<NSScrollView>>,
-    nav: RefCell<Vec<Retained<NSButton>>>,
     rows: RefCell<HashMap<&'static str, Retained<FlipView>>>,
     labels: RefCell<HashMap<&'static str, Retained<NSTextField>>>,
     matches: RefCell<Vec<&'static SettingSpec>>,
-    closing: Cell<bool>,
 }
 
 define_class!(
@@ -97,35 +131,6 @@ define_class!(
     pub struct Controller;
 
     unsafe impl NSObjectProtocol for Controller {}
-
-    unsafe impl NSWindowDelegate for Controller {
-        #[unsafe(method(windowWillClose:))]
-        fn will_close(&self, _n: &NSNotification) {
-            guard(|| {
-                self.ivars().closing.set(true);
-                self.stop_capture();
-                if let Some(w) = self.ivars().window.get() {
-                    w.setDelegate(None);
-                }
-                // Freed on the next turn of the run loop, not inside its own callback.
-                dispatch2::DispatchQueue::main().exec_async(|| {
-                    guard(|| {
-                        CURRENT.with(|c| {
-                            let mut c = c.borrow_mut();
-                            if c.as_ref().is_some_and(|x| x.ivars().closing.get()) {
-                                *c = None;
-                            }
-                        })
-                    })
-                });
-            })
-        }
-
-        #[unsafe(method(windowDidResize:))]
-        fn did_resize(&self, _n: &NSNotification) {
-            guard(|| self.render())
-        }
-    }
 
     unsafe impl NSTextFieldDelegate for Controller {}
 
@@ -151,14 +156,19 @@ define_class!(
             guard(|| {
                 let q = self.ivars().field.get().map(|f| f.stringValue().to_string());
                 let q = q.unwrap_or_default();
-                *self.ivars().view.borrow_mut() = if q.trim().is_empty() {
-                    View::Pane(Pane::General)
+                let empty = q.trim().is_empty();
+                if let Some(b) = self.ivars().bar.get() {
+                    b.set_clear_visible(!empty);
+                }
+                let back = match &*self.ivars().view.borrow() {
+                    View::Section(s) => *s,
+                    View::Search(_) => self.ivars().last.get(),
+                };
+                *self.ivars().view.borrow_mut() = if empty {
+                    View::Section(back)
                 } else {
                     View::Search(q)
                 };
-                if let Some(w) = self.ivars().window.get() {
-                    w.setTitle(ns_string!("Settings"));
-                }
                 self.restyle_nav();
                 self.render();
             })
@@ -166,13 +176,22 @@ define_class!(
     }
 
     impl Controller {
-        #[unsafe(method(paneClicked:))]
-        fn pane_clicked(&self, sender: Option<&NSButton>) {
+        #[unsafe(method(sectionClicked:))]
+        fn section_clicked(&self, sender: Option<&NSButton>) {
             guard(|| {
-                let Some(p) = sender.and_then(|b| Pane::ALL.get(b.tag() as usize)) else {
+                let Some((s, _)) = sender.and_then(|b| SECTIONS.get(b.tag() as usize)) else {
                     return;
                 };
-                self.open(*p, None);
+                self.clear_search();
+                self.open_section(*s, None);
+            })
+        }
+
+        #[unsafe(method(searchClear:))]
+        fn search_clear(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                self.clear_search();
+                self.render();
             })
         }
 
@@ -234,14 +253,6 @@ define_class!(
             })
         }
 
-        #[unsafe(method(showMore:))]
-        fn show_more(&self, _s: Option<&AnyObject>) {
-            guard(|| {
-                self.ivars().expanded.set(true);
-                self.render();
-            })
-        }
-
         #[unsafe(method(refreshCache:))]
         fn refresh_cache(&self, _s: Option<&AnyObject>) {
             guard(|| self.render())
@@ -263,63 +274,100 @@ define_class!(
 
 thread_local! {
     static CURRENT: RefCell<Option<Retained<Controller>>> = const { RefCell::new(None) };
+    static PENDING: Cell<Option<(Option<Pane>, Option<&'static str>)>> = const { Cell::new(None) };
 }
 
-/// Open the window (or bring it forward), on `pane` and flashing `row` when given.
-/// Recolour the open Settings window in place after a theme, light or dark, accent or
-/// text size change (`old` and `old_scale` are the values before it).
-pub(crate) fn restyle(mtm: MainThreadMarker, old: crate::theme::Palette, old_scale: f64) {
+/// Recolour the open Settings page in place after a theme, light or dark, accent or
+/// text size change. (The page is a subview of the main window, which restyles it too;
+/// this is for what a colour map cannot reach.)
+pub(crate) fn restyle(_mtm: MainThreadMarker, _old: crate::theme::Palette, _old_scale: f64) {
     CURRENT.with(|c| {
         let Some(c) = c.borrow().clone() else { return };
-        let Some(w) = c.ivars().window.get() else {
-            return;
-        };
-        w.setBackgroundColor(Some(&color(pal().bg)));
-        if let Some(v) = w.contentView() {
-            crate::ui::restyle::restyle(mtm, &[&v], old, old_scale);
-        }
         c.restyle_nav();
         crate::gallery::refresh_all();
     });
 }
 
-pub fn show(mtm: MainThreadMarker, pane: Option<Pane>, row: Option<&'static str>) {
-    let ctl = CURRENT.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.as_ref().is_some_and(|x| x.ivars().closing.get()) {
-            *c = None;
-        }
-        c.get_or_insert_with(|| Controller::new(mtm)).clone()
-    });
-    if let Some(p) = pane {
-        ctl.open(p, row);
-    }
-    if let Some(w) = ctl.ivars().window.get() {
-        if std::env::var_os("MICA_TEST_WINDOW").is_some() {
-            w.orderBack(None);
+/// Open Settings in the main window, on `pane` and flashing `row` when given.
+pub fn show(_mtm: MainThreadMarker, pane: Option<Pane>, row: Option<&'static str>) {
+    PENDING.with(|p| p.set(Some((pane, row))));
+    crate::with_app(|d| {
+        if *d.ivars().route.borrow() == crate::ui::Route::Settings {
+            enter(d);
         } else {
-            w.makeKeyAndOrderFront(None);
+            d.navigate(crate::ui::Route::Settings);
         }
+    });
+}
+
+/// The page opens (called by the router): built fresh, so nothing is kept from the last time.
+pub(crate) fn enter(d: &crate::ui::Delegate) {
+    let mtm = d.mtm();
+    let root = d.views().root.clone();
+    let ctl = CURRENT.with(|c| {
+        c.borrow_mut()
+            .get_or_insert_with(|| Controller::new(mtm))
+            .clone()
+    });
+    let fresh = ctl
+        .ivars()
+        .host
+        .get()
+        .is_some_and(|h| unsafe { h.superview() }.is_none());
+    if let (Some(h), true) = (ctl.ivars().host.get(), fresh) {
+        root.addSubview(h);
+    }
+    d.relayout();
+    let (pane, row) = PENDING.with(Cell::take).unwrap_or((None, None));
+    match pane {
+        Some(p) => ctl.open(p, row),
+        None if fresh => ctl.open_section(Section::Look, None),
+        None => {}
     }
 }
 
-/// Opens at a pane and search from `MICA_TEST_SETTINGS=pane` for hidden screenshot runs.
+/// The page is left: its views, tile pictures and key monitor go.
+pub(crate) fn leave() {
+    let Some(c) = CURRENT.with(|c| c.borrow_mut().take()) else {
+        return;
+    };
+    c.stop_capture();
+    if let Some(h) = c.ivars().host.get() {
+        h.removeFromSuperview();
+    }
+}
+
+/// Place the page in the main window's content area (called by `relayout`).
+pub(crate) fn layout(x: f64, w: f64, h: f64) {
+    let Some(c) = CURRENT.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    c.layout(x, w, h);
+}
+
+/// Opens at a section or search from `MICA_TEST_SETTINGS=section` for hidden screenshot runs.
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 pub fn test_open(mtm: MainThreadMarker) {
     let Ok(v) = std::env::var("MICA_TEST_SETTINGS") else {
         return;
     };
-    let pane = Pane::ALL
-        .into_iter()
-        .find(|p| p.title().eq_ignore_ascii_case(&v));
-    show(mtm, pane.or(Some(Pane::General)), None);
-    if let Some(w) = CURRENT
-        .with(|c| c.borrow().clone())
-        .and_then(|c| c.ivars().window.get().cloned())
+    let section = SECTIONS
+        .iter()
+        .find(|(_, t)| t.eq_ignore_ascii_case(&v))
+        .map(|(s, _)| *s);
+    let pane = section.and_then(|s| s.panes().first().copied());
+    show(mtm, pane.or(Some(Pane::Appearance)), None);
+    // `MICA_TEST_SETTINGS_LEAVE=seconds`: go back to Home after that long (memory checks).
+    if let Some(n) = std::env::var("MICA_TEST_SETTINGS_LEAVE")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
     {
-        println!("MICA_SETTINGS_WINDOW_ID={}", w.windowNumber());
+        crate::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(n)).await;
+            crate::on_main(|d| d.navigate(crate::ui::Route::Home));
+        });
     }
-    if pane.is_none()
+    if section.is_none()
         && let Some(c) = CURRENT.with(|c| c.borrow().clone())
     {
         if let Some(f) = c.ivars().field.get() {
@@ -398,17 +446,18 @@ pub(crate) fn pretty_keys(k: &str) -> String {
 impl Controller {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
-            window: OnceCell::new(),
-            view: RefCell::new(View::Pane(Pane::General)),
+            host: OnceCell::new(),
+            last: Cell::new(Section::Look),
+            heading: OnceCell::new(),
+            pills: RefCell::new(Vec::new()),
+            bar: OnceCell::new(),
+            view: RefCell::new(View::Section(Section::Look)),
             flash: RefCell::new(None),
             field: OnceCell::new(),
             scroll: OnceCell::new(),
-            nav: RefCell::new(Vec::new()),
             rows: RefCell::new(HashMap::new()),
             labels: RefCell::new(HashMap::new()),
             matches: RefCell::new(Vec::new()),
-            closing: Cell::new(false),
-            expanded: Cell::new(false),
             capturing: Cell::new(None),
             key_monitor: RefCell::new(None),
             key_message: RefCell::new(String::new()),
@@ -418,139 +467,119 @@ impl Controller {
         this
     }
 
+    /// The page: the glass search bar, the heading, one line of pills and the scrolling
+    /// panels. Nothing here is a window; it lives in the main window's content area.
     fn build(&self, mtm: MainThreadMarker) {
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                rect(0.0, 0.0, 900.0, 660.0),
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            )
-        };
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.setTitle(ns_string!("Settings"));
-        crate::hover::attach(mtm, &window);
-        window.setContentMinSize(NSSize::new(720.0, 520.0));
-        window.setDelegate(Some(ProtocolObject::from_ref(self)));
-        window.setContentView(Some(&*self.chrome(mtm)));
-        if !window.setFrameAutosaveName(ns_string!("MicaSettings")) {
-            window.center();
-        }
-        if std::env::var_os("MICA_TEST_WINDOW").is_some() {
-            window.setLevel(-2147483623 - 1);
-            println!("MICA_SETTINGS_WINDOW_ID={}", window.windowNumber());
-        }
-        let _ = self.ivars().window.set(window);
-        self.restyle_nav();
-        self.render();
-    }
-
-    /// The sidebar with its search field and the scrolling content area.
-    fn chrome(&self, mtm: MainThreadMarker) -> Retained<NSView> {
         let p = pal();
-        let root = flip(mtm, Some(p.bg), 0.0);
-        root.setFrame(rect(0.0, 0.0, 900.0, 660.0));
-        let nav = flip(mtm, Some(p.soft), 0.0);
-        nav.setFrame(rect(0.0, 0.0, NAV_W, 660.0));
-        nav.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
-        let field = NSSearchField::new(mtm);
-        field.setFrame(rect(12.0, 12.0, NAV_W - 24.0, 28.0));
-        field.setPlaceholderString(Some(ns_string!("Search settings")));
-        field.setAccessibilityLabel(Some(ns_string!("Search settings")));
-        unsafe { field.setDelegate(Some(ProtocolObject::from_ref(self))) };
-        nav.addSubview(&field);
-        let mut buttons = Vec::new();
-        for (i, pane) in Pane::ALL.into_iter().enumerate() {
-            let b = crate::ui::text_button(mtm, "", Some(self.as_ref()), sel!(paneClicked:));
-            b.setFrame(rect(8.0, 52.0 + i as f64 * 38.0, NAV_W - 16.0, 34.0));
+        let host = flip(mtm, None, 0.0);
+        let me: Option<&AnyObject> = Some(self.as_ref());
+        let bar = crate::ui::searchbar::build(mtm, me, None, "Search settings");
+        // SAFETY: the controller outlives the field (both are freed together).
+        unsafe { bar.field.setDelegate(Some(ProtocolObject::from_ref(self))) };
+        host.addSubview(&bar.root);
+        let heading = label(mtm, "Settings", 34.0, true, p.ink);
+        heading.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+        host.addSubview(&heading);
+        let mut pills = Vec::new();
+        for (i, (_, title)) in SECTIONS.iter().enumerate() {
+            let b = crate::ui::text_button(mtm, title, me, sel!(sectionClicked:));
             b.setTag(i as isize);
             b.setWantsLayer(true);
             if let Some(l) = b.layer() {
-                l.setCornerRadius(10.0);
+                l.setCornerRadius(17.0);
             }
-            let tile = tokens::TILES.get(i).copied();
-            let t = flip(mtm, tile.map(|t| t.fill), 6.0);
-            t.setFrame(rect(8.0, 5.0, 24.0, 24.0));
-            let glyph = tile.map_or(0xFFFFFF, |t| t.glyph);
-            let ic = icons::view(mtm, pane_icon(pane), 16.0, &color(glyph).CGColor());
-            ic.setFrameOrigin(NSPoint::new(4.0, 4.0));
-            t.addSubview(&ic);
-            b.addSubview(&t);
-            let l = label(mtm, pane.title(), 14.0, false, p.ink);
-            l.setFrame(rect(40.0, 5.0, NAV_W - 70.0, 24.0));
-            b.addSubview(&l);
-            if spec::in_pane(pane).any(|s| s.is_key) {
-                b.addSubview(&key_mark(mtm, NAV_W - 40.0, 9.0, p.acc));
-            }
-            b.setAccessibilityLabel(Some(&NSString::from_str(pane.title())));
+            b.setAccessibilityLabel(Some(&NSString::from_str(title)));
             b.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
-            nav.addSubview(&b);
-            buttons.push(b);
+            host.addSubview(&b);
+            pills.push(b);
         }
-        *self.ivars().nav.borrow_mut() = buttons;
-        root.addSubview(&nav);
-
+        *self.ivars().pills.borrow_mut() = pills;
         let scroll = NSScrollView::new(mtm);
-        scroll.setFrame(rect(NAV_W, 0.0, 680.0, 660.0));
-        scroll.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
+        scroll.contentView().setDrawsBackground(false);
+        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
         scroll.setAccessibilityLabel(Some(ns_string!("Settings")));
-        root.addSubview(&scroll);
-        let _ = self.ivars().field.set(field);
+        host.addSubview(&scroll);
+        let _ = self.ivars().field.set(bar.field.clone());
+        let _ = self.ivars().bar.set(bar);
+        let _ = self.ivars().heading.set(heading);
         let _ = self.ivars().scroll.set(scroll);
-        Retained::into_super(root)
+        let _ = self.ivars().host.set(host);
+        self.restyle_nav();
     }
 
-    /// Selected pane filled with the accent, as DESIGN.md says.
+    fn layout(&self, x: f64, w: f64, h: f64) {
+        let (Some(host), Some(bar), Some(head), Some(scroll)) = (
+            self.ivars().host.get(),
+            self.ivars().bar.get(),
+            self.ivars().heading.get(),
+            self.ivars().scroll.get(),
+        ) else {
+            return;
+        };
+        let old = scroll.frame().size.width;
+        host.setFrame(rect(x, 0.0, w, h));
+        bar.place(0.0, w);
+        head.setFrame(rect(PAD, HEAD_Y, w - 2.0 * PAD, 44.0));
+        let mut px = PAD;
+        for b in self.ivars().pills.borrow().iter() {
+            let bw = b.attributedTitle().size().width.ceil() + 34.0;
+            b.setFrame(rect(px, PILL_Y, bw, 34.0));
+            px += bw + 8.0;
+        }
+        scroll.setFrame(rect(0.0, BODY_Y, w, (h - BODY_Y).max(100.0)));
+        if (old - w).abs() > 0.5 {
+            self.render();
+        }
+    }
+
+    /// The selected pill is filled with the text colour; the others are a faint wash.
     fn restyle_nav(&self) {
         let p = pal();
         let sel = match &*self.ivars().view.borrow() {
-            View::Pane(p) => Pane::ALL.iter().position(|x| x == p),
+            View::Section(s) => SECTIONS.iter().position(|(x, _)| x == s),
             View::Search(_) => None,
         };
-        for (i, b) in self.ivars().nav.borrow().iter().enumerate() {
+        for (i, b) in self.ivars().pills.borrow().iter().enumerate() {
             let on = Some(i) == sel;
             if let Some(l) = b.layer() {
-                l.setBackgroundColor(on.then(|| color(p.acc).CGColor()).as_deref());
+                l.setBackgroundColor(Some(
+                    &if on {
+                        color(p.ink)
+                    } else {
+                        color_a(p.ink, 0.10)
+                    }
+                    .CGColor(),
+                ));
             }
-            if let Some(t) = b
-                .subviews()
-                .iter()
-                .find_map(|v| v.downcast::<NSTextField>().ok())
-            {
-                t.setTextColor(Some(&color(if on { p.on_acc } else { p.ink })));
-            }
-            if let Some(m) = b
-                .subviews()
-                .iter()
-                .find_map(|v| v.downcast::<NSImageView>().ok())
-            {
-                m.setContentTintColor(Some(&color(if on { p.on_acc } else { p.acc })));
-            }
+            b.setAttributedTitle(&crate::ui::attributed(
+                SECTIONS[i].1,
+                14.0,
+                on,
+                if on { p.bg } else { p.ink },
+            ));
+            // SAFETY: a plain string value.
+            unsafe {
+                b.setAccessibilityValue(Some(&NSString::from_str(if on { "selected" } else { "" })))
+            };
         }
     }
 
-    fn open(&self, pane: Pane, row: Option<&'static str>) {
-        *self.ivars().view.borrow_mut() = View::Pane(pane);
-        // A row past the seventh opens the pane already expanded, so it can be found.
-        let past = row.is_some_and(|id| {
-            spec::in_pane(pane)
-                .position(|s| s.id == id)
-                .is_some_and(|i| i >= VISIBLE_ROWS)
-        });
-        self.ivars().expanded.set(past);
-        if let Some(f) = self.ivars().field.get() {
-            f.setStringValue(ns_string!(""));
+    fn clear_search(&self) {
+        if let Some(b) = self.ivars().bar.get() {
+            b.field.setStringValue(ns_string!(""));
+            b.set_clear_visible(false);
         }
+        if let View::Search(_) = &*self.ivars().view.borrow() {
+            let back = self.ivars().last.get();
+            *self.ivars().view.borrow_mut() = View::Section(back);
+        }
+    }
+
+    fn open_section(&self, s: Section, row: Option<&'static str>) {
+        *self.ivars().view.borrow_mut() = View::Section(s);
+        self.ivars().last.set(s);
         *self.ivars().flash.borrow_mut() = row;
         self.restyle_nav();
         self.render();
@@ -571,74 +600,37 @@ impl Controller {
                 unsafe { self.performSelector_withObject_afterDelay(sel!(endFlash:), None, 0.8) };
             }
         }
-        if let Some(w) = self.ivars().window.get() {
-            w.setTitle(&NSString::from_str(pane.title()));
-        }
     }
 
-    /// Rebuild the content area for the current view at the current width.
+    fn open(&self, pane: Pane, row: Option<&'static str>) {
+        self.clear_search();
+        self.open_section(Section::of(pane), row);
+    }
+
+    /// Rebuild the content under the pills at the current width, fading it in.
     fn render(&self) {
-        let (Some(scroll), Some(window)) = (self.ivars().scroll.get(), self.ivars().window.get())
-        else {
+        let Some(scroll) = self.ivars().scroll.get() else {
             return;
         };
         let mtm = self.mtm();
         let p = pal();
         let w = scroll.frame().size.width;
-        let cw = (w - 48.0).clamp(300.0, 720.0);
-        let x0 = ((w - cw) / 2.0).max(24.0);
+        if w < 10.0 {
+            return;
+        }
+        let cw = (w - 2.0 * PAD).clamp(300.0, 1280.0);
+        let x0 = PAD;
         self.ivars().rows.borrow_mut().clear();
         self.ivars().labels.borrow_mut().clear();
         let doc = flip(mtm, None, 0.0);
-        let mut y = 24.0;
-        let view = self.ivars().view.borrow().clone();
+        let mut y = 4.0;
+        let view = match &*self.ivars().view.borrow() {
+            View::Section(s) => View::Section(*s),
+            View::Search(q) => View::Search(q.clone()),
+        };
         match view {
-            View::Pane(pane) => {
-                let t = label(mtm, pane.title(), 20.0, true, p.ink);
-                t.setFrame(rect(x0, y, cw, 32.0));
-                t.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
-                doc.addSubview(&t);
-                y += 44.0;
-                if pane == Pane::Shortcuts {
-                    y = self.shortcuts(mtm, &doc, x0, y, cw);
-                } else {
-                    if pane == Pane::Appearance {
-                        let (card, h) = look_card::Card::build(mtm, cw);
-                        card.setFrame(rect(x0, y, cw, h));
-                        doc.addSubview(&card);
-                        y += h + 28.0;
-                        let g = crate::gallery::build(mtm, cw, 420.0);
-                        g.setFrame(rect(x0, y, cw, 420.0));
-                        doc.addSubview(&g);
-                        self.ivars().rows.borrow_mut().insert("themes", g);
-                        y += 444.0;
-                    }
-                    let all: Vec<_> = spec::in_pane(pane)
-                        .filter(|s| s.control != Control::Themes)
-                        .collect();
-                    let hidden = if self.ivars().expanded.get() {
-                        0
-                    } else {
-                        all.len().saturating_sub(VISIBLE_ROWS)
-                    };
-                    let rows = &all[..all.len() - hidden];
-                    y = self.card(mtm, &doc, rows, x0, y, cw);
-                    if hidden > 0 {
-                        let more = pill_button(
-                            mtm,
-                            &format!("Show more ({hidden})"),
-                            Some(self.as_ref()),
-                            sel!(showMore:),
-                            false,
-                        );
-                        more.setFrame(rect(x0, y - 8.0, 180.0, 34.0));
-                        more.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                            "Show {hidden} more settings"
-                        ))));
-                        doc.addSubview(&more);
-                        y += 48.0;
-                    }
-                }
+            View::Section(sec) => {
+                y = self.section(mtm, &doc, sec, x0, y, cw);
             }
             View::Search(q) => {
                 let found = spec::search(&q);
@@ -665,7 +657,8 @@ impl Controller {
                         doc.addSubview(&h);
                         y += 22.0;
                     }
-                    let b = flip(mtm, Some(p.soft), 12.0);
+                    let b = flip(mtm, None, 0.0);
+                    crate::ui::searchbar::glass_layer(&b, 18.0);
                     b.setFrame(rect(x0, y, cw, 56.0));
                     let t = label(mtm, s.title, 14.0, true, p.ink);
                     t.setFrame(rect(16.0, 10.0, cw - 32.0, 18.0));
@@ -692,10 +685,79 @@ impl Controller {
             0.0,
             0.0,
             w,
-            (y + 24.0).max(scroll.frame().size.height),
+            (y + 40.0).max(scroll.frame().size.height),
         ));
+        doc.setWantsLayer(true);
         scroll.setDocumentView(Some(&doc));
-        window.setBackgroundColor(Some(&color(p.bg)));
+        if let (Some(l), false) = (doc.layer(), crate::launch::reduce_motion_enabled()) {
+            crate::ui::motion::animate(&l, "opacity", 0.0, 1.0, crate::ui::motion::CHANGE_SECS);
+        }
+    }
+
+    /// The panels of one section: Look has its own card, Shortcuts its list, the rest
+    /// are the panes' rows in glass panels, in two columns where there is room.
+    fn section(
+        &self,
+        mtm: MainThreadMarker,
+        doc: &FlipView,
+        sec: Section,
+        x0: f64,
+        mut y: f64,
+        cw: f64,
+    ) -> f64 {
+        if sec == Section::Shortcuts {
+            return self.shortcuts(mtm, doc, x0, y + 10.0, cw);
+        }
+        if sec == Section::Look {
+            let (card, h) = look_card::Card::build(mtm, cw);
+            card.setFrame(rect(x0, y, cw, h));
+            doc.addSubview(&card);
+            y += h + 28.0;
+            let t = label(mtm, "Themes", 16.0, true, pal().ink);
+            t.setFrame(rect(x0, y, cw, 24.0));
+            doc.addSubview(&t);
+            y += 34.0;
+            let g = crate::gallery::build(mtm, cw, 420.0);
+            g.setFrame(rect(x0, y, cw, 420.0));
+            doc.addSubview(&g);
+            self.ivars().rows.borrow_mut().insert("themes", g);
+            y += 444.0;
+        }
+        let cols = if cw >= 960.0 { 2 } else { 1 };
+        let colw = (cw - COL_GAP * (cols as f64 - 1.0)) / cols as f64;
+        let mut ys = vec![y; cols];
+        for pane in sec.panes() {
+            // The shortest column takes the next panel.
+            let c = (0..cols)
+                .min_by(|a, b| ys[*a].total_cmp(&ys[*b]))
+                .unwrap_or(0);
+            let x = x0 + c as f64 * (colw + COL_GAP);
+            ys[c] += self.pane_panel(mtm, doc, *pane, x, ys[c], colw);
+        }
+        ys.into_iter().fold(y, f64::max)
+    }
+
+    /// A pane's heading and its glass panel of rows; returns the height used.
+    fn pane_panel(
+        &self,
+        mtm: MainThreadMarker,
+        doc: &FlipView,
+        pane: Pane,
+        x: f64,
+        y: f64,
+        w: f64,
+    ) -> f64 {
+        let p = pal();
+        let ic = icons::view(mtm, pane_icon(pane), 18.0, &color(p.ink).CGColor());
+        ic.setFrameOrigin(NSPoint::new(x + 2.0, y + 4.0));
+        doc.addSubview(&ic);
+        let t = label(mtm, pane.title(), 16.0, true, p.ink);
+        t.setFrame(rect(x + 30.0, y, w - 30.0, 24.0));
+        doc.addSubview(&t);
+        let rows: Vec<_> = spec::in_pane(pane)
+            .filter(|s| s.control != Control::Themes)
+            .collect();
+        self.card(mtm, doc, &rows, x, y + 34.0, w) - y
     }
 
     /// One grouped card of setting rows; returns the next y.
@@ -709,7 +771,8 @@ impl Controller {
         w: f64,
     ) -> f64 {
         let p = pal();
-        let card = flip(mtm, Some(p.soft), 12.0);
+        let card = flip(mtm, None, 0.0);
+        crate::ui::searchbar::glass_layer(&card, 22.0);
         card.setFrame(rect(x, y, w, rows.len() as f64 * ROW_H));
         for (i, s) in rows.iter().enumerate() {
             let r = flip(mtm, None, 0.0);
@@ -738,15 +801,8 @@ impl Controller {
         };
         let text_w = w - ctl_w - 48.0;
         let t = label(mtm, s.title, 14.0, true, p.ink);
-        let tx = if s.is_key { 38.0 } else { 16.0 };
+        let tx = 16.0;
         t.setFrame(rect(tx, 8.0, text_w - (tx - 16.0), 24.0));
-        if s.is_key {
-            let m = key_mark(mtm, 16.0, 12.0, p.acc);
-            if later {
-                m.setAlphaValue(0.6);
-            }
-            r.addSubview(&m);
-        }
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
             None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),
@@ -848,7 +904,8 @@ impl Controller {
         all.setFrame(rect(x + w - 110.0, y - 8.0, 110.0, 32.0));
         doc.addSubview(&all);
         let y = y + 36.0;
-        let card = flip(mtm, Some(p.soft), 12.0);
+        let card = flip(mtm, None, 0.0);
+        crate::ui::searchbar::glass_layer(&card, 22.0);
         card.setFrame(rect(x, y, w, COMMANDS.len() as f64 * ROW));
         for (i, c) in COMMANDS.iter().enumerate() {
             let top = i as f64 * ROW;

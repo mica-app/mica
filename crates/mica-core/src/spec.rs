@@ -1677,6 +1677,7 @@ mod tests {
         "look_colour",
         "look_strength",
         "picture_text",
+        "lock_in",
     ];
 
     #[test]

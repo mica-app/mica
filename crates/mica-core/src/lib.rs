@@ -6,6 +6,7 @@ pub mod categories;
 pub mod commands;
 pub mod filter;
 pub mod http;
+pub mod lock;
 pub mod look;
 pub mod privacy;
 pub mod runtime;

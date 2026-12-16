@@ -181,9 +181,7 @@ impl Delegate {
         match DESTS[i].0 {
             "Home" => self.navigate(Route::Home),
             "Search" => crate::palette::toggle(self.mtm()),
-            "Settings" => {
-                crate::settings::show(self.mtm(), Some(mica_core::spec::Pane::General), None)
-            }
+            "Settings" => crate::settings::show(self.mtm(), None, None),
             "Library" => self.go_named(self.library_tab()),
             name => self.go_named(name),
         }
