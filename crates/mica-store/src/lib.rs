@@ -692,11 +692,15 @@ mod tests {
         let t = TempDb::new("full");
         let s = Store::open(&t.path()).unwrap();
         let (hold_tx, hold_rx) = mpsc::channel::<()>();
-        // Park the writer so detached writes pile up.
+        let (parked_tx, parked_rx) = mpsc::channel::<()>();
+        // Park the writer so detached writes pile up. It must be running first: a job that
+        // starts takes the count of dropped writes with it.
         s.write_detached("park", move |_| {
+            let _ = parked_tx.send(());
             let _ = hold_rx.recv();
             Ok(())
         });
+        parked_rx.recv().unwrap();
         for _ in 0..(WRITE_QUEUE + 10) {
             s.write_detached("filler", |_| Ok(()));
         }
