@@ -148,6 +148,49 @@ pub struct Player {
     probe: Retained<objc2_av_foundation::AVPlayerItemVideoOutput>,
 }
 
+/// Volume, mute and speed the person chose: they carry over to the next video and a new
+/// player (quality change). Volume and mute are also kept across restarts.
+#[derive(Clone, Copy)]
+struct Prefs {
+    volume: f32,
+    muted: bool,
+    speed: f32,
+}
+
+thread_local!(static PREFS: Cell<Option<Prefs>> = const { Cell::new(None) });
+
+fn prefs() -> Prefs {
+    PREFS.with(|p| {
+        p.get().unwrap_or_else(|| {
+            let rows = crate::state::read_now(|s| s.setting_rows()).unwrap_or_default();
+            let get = |k: &str| rows.iter().find(|r| r.0 == k).map(|r| r.1.as_str());
+            let loaded = Prefs {
+                volume: get("player_volume")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .map_or(1.0, |v| v.clamp(0.0, 1.0)),
+                muted: get("player_muted") == Some("true"),
+                speed: 1.0,
+            };
+            p.set(Some(loaded));
+            loaded
+        })
+    })
+}
+
+fn remember(
+    change: impl FnOnce(&mut Prefs),
+    key: &'static str,
+    json: impl FnOnce(&Prefs) -> String,
+) {
+    let mut now = prefs();
+    change(&mut now);
+    PREFS.with(|p| p.set(Some(now)));
+    if !key.is_empty() && crate::state::may_remember() {
+        let value = json(&now);
+        crate::state::write(move |s| s.put_setting(key, &value));
+    }
+}
+
 impl Player {
     /// Start playing `master` (already prepared) from `start` seconds.
     pub fn new(mtm: MainThreadMarker, master: String, start: f64, max_lines: u32) -> Player {
@@ -169,6 +212,10 @@ impl Player {
             item.setPreferredMaximumResolution(CGSize::new(lines * 16.0 / 9.0, lines));
             let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
             player.setAllowsExternalPlayback(true);
+            let kept = prefs();
+            player.setVolume(kept.volume);
+            player.setMuted(kept.muted);
+            player.setDefaultRate(kept.speed);
             // Test windows are always silent (owner, 2026-12-09).
             if std::env::var_os("MICA_TEST_WINDOW").is_some()
                 || std::env::var_os("MICA_TEST_MUTE").is_some()
@@ -402,10 +449,12 @@ impl Player {
     pub fn set_muted(&self, m: bool) {
         // SAFETY: plain call.
         unsafe { self.player.setMuted(m) };
+        remember(|p| p.muted = m, "player_muted", |p| p.muted.to_string());
     }
 
     /// Speed for now and for every later play; a paused video stays paused.
     pub fn set_speed(&self, r: f32) {
+        remember(|p| p.speed = r, "", |_| String::new());
         // SAFETY: plain calls.
         unsafe {
             self.player.setDefaultRate(r);
@@ -441,6 +490,11 @@ impl Player {
     pub fn set_volume(&self, v: f32) {
         // SAFETY: plain call.
         unsafe { self.player.setVolume(v.clamp(0.0, 1.0)) };
+        remember(
+            |p| p.volume = v.clamp(0.0, 1.0),
+            "player_volume",
+            |p| p.volume.to_string(),
+        );
     }
 
     /// Test builds: is the layer ready to display, and the width, height and mean of the

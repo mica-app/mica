@@ -1288,13 +1288,16 @@ fn set_quality(i: usize) {
     let Some(&(_, h)) = QUALITIES.get(i) else {
         return;
     };
-    let at = with(|s| {
+    let (at, was_paused) = with(|s| {
         s.height = h;
-        s.player.take().map(|p| p.position())
+        s.player.take().map(|p| (p.position(), !p.is_playing()))
     })
-    .flatten();
+    .flatten()
+    .unzip();
     if let Err(e) = launch(mtm, at) {
         show_error(mtm, &e);
+    } else if was_paused == Some(true) {
+        with(|s| s.player.as_ref().map(Player::pause));
     }
 }
 
