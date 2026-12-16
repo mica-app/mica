@@ -62,6 +62,12 @@ impl Section {
         }
     }
 
+    /// A section with nothing to show (all its rows wait for a feature) has no pill.
+    fn has_rows(self) -> bool {
+        matches!(self, Section::Look | Section::Shortcuts)
+            || self.panes().iter().any(|p| spec::in_pane(*p).any(shown))
+    }
+
     fn of(p: Pane) -> Section {
         match p {
             Pane::Appearance => Section::Look,
@@ -72,6 +78,17 @@ impl Section {
             Pane::General | Pane::Addons | Pane::Advanced => Section::More,
         }
     }
+}
+
+/// Rows that do something today. The others keep their stored value and their spec entry
+/// but are not shown, on the page or in search, until they work.
+fn shown(s: &SettingSpec) -> bool {
+    // The old sidebar and top bar are gone, and Home has rows instead of chips: their
+    // rows do nothing in the new frame (the stored values stay).
+    let gone = ["sidebar", "toolbar", "chips_bar", "narrow_sidebar"];
+    s.availability == Availability::Now
+        && s.control != Control::Themes
+        && !gone.iter().any(|g| s.id.starts_with(g))
 }
 
 enum View {
@@ -357,6 +374,22 @@ pub fn test_open(mtm: MainThreadMarker) {
         .map(|(s, _)| *s);
     let pane = section.and_then(|s| s.panes().first().copied());
     show(mtm, pane.or(Some(Pane::Appearance)), None);
+    // `MICA_TEST_SETTINGS_END=1`: scroll to the end of the section after 5 s.
+    if std::env::var_os("MICA_TEST_SETTINGS_END").is_some() {
+        crate::runtime().spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            crate::on_main(|_| {
+                if let Some(c) = CURRENT.with(|c| c.borrow().clone())
+                    && let Some(sc) = c.ivars().scroll.get()
+                    && let Some(doc) = sc.documentView()
+                {
+                    let y = (doc.frame().size.height - sc.frame().size.height).max(0.0);
+                    sc.contentView().scrollToPoint(NSPoint::new(0.0, y));
+                    sc.reflectScrolledClipView(&sc.contentView());
+                }
+            });
+        });
+    }
     // `MICA_TEST_SETTINGS_LEAVE=seconds`: go back to Home after that long (memory checks).
     if let Some(n) = std::env::var("MICA_TEST_SETTINGS_LEAVE")
         .ok()
@@ -523,7 +556,11 @@ impl Controller {
         bar.place(0.0, w);
         head.setFrame(rect(PAD, HEAD_Y, w - 2.0 * PAD, 44.0));
         let mut px = PAD;
-        for b in self.ivars().pills.borrow().iter() {
+        for (b, (sec, _)) in self.ivars().pills.borrow().iter().zip(SECTIONS) {
+            b.setHidden(!sec.has_rows());
+            if !sec.has_rows() {
+                continue;
+            }
             let bw = b.attributedTitle().size().width.ceil() + 34.0;
             b.setFrame(rect(px, PILL_Y, bw, 34.0));
             px += bw + 8.0;
@@ -633,7 +670,7 @@ impl Controller {
                 y = self.section(mtm, &doc, sec, x0, y, cw);
             }
             View::Search(q) => {
-                let found = spec::search(&q);
+                let found: Vec<_> = spec::search(&q).into_iter().filter(|s| shown(s)).collect();
                 *self.ivars().matches.borrow_mut() = found.clone();
                 if found.is_empty() {
                     let l = label(
@@ -647,38 +684,18 @@ impl Controller {
                     doc.addSubview(&l);
                     y += 40.0;
                 }
-                let mut last = None;
-                for (i, s) in found.iter().enumerate() {
-                    if last != Some(s.pane) {
-                        last = Some(s.pane);
-                        y += if i == 0 { 0.0 } else { 12.0 };
-                        let h = label(mtm, s.pane.title(), 12.0, true, p.mute);
-                        h.setFrame(rect(x0, y, cw, 16.0));
-                        doc.addSubview(&h);
-                        y += 22.0;
-                    }
-                    let b = flip(mtm, None, 0.0);
-                    crate::ui::searchbar::glass_layer(&b, 18.0);
-                    b.setFrame(rect(x0, y, cw, 56.0));
-                    let t = label(mtm, s.title, 14.0, true, p.ink);
-                    t.setFrame(rect(16.0, 10.0, cw - 32.0, 18.0));
-                    let d = label(mtm, s.description, 12.0, false, p.mute);
-                    d.setFrame(rect(16.0, 30.0, cw - 32.0, 16.0));
-                    b.addSubview(&t);
-                    b.addSubview(&d);
-                    let click =
-                        crate::ui::text_button(mtm, "", Some(self.as_ref()), sel!(matchClicked:));
-                    click.setFrame(rect(0.0, 0.0, cw, 56.0));
-                    click.setTag(i as isize);
-                    click.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                        "{}, {}",
-                        s.title,
-                        s.pane.title()
-                    ))));
-                    b.addSubview(&click);
-                    doc.addSubview(&b);
-                    y += 64.0;
+                // The real control of each result, in two columns where there is room.
+                let cols = if cw >= 960.0 { 2 } else { 1 };
+                let colw = (cw - COL_GAP * (cols as f64 - 1.0)) / cols as f64;
+                let mut ys = vec![y; cols];
+                for s in &found {
+                    let c = (0..cols)
+                        .min_by(|a, b| ys[*a].total_cmp(&ys[*b]))
+                        .unwrap_or(0);
+                    let x = x0 + c as f64 * (colw + COL_GAP);
+                    ys[c] = self.card(mtm, &doc, &[*s], x, ys[c], colw) - 12.0;
                 }
+                y = ys.into_iter().fold(y, f64::max);
             }
         }
         doc.setFrame(rect(
@@ -706,7 +723,7 @@ impl Controller {
         cw: f64,
     ) -> f64 {
         if sec == Section::Shortcuts {
-            return self.shortcuts(mtm, doc, x0, y + 10.0, cw);
+            return self.shortcuts(mtm, doc, x0, y + 6.0, cw);
         }
         if sec == Section::Look {
             let (card, h) = look_card::Card::build(mtm, cw);
@@ -725,6 +742,17 @@ impl Controller {
         }
         let cols = if cw >= 960.0 { 2 } else { 1 };
         let colw = (cw - COL_GAP * (cols as f64 - 1.0)) / cols as f64;
+        // One pane with plenty of rows fills both columns: its rows are split in two panels.
+        if let ([pane], 2) = (sec.panes(), cols) {
+            let rows: Vec<_> = spec::in_pane(*pane).filter(|s| shown(s)).collect();
+            if rows.len() >= 4 {
+                self.pane_heading(mtm, doc, *pane, x0, y);
+                let half = rows.len().div_ceil(2);
+                let a = self.card(mtm, doc, &rows[..half], x0, y + 34.0, colw);
+                let b = self.card(mtm, doc, &rows[half..], x0 + colw + COL_GAP, y + 34.0, colw);
+                return a.max(b);
+            }
+        }
         let mut ys = vec![y; cols];
         for pane in sec.panes() {
             // The shortest column takes the next panel.
@@ -737,6 +765,16 @@ impl Controller {
         ys.into_iter().fold(y, f64::max)
     }
 
+    fn pane_heading(&self, mtm: MainThreadMarker, doc: &FlipView, pane: Pane, x: f64, y: f64) {
+        let p = pal();
+        let ic = icons::view(mtm, pane_icon(pane), 18.0, &color(p.ink).CGColor());
+        ic.setFrameOrigin(NSPoint::new(x + 2.0, y + 4.0));
+        doc.addSubview(&ic);
+        let t = label(mtm, pane.title(), 16.0, true, p.ink);
+        t.setFrame(rect(x + 30.0, y, 300.0, 24.0));
+        doc.addSubview(&t);
+    }
+
     /// A pane's heading and its glass panel of rows; returns the height used.
     fn pane_panel(
         &self,
@@ -747,20 +785,13 @@ impl Controller {
         y: f64,
         w: f64,
     ) -> f64 {
-        let p = pal();
-        let ic = icons::view(mtm, pane_icon(pane), 18.0, &color(p.ink).CGColor());
-        ic.setFrameOrigin(NSPoint::new(x + 2.0, y + 4.0));
-        doc.addSubview(&ic);
-        let t = label(mtm, pane.title(), 16.0, true, p.ink);
-        t.setFrame(rect(x + 30.0, y, w - 30.0, 24.0));
-        doc.addSubview(&t);
-        let rows: Vec<_> = spec::in_pane(pane)
-            .filter(|s| s.control != Control::Themes)
-            .collect();
+        self.pane_heading(mtm, doc, pane, x, y);
+        let rows: Vec<_> = spec::in_pane(pane).filter(|s| shown(s)).collect();
         self.card(mtm, doc, &rows, x, y + 34.0, w) - y
     }
 
-    /// One grouped card of setting rows; returns the next y.
+    /// One glass panel of setting rows, with the same space above the first row as below
+    /// the last; returns the next y.
     fn card(
         &self,
         mtm: MainThreadMarker,
@@ -770,14 +801,15 @@ impl Controller {
         y: f64,
         w: f64,
     ) -> f64 {
+        const PAD_Y: f64 = 8.0;
         let p = pal();
         let card = flip(mtm, None, 0.0);
         crate::ui::searchbar::glass_layer(&card, 22.0);
-        card.setFrame(rect(x, y, w, rows.len() as f64 * ROW_H));
+        let mut yy = PAD_Y;
         for (i, s) in rows.iter().enumerate() {
             let r = flip(mtm, None, 0.0);
-            r.setFrame(rect(0.0, i as f64 * ROW_H, w, ROW_H));
-            self.row(mtm, &r, s, w);
+            let h = self.row(mtm, &r, s, w);
+            r.setFrame(rect(0.0, yy, w, h));
             if i > 0 {
                 let sep = flip(mtm, Some(p.line), 0.0);
                 sep.setFrame(rect(16.0, 0.0, w - 32.0, 1.0));
@@ -785,12 +817,16 @@ impl Controller {
             }
             card.addSubview(&r);
             self.ivars().rows.borrow_mut().insert(s.id, r);
+            yy += h;
         }
+        card.setFrame(rect(x, y, w, yy + PAD_Y));
         doc.addSubview(&card);
-        y + rows.len() as f64 * ROW_H + 24.0
+        y + yy + PAD_Y + 24.0
     }
 
-    fn row(&self, mtm: MainThreadMarker, r: &FlipView, s: &'static SettingSpec, w: f64) {
+    /// One setting: title, the full description (it wraps, nothing is cut) and its control,
+    /// centred. Returns the row's height.
+    fn row(&self, mtm: MainThreadMarker, r: &FlipView, s: &'static SettingSpec, w: f64) -> f64 {
         let p = pal();
         let later = s.availability != Availability::Now;
         let ctl_w = match s.control {
@@ -802,14 +838,17 @@ impl Controller {
         let text_w = w - ctl_w - 48.0;
         let t = label(mtm, s.title, 14.0, true, p.ink);
         let tx = 16.0;
-        t.setFrame(rect(tx, 8.0, text_w - (tx - 16.0), 24.0));
+        t.setFrame(rect(tx, 14.0, text_w - (tx - 16.0), 20.0));
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
             None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),
             None => s.description.to_owned(),
         };
-        let d = wrapping(mtm, &desc, 12.0, false, p.mute, 2);
-        d.setFrame(rect(16.0, 34.0, text_w, 28.0));
+        let d = wrapping(mtm, &desc, 12.0, false, p.mute, 0);
+        let dh = crate::ui::text_height(&d, text_w).ceil();
+        d.setFrame(rect(16.0, 38.0, text_w, dh));
+        let h = (52.0 + dh).max(ROW_H);
+        let cy = h / 2.0;
         r.addSubview(&t);
         r.addSubview(&d);
         let cx = w - 16.0 - ctl_w;
@@ -820,7 +859,7 @@ impl Controller {
         let ctl: Retained<NSControl> = match s.control {
             Control::Toggle => {
                 let sw = NSSwitch::new(mtm);
-                sw.setFrame(rect(cx + ctl_w - 38.0, 17.0, 38.0, 22.0));
+                sw.setFrame(rect(cx + ctl_w - 38.0, cy - 11.0, 38.0, 22.0));
                 sw.setState(if cur.and_then(|v| v.as_bool()) == Some(true) {
                     NSControlStateValueOn
                 } else {
@@ -833,7 +872,7 @@ impl Controller {
             Control::Choice(opts) => {
                 let pop = NSPopUpButton::initWithFrame_pullsDown(
                     NSPopUpButton::alloc(mtm),
-                    rect(cx, 15.0, ctl_w, 26.0),
+                    rect(cx, cy - 13.0, ctl_w, 26.0),
                     false,
                 );
                 let sel_val = cur
@@ -853,7 +892,7 @@ impl Controller {
             }
             Control::Stepper { min, max } => {
                 let st = NSStepper::new(mtm);
-                st.setFrame(rect(cx + ctl_w - 19.0, 15.0, 19.0, 28.0));
+                st.setFrame(rect(cx + ctl_w - 19.0, cy - 14.0, 19.0, 28.0));
                 st.setMinValue(min as f64);
                 st.setMaxValue(max as f64);
                 let n = cur.and_then(|v| v.as_u64()).unwrap_or(min as u64);
@@ -862,17 +901,17 @@ impl Controller {
                 unsafe { st.setAction(Some(sel!(controlChanged:))) };
                 let l = label(mtm, &n.to_string(), 14.0, false, p.ink);
                 l.setAlignment(NSTextAlignment::Right);
-                l.setFrame(rect(cx, 19.0, ctl_w - 28.0, 18.0));
+                l.setFrame(rect(cx, cy - 9.0, ctl_w - 28.0, 18.0));
                 r.addSubview(&l);
                 self.ivars().labels.borrow_mut().insert(s.id, l);
                 Retained::into_super(st)
             }
             Control::Button(title) => {
                 let b = pill_button(mtm, title, me, sel!(buttonClicked:), false);
-                b.setFrame(rect(cx, 13.0, ctl_w, 34.0));
+                b.setFrame(rect(cx, cy - 17.0, ctl_w, 34.0));
                 Retained::into_super(b)
             }
-            Control::Shortcuts | Control::Themes => return,
+            Control::Shortcuts | Control::Themes => return h,
         };
         ctl.setIdentifier(Some(&id));
         ctl.setAccessibilityLabel(Some(&NSString::from_str(s.title)));
@@ -882,6 +921,7 @@ impl Controller {
             ctl.setAlphaValue(0.6);
         }
         r.addSubview(&ctl);
+        h
     }
 
     /// Every command with its keys, a Change button and, when changed, Reset.
@@ -897,24 +937,31 @@ impl Controller {
         } else {
             msg
         };
-        let note = wrapping(mtm, &msg, 12.0, false, p.mute, 2);
-        note.setFrame(rect(x, y - 8.0, w - 130.0, 34.0));
+        let note = wrapping(mtm, &msg, 12.0, false, p.mute, 0);
+        let nh = crate::ui::text_height(&note, w - 130.0).ceil().max(16.0);
+        note.setFrame(rect(x, y + 8.0, w - 130.0, nh));
         doc.addSubview(&note);
         let all = pill_button(mtm, "Reset all", me, sel!(resetAllKeys:), false);
-        all.setFrame(rect(x + w - 110.0, y - 8.0, 110.0, 32.0));
+        all.setFrame(rect(x + w - 110.0, y, 110.0, 32.0));
         doc.addSubview(&all);
-        let y = y + 36.0;
+        let y = y + nh.max(32.0) + 20.0;
+        // Commands that do nothing yet are not listed (their keys stay stored).
+        let list: Vec<(usize, &mica_core::commands::Command)> = COMMANDS
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| crate::menus::is_implemented(c.id))
+            .collect();
         let card = flip(mtm, None, 0.0);
         crate::ui::searchbar::glass_layer(&card, 22.0);
-        card.setFrame(rect(x, y, w, COMMANDS.len() as f64 * ROW));
-        for (i, c) in COMMANDS.iter().enumerate() {
-            let top = i as f64 * ROW;
+        card.setFrame(rect(x, y, w, list.len() as f64 * ROW + 16.0));
+        for (n, (i, c)) in list.iter().copied().enumerate() {
+            let top = 8.0 + n as f64 * ROW;
             let strip = flip(mtm, None, 8.0);
             strip.setFrame(rect(0.0, top, w, ROW));
             card.addSubview(&strip);
             self.ivars().rows.borrow_mut().insert(c.id, strip);
             let t = label(mtm, c.title, 14.0, false, p.ink);
-            t.setFrame(rect(16.0, top + 9.0, w * 0.34, 26.0));
+            t.setFrame(rect(16.0, top + 13.0, w * 0.34, 18.0));
             let waiting = self.ivars().capturing.get() == Some(i);
             let keys = if waiting {
                 "Press keys…".to_owned()
@@ -928,7 +975,7 @@ impl Controller {
             };
             let k = label(mtm, &keys, 14.0, true, if waiting { p.acc } else { p.mute });
             k.setAlignment(NSTextAlignment::Right);
-            k.setFrame(rect(w * 0.36, top + 9.0, w * 0.22, 26.0));
+            k.setFrame(rect(w * 0.36, top + 13.0, w * 0.22, 18.0));
             card.addSubview(&t);
             card.addSubview(&k);
             let change = pill_button(mtm, "Change", me, sel!(rebindClicked:), false);
@@ -951,7 +998,7 @@ impl Controller {
             }
         }
         doc.addSubview(&card);
-        y + COMMANDS.len() as f64 * ROW + 24.0
+        y + list.len() as f64 * ROW + 16.0 + 24.0
     }
 
     fn save_keys(&self, m: &mica_core::commands::Keymap, message: String) {
