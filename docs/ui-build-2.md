@@ -41,7 +41,7 @@ Memory is checked after each part lands, not at the end. A part that goes over i
 - Floating bar on the left: Home, Shorts, Subscriptions, Library, Search, and Settings below a line. Always labelled, never moves, hides only while a video plays untouched.
 - Search is the existing ⌘K bar. The top bar, its separate search field, suggestion list and the long sidebar go away, with their code.
 - Library holds Carry on, Watch later, History and Playlists as tabs. No Downloads tab or button until downloads work.
-- Back appears only where the bar is not enough (a video, a channel, a list, search results). ⌘[ and Esc always work.
+- Back appears only where the bar is not enough (a video, a channel, a list, search results). It docks directly above the bar, same width and glass, 10 px apart; the bar's own items never move. ⌘[ and Esc always work.
 - Routes, command ids and shortcuts keep their names, so saved shortcuts and old exports still work. Only where things are shown changes; see "What stays, what goes".
 - The bar stays reachable by keyboard and VoiceOver while it is hidden during a video; focusing it shows it.
 
