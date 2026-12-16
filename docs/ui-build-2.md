@@ -255,6 +255,10 @@ Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The
 
 ### First on 17 December (owner)
 
+- **Intro, round 2.** The owner saw five prototypes (.shared/intro/1 to 5) and rejected all: "doesnt have that attractive dynamic pull", the third "doesnt even work", the fifth fights with the stone background. Do not build on them: no peeling sheets or setup cards, nothing dark and slow. Start from openings the owner loves, not from the mineral. Show moving pictures early, one at a time, and test with a real mouse before showing anything.
+- **Watching itself:** stable volume between videos, sound booster and a bass setting (both need another way than AVPlayer's own, see the spike), 1440p and 4K where the Mac decodes them, sharper picture, smoother motion, HDR where a video has it, a soft light around the video in the colours of the picture, and captions that can be sized and moved.
+- Check on the owner's Mac: three-finger swipe in full screen video, scrolling over a row, unlocking with Touch ID.
+
 - Done on the 16th: search suggestions are on by default, words only, YouTube's own list. Still to do: the welcome screens and Settings > Privacy say that typed letters go to YouTube, with the switch to turn it off. Never in a private session.
 - Right-click on a category on Home or in Settings: Always keep on Home, Mark as favourite (moves to the top and gets more videos), Never show, Remove category.
 - Hiding Shorts: the switch moves to Settings > Home, removes Shorts from every row at once, and a second switch removes Shorts from the bar.
