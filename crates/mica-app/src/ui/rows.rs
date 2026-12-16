@@ -832,6 +832,17 @@ impl Rows {
         let (Some(btn), Some(clip)) = (btn, target) else {
             return;
         };
+        // The scroll bar shows while the pointer is within 20 pt of the right edge, where it
+        // can be dragged.
+        if let (Some(p), Some(sv)) = (
+            p,
+            sup(&clip).and_then(|v| v.downcast::<NSScrollView>().ok()),
+        ) {
+            let local = sv.convertPoint_fromView(p, None);
+            if local.x > sv.frame().size.width - 20.0 {
+                sv.flashScrollers();
+            }
+        }
         let card = p.and_then(|p| {
             let win = clip.window()?;
             let content = win.contentView()?;
