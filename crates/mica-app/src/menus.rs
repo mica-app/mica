@@ -70,7 +70,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         return;
     }
     match id {
-        "app.settings" => crate::settings::show(mtm, Some(Pane::General), None),
+        "app.settings" => crate::settings::show(mtm, None, None),
         "file.export" => crate::settings::export(mtm),
         "view.command_bar" => crate::palette::toggle(mtm),
         "view.customize" => crate::customize::toggle(mtm),

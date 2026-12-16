@@ -18,24 +18,21 @@ pub(crate) struct SearchBar {
     hint: Retained<NSTextField>,
 }
 
+/// Glass from the palette's own tokens, so a change of surface or light recolours it in
+/// place: the page's ground at 62 %, the text colour as the light edge and the shadow.
 pub(crate) fn glass_layer(v: &NSView, radius: f64) {
     v.setWantsLayer(true);
     if let Some(l) = v.layer() {
-        let dark = pal().dark;
-        let (fill, edge) = if dark {
-            (color_a(0x101010, 0.62), 0xFFFFFF)
-        } else {
-            (color_a(0xFFFFFF, 0.70), 0x000000)
-        };
-        l.setBackgroundColor(Some(&fill.CGColor()));
+        let p = pal();
+        l.setBackgroundColor(Some(
+            &color_a(p.bg, if p.dark { 0.62 } else { 0.8 }).CGColor(),
+        ));
         l.setCornerRadius(radius);
         l.setBorderWidth(1.0);
-        l.setBorderColor(Some(
-            &color_a(edge, if dark { 0.18 } else { 0.14 }).CGColor(),
-        ));
+        l.setBorderColor(Some(&color_a(p.ink, 0.16).CGColor()));
         l.setMasksToBounds(false);
-        l.setShadowColor(Some(&color(0x000000).CGColor()));
-        l.setShadowOpacity(if dark { 0.55 } else { 0.18 });
+        l.setShadowColor(Some(&color(p.bg).CGColor()));
+        l.setShadowOpacity(if p.dark { 0.7 } else { 0.25 });
         l.setShadowRadius(16.0);
         l.setShadowOffset(NSSize::new(0.0, -8.0));
     }
@@ -43,7 +40,7 @@ pub(crate) fn glass_layer(v: &NSView, radius: f64) {
 
 /// `launcher`: the whole pill is one button that calls `action` (Home); otherwise it holds
 /// an editable field that calls `action` as the text changes, and a clear button.
-pub(super) fn build(
+pub(crate) fn build(
     mtm: MainThreadMarker,
     target: Option<&AnyObject>,
     launcher: Option<Sel>,

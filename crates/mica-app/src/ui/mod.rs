@@ -111,6 +111,8 @@ pub(crate) enum Route {
     Shorts(String),
     /// A local playlist (Watch later is a sidebar page).
     Playlist(String),
+    /// Settings, a page in this window (see `settings`).
+    Settings,
 }
 
 impl Route {
@@ -127,6 +129,7 @@ impl Route {
             },
             Route::Playlist(_) => Some(3),
             Route::Search(_) => Some(4),
+            Route::Settings => Some(5),
             _ => None,
         }
     }
@@ -134,7 +137,7 @@ impl Route {
     /// Pages that load a list and can load it again (not a video, not Help).
     pub(crate) fn can_refresh(&self) -> bool {
         match self {
-            Route::Watch(_) | Route::Shorts(_) => false,
+            Route::Watch(_) | Route::Shorts(_) | Route::Settings => false,
             Route::Page(i) => SIDE[*i] != "Help",
             _ => true,
         }
@@ -797,6 +800,7 @@ impl Delegate {
             Route::Watch(_) => Screen::Watch,
             Route::Shorts(_) => Screen::Shorts,
             Route::Playlist(_) => Screen::Playlist,
+            Route::Settings => Screen::Help,
             Route::Page(i) => match SIDE[*i] {
                 "Shorts" => Screen::Shorts,
                 "Subscriptions" => Screen::Subscriptions,
@@ -819,7 +823,7 @@ impl Delegate {
     /// Go to a place by name (a command, the ⌘K bar or a menu item asks for it).
     pub(crate) fn go_named(&self, name: &str) {
         if name == "Settings" {
-            crate::settings::show(self.mtm(), Some(mica_core::spec::Pane::General), None);
+            crate::settings::show(self.mtm(), None, None);
         } else if let Some(i) = side_index(name) {
             self.navigate(if i == 0 { Route::Home } else { Route::Page(i) });
         }
@@ -1306,6 +1310,9 @@ impl Delegate {
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();
         let top = self.filter_bar_sync(sw, cw);
+        if matches!(route, Route::Settings) {
+            crate::settings::layout(sw, cw, h);
+        }
         let above = match &route {
             Route::Channel(_) => crate::channel::head_height(&v.head, cw),
             r if self.page_head(r) => self.page_head_height(r),
@@ -1511,6 +1518,7 @@ impl Delegate {
     /// Build the screen for `route`. The previous screen's data and images go: only the
     /// route values stay in the back list.
     fn show(&self, route: Route) {
+        crate::settings::leave();
         *self.ivars().route.borrow_mut() = route.clone();
         let v = self.views();
         let refreshing = self.ivars().refreshing.get();
@@ -1550,7 +1558,8 @@ impl Delegate {
         }
         v.head
             .setHidden(!(matches!(route, Route::Channel(_)) || self.page_head(&route)));
-        v.scroll.setHidden(matches!(route_now, Route::Home));
+        v.scroll
+            .setHidden(matches!(route_now, Route::Home | Route::Settings));
         self.style_nav();
         self.refresh_subs_new();
         self.relayout();
@@ -1571,6 +1580,7 @@ impl Delegate {
             }
             Route::Page(i) => self.show_page(i),
             Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
+            Route::Settings => crate::settings::enter(self),
         }
         if !refreshing {
             if !matches!(route_now, Route::Home) {
@@ -2111,6 +2121,7 @@ fn route_kind(r: &Route) -> &'static str {
         Route::Watch(_) => "watch",
         Route::Shorts(_) => "shorts",
         Route::Playlist(_) => "playlist",
+        Route::Settings => "settings",
     }
 }
 

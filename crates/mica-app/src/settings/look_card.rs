@@ -14,7 +14,7 @@ use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CAGradientLayer, CALayer};
 
 use crate::guard;
 use crate::state;
@@ -23,6 +23,8 @@ use crate::ui::{attributed, flip, label, rect, text_button};
 
 const GAP: f64 = 14.0;
 const PILL_H: f64 = 34.0;
+const DOT: f64 = 46.0;
+const DOT_W: f64 = 82.0;
 
 #[derive(Clone, PartialEq)]
 enum Mark {
@@ -46,6 +48,7 @@ pub struct Ivars {
     marks: RefCell<Vec<Marked>>,
     tiles: RefCell<Vec<Tile>>,
     slider: RefCell<Option<Retained<NSSlider>>>,
+    dot_labels: RefCell<Vec<(&'static str, Retained<NSTextField>)>>,
     slider_note: RefCell<Option<Retained<NSTextField>>>,
 }
 
@@ -140,8 +143,8 @@ fn tile_colours(sf: &Surface, colour_id: &str) -> (u32, u32) {
         Some(c) if sf.light => (surface::hex(c.paper), surface::hex(c.shade)),
         Some(c) => (surface::hex(c.ground), surface::hex(c.high)),
         // None keeps the grey: these two ends reproduce it through the mask.
-        None if sf.light => (0xFAFAFA, 0x929292 + 0x010101),
-        None => (surface::DARK_GROUND, 0xD4D4D4),
+        None if sf.light => (0xFAFAFB, 0x929293),
+        None => (surface::DARK_GROUND + 1, 0xD4D4D4),
     }
 }
 
@@ -160,6 +163,18 @@ fn pill(
     (b, l)
 }
 
+fn paint_dot(ring: &CALayer, on: bool) {
+    ring.setBorderWidth(if on { 3.0 } else { 1.0 });
+    ring.setBorderColor(Some(
+        &if on {
+            color(pal().ink)
+        } else {
+            color_a(pal().ink, 0.3)
+        }
+        .CGColor(),
+    ));
+}
+
 fn paint_pill(b: &NSButton, l: &CALayer, title: &str, on: bool) {
     let (fg, bg) = if on {
         (pal().bg, pal().ink)
@@ -176,6 +191,7 @@ impl Card {
             marks: RefCell::default(),
             tiles: RefCell::default(),
             slider: RefCell::default(),
+            dot_labels: RefCell::default(),
             slider_note: RefCell::default(),
         });
         // SAFETY: `init` on a freshly allocated object of this class.
@@ -203,25 +219,68 @@ impl Card {
             .collect();
         let cur = state::get::<LookColour>();
         for (id, name) in names {
-            let (b, l) = pill(mtm, name, cur == id, me, sel!(colour:));
+            let b = text_button(mtm, "", me, sel!(colour:));
             b.setIdentifier(Some(&NSString::from_str(id)));
-            let bw = b.fittingSize().width + 26.0;
-            if x + bw > w {
-                x = 0.0;
-                y += PILL_H + 8.0;
-            }
-            b.setFrame(rect(x, y, bw, PILL_H));
+            b.setFrame(rect(x, y, DOT_W, DOT + 26.0));
             b.setAccessibilityLabel(Some(&NSString::from_str(&format!("Colour: {name}"))));
             self.addSubview(&b);
+            let dot = flip(mtm, None, DOT / 2.0);
+            dot.setFrame(rect(x + (DOT_W - DOT) / 2.0, y + 2.0, DOT, DOT));
+            let root = dot.layer().unwrap_or_default();
+            let (g, f) = match surface::colour(id) {
+                Some(c) => (surface::hex(c.ground), surface::hex(c.high)),
+                None => (0x0A0A0A, 0xEEEEED),
+            };
+            // Two tones, split on the diagonal: the colour's ground and its highlight.
+            let two = CAGradientLayer::new();
+            two.setFrame(root.bounds());
+            // SAFETY: arrays of CGColor objects and numbers, as the layer expects.
+            unsafe {
+                let (cg, cf) = (color(g).CGColor(), color(f).CGColor());
+                let as_obj = |c: &Retained<objc2_core_graphics::CGColor>| {
+                    &*(&**c as *const _ as *const AnyObject)
+                };
+                let cols =
+                    NSArray::from_slice(&[as_obj(&cg), as_obj(&cg), as_obj(&cf), as_obj(&cf)]);
+                two.setColors(Some(&cols));
+                let loc = NSArray::from_retained_slice(
+                    &[0.0, 0.5, 0.5, 1.0].map(|v: f64| NSNumber::new_f64(v)),
+                );
+                two.setLocations(Some(&loc));
+            }
+            two.setStartPoint(objc2_core_foundation::CGPoint::new(0.0, 0.0));
+            two.setEndPoint(objc2_core_foundation::CGPoint::new(1.0, 1.0));
+            root.addSublayer(&two);
+            let ring = CALayer::new();
+            ring.setFrame(root.bounds());
+            ring.setCornerRadius(DOT / 2.0);
+            root.addSublayer(&ring);
+            paint_dot(&ring, cur == id);
+            self.addSubview(&dot);
+            let l = label(mtm, name, 12.0, cur == id, pal().ink);
+            l.setAlignment(NSTextAlignment::Center);
+            l.setFrame(rect(x, y + DOT + 6.0, DOT_W, 16.0));
+            self.addSubview(&l);
             self.ivars()
                 .marks
                 .borrow_mut()
-                .push((Mark::Colour(id_static(id)), b, l));
-            x += bw + 8.0;
+                .push((Mark::Colour(id_static(id)), b, ring));
+            self.ivars()
+                .dot_labels
+                .borrow_mut()
+                .push((id_static(id), l));
+            x += DOT_W + 4.0;
         }
+        y += DOT + 26.0 - PILL_H;
         y += PILL_H + 24.0;
         // Surfaces.
-        let cols = if w >= 520.0 { 4 } else { 3 };
+        let cols = if w >= 1000.0 {
+            5
+        } else if w >= 680.0 {
+            4
+        } else {
+            3
+        };
         let tw = (w - GAP * (cols as f64 - 1.0)) / cols as f64;
         let th = (tw * 0.625).round();
         let colour_id = cur.clone();
@@ -481,10 +540,23 @@ impl Card {
                         .CGColor(),
                     ));
                 }
-                Mark::Colour(id) => paint_pill(b, l, &colour_title(id), *id == col),
+                Mark::Colour(id) => {
+                    paint_dot(l, *id == col);
+                    // SAFETY: a plain string value.
+                    unsafe {
+                        b.setAccessibilityValue(Some(&NSString::from_str(if *id == col {
+                            "selected"
+                        } else {
+                            ""
+                        })))
+                    };
+                }
                 Mark::Text(d) => paint_pill(b, l, &t, *d == dark_text),
                 Mark::PerRow(n) => paint_pill(b, l, &n.to_string(), *n == per),
             }
+        }
+        for (id, l) in self.ivars().dot_labels.borrow().iter() {
+            l.setFont(Some(&crate::fonts::font(12.0, *id == col)));
         }
         for t in self.ivars().tiles.borrow().iter() {
             let Some(sf) = surface::find(&t.id) else {
@@ -510,17 +582,10 @@ fn id_static(id: &str) -> &'static str {
         .unwrap_or("none")
 }
 
-fn colour_title(id: &str) -> String {
-    COLOURS
-        .iter()
-        .find(|c| c.id == id)
-        .map_or("No colour", |c| c.name)
-        .to_owned()
-}
-
 /// The small Mica drawn on a tile: the bar, a title with two lines and three cards.
 fn mini_mica(root: &CALayer, light: bool, w: f64, h: f64) {
-    let ink = if light { 0x141414 } else { 0xF5F5F5 };
+    // One step off the palette's own colours, so a change of palette does not recolour them.
+    let ink = if light { 0x141415 } else { 0xF5F5F4 };
     let add = |x: f64, y: f64, bw: f64, bh: f64, a: f64, r: f64| {
         let l = CALayer::new();
         l.setFrame(objc2_core_foundation::CGRect::new(
