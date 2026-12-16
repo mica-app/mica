@@ -10,6 +10,13 @@ define_class!(
     pub struct FlipView;
 
     impl FlipView {
+        /// Test windows are never in front, so their cards take the first click.
+        #[cfg(feature = "test-hooks")]
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _e: Option<&NSEvent>) -> bool {
+            std::env::var_os("MICA_TEST_WINDOW").is_some()
+        }
+
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true

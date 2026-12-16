@@ -225,7 +225,20 @@ pub(crate) fn load(d: &Delegate) {
             .filter(|(_, n)| spec.split('+').any(|t| n.to_lowercase().starts_with(t)))
             .map(|(w, _)| *w)
             .collect();
-        start(d, &what, Choice::Minutes(25), false);
+        let mins = std::env::var("MICA_TEST_LOCK_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(25);
+        start(d, &what, Choice::Minutes(mins), false);
+        if let Some(secs) = std::env::var("MICA_TEST_UNLOCK_AT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            crate::runtime().spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+                crate::on_main(|_| eprintln!("test: pressed Unlock: {}", test_press()));
+            });
+        }
         return;
     }
     let g = Gate::from_setting(&state::get::<LockIn>(), now_ms());
@@ -239,6 +252,40 @@ pub(crate) fn load(d: &Delegate) {
         state::settings().set::<LockIn>(String::new());
         gate(|g| g.ended = None);
     }
+}
+
+/// Test builds: `MICA_TEST_UNLOCK_AT=<s>` sends the action of the Unlock button on screen.
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_press() -> bool {
+    use objc2::Message;
+    use objc2_app_kit::{NSApplication, NSButton, NSView};
+    fn find(v: &NSView) -> Option<objc2::rc::Retained<NSButton>> {
+        if v.isHidden() {
+            return None;
+        }
+        for s in v.subviews().iter() {
+            if let Some(b) = s.downcast_ref::<NSButton>()
+                && !b.isHidden()
+                && b.attributedTitle().string().to_string() == "Unlock"
+            {
+                return Some(b.retain());
+            }
+            if let Some(b) = find(&s) {
+                return Some(b);
+            }
+        }
+        None
+    }
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    for w in NSApplication::sharedApplication(mtm).windows().iter() {
+        if let Some(b) = w.contentView().and_then(|v| find(&v)) {
+            // SAFETY: the button's own action on its own target.
+            return unsafe { b.sendAction_to(b.action(), b.target().as_deref()) };
+        }
+    }
+    false
 }
 
 pub(crate) fn length_for(c: Choice) -> Length {

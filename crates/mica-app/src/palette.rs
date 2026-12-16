@@ -610,6 +610,11 @@ impl Palette {
         panel.setHasShadow(true);
         panel.setFloatingPanel(true);
         panel.setHidesOnDeactivate(false);
+        // Over the main window when that is in full screen, too.
+        panel.setCollectionBehavior(
+            NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::MoveToActiveSpace,
+        );
         panel.setDelegate(Some(ProtocolObject::from_ref(self)));
         panel.setAccessibilityLabel(Some(ns_string!("Command bar")));
 

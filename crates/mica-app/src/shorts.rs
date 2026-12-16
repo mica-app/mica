@@ -1057,8 +1057,13 @@ fn reload_comments() {
         }
         p.token = None;
         p.more.setHidden(true);
-        p.head.setStringValue(ns_string!("Loading comments…"));
-        Some(())
+        let locked = crate::lockin::covers(mica_core::lock::What::Comments);
+        p.head.setStringValue(&NSString::from_str(&if locked {
+            crate::lockpage::plain(mica_core::lock::What::Comments)
+        } else {
+            "Loading comments…".to_owned()
+        }));
+        (!locked).then_some(())
     })
     .flatten();
     if go.is_none() {
@@ -1107,7 +1112,14 @@ fn on_comments(mtm: MainThreadMarker, id: &str, r: Comments) {
                 return;
             }
             Err(_) => {
-                p.head.setStringValue(ns_string!("Couldn't load comments."));
+                p.head
+                    .setStringValue(&NSString::from_str(&if crate::lockin::covers(
+                        mica_core::lock::What::Comments,
+                    ) {
+                        crate::lockpage::plain(mica_core::lock::What::Comments)
+                    } else {
+                        "Couldn't load comments.".to_owned()
+                    }));
                 return;
             }
         };

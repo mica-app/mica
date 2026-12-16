@@ -300,6 +300,11 @@ define_class!(
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
+                // A locked app loads nothing, so the opening animation would wait for a
+                // Home that never comes: the calm page replaces it at once.
+                if crate::lockin::app_locked() {
+                    crate::launch::dismiss();
+                }
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 {
                     crate::settings::test_open(self.mtm());
@@ -351,6 +356,19 @@ define_class!(
         #[unsafe(method(windowWillClose:))]
         fn will_close(&self, _n: &NSNotification) {
             guard(|| crate::playback::window_hidden(true))
+        }
+
+        /// In full screen macOS paints the empty toolbar as a solid strip over the top of the
+        /// page (the search bar was under it, owner, 2026-12-16), and it has no window
+        /// buttons to place there.
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn will_enter_full_screen(&self, _n: &NSNotification) {
+            guard(|| self.show_toolbar(false))
+        }
+
+        #[unsafe(method(windowWillExitFullScreen:))]
+        fn will_exit_full_screen(&self, _n: &NSNotification) {
+            guard(|| self.show_toolbar(true))
         }
 
         #[unsafe(method(windowDidResize:))]
@@ -1362,6 +1380,18 @@ impl Delegate {
                         "card" => d.home_test_click_first(),
                         "back" => d.go(-1),
                         "desc" => d.toggle_description(),
+                        // The parts of full screen a hidden window can show.
+                        "full" | "window" => {
+                            let on = what == "window";
+                            d.show_toolbar(on);
+                            if let Some(w) = d.ivars().window.get() {
+                                let (x, y) = if on { (1200.0, 760.0) } else { (1470.0, 924.0) };
+                                w.setContentSize(NSSize::new(x, y));
+                            }
+                        }
+                        "refresh" => d.refresh(),
+                        // `click:600:300`, `rclick:600:300`: real mouse events, from the top left.
+                        other if other.contains("click:") => d.test_click(other),
                         other => {
                             if let Some(r) = test_route(other) {
                                 d.navigate(r);
@@ -1401,6 +1431,72 @@ impl Delegate {
             window.makeKeyAndOrderFront(None);
             #[allow(deprecated)]
             app.activateIgnoringOtherApps(true);
+        }
+    }
+
+    fn show_toolbar(&self, on: bool) {
+        if let Some(t) = self.ivars().window.get().and_then(|w| w.toolbar()) {
+            t.setVisible(on);
+        }
+    }
+
+    #[cfg(feature = "test-hooks")]
+    fn test_click(&self, spec: &str) {
+        let mut p = spec
+            .split(':')
+            .skip(1)
+            .filter_map(|v| v.parse::<f64>().ok());
+        let (Some(w), Some(x), Some(y)) = (self.ivars().window.get(), p.next(), p.next()) else {
+            return;
+        };
+        let Some(content) = w.contentView() else {
+            return;
+        };
+        let at = NSPoint::new(x, content.bounds().size.height - y);
+        let event = |k| {
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                k, at, NSEventModifierFlags::empty(), 0.0, w.windowNumber(), None, 0, 1, 1.0,
+            )
+        };
+        let app = NSApplication::sharedApplication(self.mtm());
+        if spec.starts_with('r') {
+            if let Some(e) = event(NSEventType::RightMouseDown) {
+                app.sendEvent(&e);
+            }
+            return;
+        }
+        // A window that is not in front does not pass clicks on, so hand it to the view.
+        let hit = content.hitTest(at);
+        eprintln!(
+            "test: click on {:?}",
+            hit.as_ref().map(|v| v.class().name())
+        );
+        if let Some(b) = hit.as_ref().and_then(|v| v.downcast_ref::<NSButton>()) {
+            // SAFETY: the button's own action on its own target.
+            let sent = unsafe { b.sendAction_to(b.action(), b.target().as_deref()) };
+            eprintln!("test: button sent {sent}");
+            return;
+        }
+        // Cards take a real event; other views get the press directly, because a window that
+        // is not in front does not pass it on.
+        if hit
+            .as_ref()
+            .is_some_and(|v| v.downcast_ref::<FlipView>().is_some())
+        {
+            for k in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+                if let Some(e) = event(k) {
+                    app.postEvent_atStart(&e, false);
+                }
+            }
+            return;
+        }
+        if let (Some(v), Some(down), Some(up)) = (
+            hit,
+            event(NSEventType::LeftMouseDown),
+            event(NSEventType::LeftMouseUp),
+        ) {
+            app.postEvent_atStart(&up, false);
+            v.mouseDown(&down);
         }
     }
 
@@ -1811,7 +1907,7 @@ impl Delegate {
         }
         self.ivars().search_channels.borrow_mut().clear();
         let route_now = route.clone();
-        if matches!(route, Route::Home) {
+        if matches!(route, Route::Home) && locked.is_none() {
             crate::timed("home open", || self.home_open());
         } else {
             self.home_leave(&route_now);

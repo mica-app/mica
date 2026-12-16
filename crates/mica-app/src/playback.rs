@@ -1032,6 +1032,8 @@ pub(crate) fn set_next(id: &str, next: Option<String>) {
             s.next = next;
         }
     });
+    // The controls may already be laid out, without a Next button.
+    relayout();
 }
 
 /// The dark backdrop goes clear so the card's picture under the video shows.

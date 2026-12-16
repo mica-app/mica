@@ -126,6 +126,14 @@ fn build(
 
 /// Show a menu at `at` (in `view`'s coordinates); the chosen action runs once it closed.
 pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NSPoint) {
+    // A menu shows even from a hidden test window, so tests print it.
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("MICA_TEST_WINDOW").is_some() {
+        let mut out = Vec::new();
+        Entry::titles(list, &mut out);
+        eprintln!("test: menu {out:?}");
+        return;
+    }
     let target = MenuTarget::alloc(mtm).set_ivars(PickIvars(Cell::new(-1)));
     // SAFETY: `init` on a freshly allocated object of this class.
     let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };

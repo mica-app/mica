@@ -457,8 +457,18 @@ impl Hero {
                     it.video.thumbnail.as_deref(),
                 );
                 let mk = format!("{}/mini", it.video.id);
-                let bv: Retained<NSView> = Retained::into_super(Retained::into_super(b.clone()));
-                crate::with_app(|d| d.image_into_any(&bv, &mk, urls, (MINI_W * 2.0) as i32));
+                // In a view of its own: a button redraws itself when the window changes size,
+                // which wiped a picture put on the button.
+                let pic = super::icon_host(self.mtm);
+                pic.setWantsLayer(true);
+                pic.setFrame(rect(0.0, 0.0, MINI_W, MINI_H));
+                if let Some(l) = pic.layer() {
+                    l.setCornerRadius(13.0);
+                    l.setMasksToBounds(true);
+                    l.setZPosition(-1.0);
+                }
+                b.addSubview(&pic);
+                crate::with_app(|d| d.image_into_any(&pic, &mk, urls, (MINI_W * 2.0) as i32));
                 self.root.addSubview(&b);
                 self.minis.push(b);
             }

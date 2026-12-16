@@ -323,6 +323,14 @@ impl LockPanel {
     }
 }
 
+/// One plain line for places too small for a notice: "Comments are locked until 14:30."
+pub(crate) fn plain(w: What) -> String {
+    match lockin::info() {
+        Some(i) => format!("{} locked {}.", thing(w), until_text(&i)),
+        None => format!("{} locked.", thing(w)),
+    }
+}
+
 fn cap(s: &str) -> String {
     let mut c = s.chars();
     c.next()
