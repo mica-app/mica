@@ -1420,6 +1420,9 @@ impl Delegate {
     }
 
     fn on_scroll(&self, e: &NSEvent) {
+        if matches!(*self.ivars().route.borrow(), Route::Home) {
+            crate::on_main(|d| d.home_check_visible());
+        }
         if !e.hasPreciseScrollingDeltas() || !NSEvent::isSwipeTrackingFromScrollEventsEnabled() {
             return;
         }

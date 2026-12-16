@@ -6,6 +6,7 @@ use super::hero::{Hero, HeroItem};
 use super::rows::{Rows, Section};
 use super::*;
 use crate::home;
+use std::collections::HashSet;
 
 const FIELD_H: f64 = 44.0;
 
@@ -31,6 +32,12 @@ pub(crate) struct HomeUi {
     layout_pending: bool,
     /// A refresh is under way: the first source to answer replaces the old lists.
     reload: bool,
+    /// Categories whose row holds real videos (or was tried); the rest are skeleton rows
+    /// until they come near the screen.
+    loaded: HashSet<String>,
+    /// One category request at a time.
+    loading: bool,
+    box_: Retained<FlipView>,
 }
 
 fn ids(items: &[VideoItem]) -> Vec<String> {
@@ -82,20 +89,46 @@ impl Delegate {
         }));
         let header = flip(mtm, None, 0.0);
         header.addSubview(hero.borrow().view());
+        // A rounded tile in the page's own colours, until the glass search bar replaces it.
+        let box_ = flip(mtm, Some(pal().soft), 14.0);
+        if let Some(l) = box_.layer() {
+            l.setBorderWidth(1.0);
+            l.setBorderColor(Some(&color_a(pal().ink, 0.15).CGColor()));
+        }
         let field = NSTextField::new(mtm);
-        field.setPlaceholderString(Some(ns_string!("Find a category for Home")));
+        field.setPlaceholderAttributedString(Some(&attributed(
+            "Find a category for Home",
+            14.0,
+            false,
+            pal().mute,
+        )));
         field.setAccessibilityLabel(Some(ns_string!("Find a category for Home")));
         field.setFont(Some(&font(14.0, false)));
-        field.setBezeled(true);
-        field.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
+        field.setTextColor(Some(&color(pal().ink)));
+        field.setBordered(false);
+        field.setDrawsBackground(false);
+        field.setFocusRingType(NSFocusRingType::None);
         // SAFETY: the delegate outlives the field; `homeAddCategory:` is one of its methods.
         unsafe {
             field.setTarget(self.target());
             field.setAction(Some(sel!(homeAddCategory:)));
         }
-        header.addSubview(&field);
+        box_.addSubview(&field);
+        header.addSubview(&box_);
         // The scroll view's clip view paints a panel by default; the stone must show through.
         rows.scroll_view().contentView().setDrawsBackground(false);
+        // The scroll bar lies over the page and never takes a lane from the large picture.
+        rows.scroll_view()
+            .setScrollerStyle(NSScrollerStyle::Overlay);
+        // The unified toolbar would otherwise push the page 52 pt down from the top.
+        rows.scroll_view()
+            .setAutomaticallyAdjustsContentInsets(false);
+        rows.scroll_view().setContentInsets(NSEdgeInsets {
+            top: 0.0,
+            left: 0.0,
+            bottom: 0.0,
+            right: 0.0,
+        });
         let chips = flip(mtm, None, 0.0);
         let chip_btns = home::LENGTHS
             .iter()
@@ -144,6 +177,9 @@ impl Delegate {
             fresh: false,
             layout_pending: false,
             reload: false,
+            loaded: HashSet::new(),
+            loading: false,
+            box_,
         });
         v.scroll.setHidden(true);
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -244,11 +280,15 @@ impl Delegate {
         let mut g = self.ivars().home.borrow_mut();
         let Some(ui) = g.as_mut() else { return };
         ui.layout_pending = false;
+        ui.rows
+            .scroll_view()
+            .setScrollerStyle(NSScrollerStyle::Overlay);
         let hh = Hero::height_for(w, h);
         ui.hero.borrow().layout(w, hh);
         ui.hero.borrow().view().setFrame(rect(0.0, 0.0, w, hh));
-        ui.field
-            .setFrame(rect(PAD, hh + 4.0, 320.0_f64.min(w - 2.0 * PAD), 28.0));
+        let bw = 340.0_f64.min(w - 2.0 * PAD);
+        ui.box_.setFrame(rect(PAD, hh + 2.0, bw, 36.0));
+        ui.field.setFrame(rect(14.0, 9.0, bw - 28.0, 18.0));
         ui.header.setFrame(rect(0.0, 0.0, w, hh + FIELD_H));
         ui.rows.set_header(&ui.header, hh + FIELD_H);
         Self::size_chips(ui);
@@ -256,6 +296,27 @@ impl Delegate {
 
     /// Size the length buttons and set them in the heading line of their row. (Passing them
     /// as `Section::accessory` left them at the origin, so they are placed here instead.)
+    /// With nothing to carry on the large button says Play and Start over goes.
+    fn hero_labels(hero: &Rc<RefCell<Hero>>, carrying: bool) {
+        if carrying {
+            return;
+        }
+        fn walk(v: &NSView) {
+            for s in v.subviews().iter() {
+                if let Some(b) = s.downcast_ref::<NSButton>() {
+                    let t = b.attributedTitle().string().to_string();
+                    if t == "Carry on" {
+                        b.setAttributedTitle(&attributed("Play", 14.0, true, pal().bg));
+                    } else if t == "Start over" {
+                        b.setHidden(true);
+                    }
+                }
+                walk(&s);
+            }
+        }
+        walk(hero.borrow().view());
+    }
+
     fn size_chips(ui: &HomeUi) {
         let mut x = 0.0;
         for b in &ui.chip_btns {
@@ -352,6 +413,7 @@ impl Delegate {
             ui.input.hero_pick += 1;
             ui.reload = true;
             ui.fresh = true;
+            ui.loaded.clear();
         }
         self.home_apply();
         self.load_home();
@@ -448,6 +510,7 @@ impl Delegate {
             let Some(ui) = g.as_mut() else { return };
             ui.fresh = true;
             if let Some(name) = topic {
+                ui.loaded.insert(name.clone());
                 ui.input.topics.retain(|t| t.0 != name);
                 ui.input.topics.push((name.clone(), items.clone()));
                 Self::order_topics(&mut ui.input.topics);
@@ -592,6 +655,7 @@ impl Delegate {
                     .collect();
                 ui.hero.borrow_mut().set(items);
                 ui.hero_ids = hero_ids;
+                Self::hero_labels(&ui.hero, h.carrying);
             }
         }
         let sections: Vec<Section> = plan
@@ -652,7 +716,8 @@ impl Delegate {
         crate::release_free_memory_soon();
     }
 
-    /// Home's whole load: stored page and store lists at once, then the sources one by one.
+    /// Home's first screen: the large picture's sources and Shorts. Category rows start as
+    /// skeleton rows and load one at a time when they come near the screen.
     pub(crate) fn load_home_view(&self, sources: Vec<data::HomeSource>) {
         let generation = self.ivars().generation.get();
         let channels = sources
@@ -661,21 +726,41 @@ impl Delegate {
         let topics_wanted = state::get::<mica_core::settings::HomeTopics>() || !channels;
         let shorts_on = state::get::<mica_core::settings::ShortsOnHome>()
             != mica_core::settings::ShortsMode::Hide;
-        let categories = state::get::<mica_core::settings::HomeCategories>();
+        let categories = if topics_wanted {
+            mica_core::categories::parse(&state::get::<mica_core::settings::HomeCategories>())
+        } else {
+            Vec::new()
+        };
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            if let Some(ui) = g.as_mut() {
+                for name in &categories {
+                    if !ui.input.topics.iter().any(|t| t.0 == *name) {
+                        ui.input.topics.push((name.clone(), placeholders(name)));
+                    }
+                }
+                Self::order_topics(&mut ui.input.topics);
+            }
+        }
+        // Someone with no subscriptions has their first category for the mix.
+        let eager: Vec<String> = if channels {
+            Vec::new()
+        } else {
+            categories.iter().take(1).cloned().collect()
+        };
         let first: Vec<data::HomeSource> = if channels {
             sources.into_iter().take(2).collect()
         } else {
             Vec::new()
         };
         crate::runtime().spawn(async move {
-            let categories = if topics_wanted {
-                mica_core::categories::parse(&categories)
-            } else {
-                Vec::new()
-            };
             for src in &first {
                 let r = data::home_videos(src).await;
                 crate::on_main(move |d| d.home_source(generation, None, true, r));
+            }
+            for name in eager {
+                let r = data::search(&name).await.map(|f| f.videos);
+                crate::on_main(move |d| d.home_source(generation, Some(name), true, r));
             }
             if shorts_on {
                 let r = data::search("#shorts").await.map(|f| {
@@ -687,10 +772,79 @@ impl Delegate {
                 });
                 crate::on_main(move |d| d.home_shorts(generation, r));
             }
-            for name in categories {
-                let r = data::search(&name).await.map(|f| f.videos);
-                crate::on_main(move |d| d.home_source(generation, Some(name), !channels, r));
-            }
+            crate::on_main(|d| d.home_check_visible());
         });
     }
+
+    /// Load the next category row that is about to scroll into view (within two and a half
+    /// screens of the top of what is shown), one request at a time.
+    pub(crate) fn home_check_visible(&self) {
+        let generation = self.ivars().generation.get();
+        let name = {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            if ui.loading || ui.skeleton.is_some() {
+                return;
+            }
+            let sv = ui.rows.scroll_view();
+            let clip = sv.contentView().bounds();
+            let limit = clip.origin.y + clip.size.height * 2.5;
+            let Some(doc) = sv.documentView() else { return };
+            let found = ui.input.topics.iter().find_map(|(name, _)| {
+                if ui.loaded.contains(name) {
+                    return None;
+                }
+                let y = doc.subviews().iter().find_map(|v| {
+                    let b = v.downcast_ref::<NSButton>()?;
+                    (b.attributedTitle().string().to_string() == *name).then(|| v.frame().origin.y)
+                })?;
+                (y < limit).then(|| name.clone())
+            });
+            if let Some(n) = &found {
+                ui.loading = true;
+                ui.loaded.insert(n.clone());
+            }
+            found
+        };
+        let Some(name) = name else { return };
+        crate::runtime().spawn(async move {
+            let r = data::search(&name).await.map(|f| f.videos);
+            crate::on_main(move |d| d.home_category_loaded(generation, name, r));
+        });
+    }
+
+    fn home_category_loaded(
+        &self,
+        generation: u64,
+        name: String,
+        r: Result<Vec<VideoItem>, YtError>,
+    ) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
+            ui.loading = false;
+        }
+        match r {
+            Ok(items) => self.home_source(generation, Some(name), false, Ok(items)),
+            Err(e) => {
+                eprintln!("mica: Home category: {}", data::err_kind(&e));
+                // The row goes quietly; refresh tries it again.
+                if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
+                    ui.input.topics.retain(|t| t.0 != name);
+                }
+                self.home_apply();
+            }
+        }
+        self.home_check_visible();
+    }
+}
+
+fn placeholders(name: &str) -> Vec<VideoItem> {
+    (0..6)
+        .map(|i| VideoItem {
+            id: format!("ph:{name}:{i}"),
+            ..VideoItem::default()
+        })
+        .collect()
 }
