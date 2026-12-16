@@ -50,13 +50,22 @@ Memory is checked after each part lands, not at the end. A part that goes over i
 - `DESIGN.md`, `design/tokens.json` and `build.rs` get the Stone tokens, and the contrast gate covers them.
 - The rock is a new `BackgroundKind` in the existing `background.rs`, which already owns the one layer under the content. No second layer, no `stone.rs`. The picture (`.shared/new-look/stone-dark.png`, made by `docs/design/stone.py`, our own work) is darkened in floating point before it is rounded to 8 bits, so it does not band. Budget 2 MB: try a one-channel IOSurface first, because Core Animation may expand grey to four channels (9 MB); if it does, use a smaller picture. With Plain black it is not loaded at all.
 - Glass is drawn, not live blur: a dark translucent fill, a light top edge and a hairline. The page the owner approved used live blur on the bar, Back and the corner player. The bar floats over moving cards, so the substitute is a fill of #181818 at 90 %, the light edge and a soft shadow; compare it side by side with the page before settling it. The ⌘K bar keeps the blur it has, since it is only there while open. No `NSVisualEffectView` or `NSGlassEffectView` in the frame: live blur costs memory and redraws on every scroll.
-- The large picture fades into the stone with two fixed gradient masks that never animate.
+- The large picture melts into the stone in two steps (owner, 2026-12-16): first it darkens to #0B0B0B, then it turns transparent, so bright letters fade with everything else and the rock never shows through a bright area. Smoothstep curves, across: transparent to solid 4 to 46 %, darkening gone by 74 %; down: darkening from 40 %, transparent from 66 to 100 %. The exact stops are in the design page (`.hero .bg`). The title never sits on a visible part of the picture. All four gradients are fixed and never animate.
+- A large picture never appears in slices: the small version shows at once and the sharp one fades in when it is fully decoded.
 
 ### Home
 - One large picture for the video to carry on with, small ones to switch, then rows: new since last time (ends in "You're all caught up"), "How long have you got?", Shorts, then topics.
 - Rows are sections of the one existing `NSCollectionView`, using `NSCollectionViewCompositionalLayout` with sideways-scrolling sections and header views. AppKit then recycles the cards and VoiceOver can reach every item. Only if a 30 minute trial shows it cannot hit the smoothness or memory target does `rows.rs` become our own recycled pool, which must then expose off-screen items to VoiceOver itself.
 - Topics (Music, Gaming, News and the rest) are rows on Home; their headings open the topic page.
 - The large picture replaces about four small ones on screen. Start at 960 x 540 (2 MB); go to 1280 x 720 (3.6 MB) only if the measured budget allows. One at a time; the previous one is released when the fade ends.
+
+### Categories on Home
+Asked for by the owner on 2026-12-16.
+- A "Find a category for Home" field under the large picture, with a few suggestions beside it. Typing "football" adds a Football row to Home and scrolls to it; a category that is already there is shown, never doubled. The search bar offers the same ("Add Football to Home").
+- Every category row has a refresh button that swaps in other videos in place, without repeats until they run out; a row the person made also has a remove button with Undo. The heading opens the full page.
+- Settings lists the rows of Home first: add, turn off, drag into order (and move with buttons for keyboard and VoiceOver), remove. At most 20.
+- A category is a YouTube search for its name, sent like any search, without history or an identifier. It loads only when its row comes near the screen, keeps its list in the page store, and refresh uses the rest of the answer before asking YouTube again. Names are kept on the Mac, included in the export, and locked with "Suggestions on Home".
+- Up next has the same refresh button; autoplay follows the list on screen.
 
 ### Watching
 Changed by the owner on 2026-12-16 after trying the page: the video was too big, the bar covered part of it, and Up next was out of sight while reading comments.
