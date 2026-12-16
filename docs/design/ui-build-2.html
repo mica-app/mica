@@ -146,6 +146,14 @@ html{background:#0b0b0b}body{background:none}body::before{content:"";position:fi
 #dock .pb{height:4px;background:#4a4a4a;position:relative;cursor:pointer;transition:height .12s}#dock .pb::before{content:"";position:absolute;inset:-8px 0}#dock .pb:hover{height:7px}#dock .pb i{height:100%}
 #dock .m{display:block;padding:11px 16px 13px}#dock .m span{display:-webkit-box;font-size:14.5px;letter-spacing:-.01em}#dock .m p{color:var(--mute);font-size:13px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #drz{position:absolute;width:18px;height:18px;left:0;top:0;cursor:nwse-resize;z-index:2}#dock[data-at=bl] #drz{left:auto;right:0;cursor:nesw-resize}#dock[data-at=tr] #drz{top:auto;bottom:0;cursor:nesw-resize}#dock[data-at=tl] #drz{left:auto;right:0;top:auto;bottom:0}
+/* smooth scrolling: the rock is darkened in its file, glass is a plain fill, nothing redraws per frame */
+body::before{filter:none;transform:translateZ(0)}
+#bar,#bk,#dock{backdrop-filter:none}#bar,#bk{background:rgba(25,25,25,.94)}
+.rl{scroll-snap-type:none}.rl,#main,.nxt .ls{overscroll-behavior:contain}.rl{overscroll-behavior-y:auto}
+.th{box-shadow:0 0 0 1px rgba(255,255,255,.1)}.me,.hero .mt,.short b,.ti,.sub{text-shadow:none}
+.hero .bg,.rl{transform:translateZ(0)}
+.card:hover .th img,.short:hover img{transform:none}
+.sbv{left:0;top:0}.sbv i{top:0;will-change:transform}
 </style>
 </head>
 <body>
@@ -177,7 +185,7 @@ const tint=h=>{tintH=h;const r=document.documentElement.style,[H,C]=h,w=H>20&&H<
 new ResizeObserver(()=>document.documentElement.style.setProperty('--bh',$('#bar').offsetHeight+'px')).observe($('#bar'));
 function look(){document.documentElement.dataset.mode=S.mode;document.documentElement.style.setProperty('--cols',S.cols);tintH&&tint(tintH)}
 // ---- pieces
-const im=(id,q,big)=>`<img src="${T(id,q||'hq720')}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${T(id)}'">`;
+const im=(id,q,big)=>`<img src="${T(id,q||'sddefault')}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${T(id)}'">`;
 const av=v=>`<img src="${v.a}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'),{className:'in',textContent:'${esc(v.c[0])}'}))">`;
 const prog=k=>S.pos[k]>5&&S.pos[k]<V[k].s-5?`<span class="pr"><i style="width:${S.pos[k]/V[k].s*100}%"></i></span>`:'';
 const lat=k=>S.later.includes(k);
@@ -264,9 +272,9 @@ $('#bk').onclick=()=>step(-1);
 function walk(k){const a=$$('#main .th,#main .short,#main .hero .btn').filter(e=>e.offsetParent),c=document.activeElement;if(!a.includes(c)){(a[0])?.focus();return}const r=c.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;let b=null,m=1e9;for(const e of a){if(e==c)continue;const q=e.getBoundingClientRect(),dx=q.left+q.width/2-x,dy=q.top+q.height/2-y,f=k=='ArrowRight'?dx:k=='ArrowLeft'?-dx:k=='ArrowDown'?dy:-dy,o=k=='ArrowRight'||k=='ArrowLeft'?Math.abs(dy):Math.abs(dx);if(f<20||(k=='ArrowRight'||k=='ArrowLeft')&&o>60)continue;const d=f+o*.6;if(d<m){m=d;b=e}}if(b){b.focus({preventScroll:true});b.scrollIntoView({block:'center',inline:'nearest',behavior:'smooth'})}}
 addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()=='k'){e.preventDefault();lkd('app')||find(!$('#seek').classList.contains('on'));return}if(e.metaKey&&e.key=='['){e.preventDefault();step(-1);return}if(e.metaKey||e.ctrlKey||e.altKey||e.target.tagName=='INPUT')return;const k=e.key;if(k=='i'&&cur&&st[at].p!='shorts'){st[at].p=='watch'?(at?step(-1):go('home')):go('watch',{k:cur});return}const w=st[at].p=='watch',b=e.target.closest&&e.target.closest('button');if(k=='/'){e.preventDefault();find(true)}else if(k=='Escape'&&at)step(-1);else if(st[at].p=='shorts'&&(k=='ArrowDown'||k=='ArrowUp')){e.preventDefault();shorts(sx+(k=='ArrowDown'?1:-1))}else if(cur&&k==' '&&!b){e.preventDefault();act('play')}else if(w&&k=='ArrowLeft')seek(pos-5);else if(w&&k=='ArrowRight')seek(pos+5);else if(w&&k=='f')act('full');else if(w&&k=='m')act('mute');else if(w&&k=='c')act('cc');else if(w&&k=='n')act('next');else if(!w&&st[at].p!='shorts'&&k.startsWith('Arrow')){e.preventDefault();walk(k)}else if(w&&(k=='ArrowDown'||k=='ArrowUp')){e.preventDefault();M.scrollBy({top:k=='ArrowDown'?300:-300,behavior:'smooth'})}});
 function scrollBar(get){const t=document.createElement('div'),h=document.createElement('i');t.className='sbv';t.setAttribute('aria-hidden','true');t.append(h);document.body.append(t);let tm,dr=null,k=1;
- const lay=()=>{const e=get();if(!e||!e.clientHeight||e.scrollHeight<e.clientHeight+4){t.classList.remove('on');return null}const r=e.getBoundingClientRect(),H=r.height-8,th=Math.max(40,H*e.clientHeight/e.scrollHeight);k=(e.scrollHeight-e.clientHeight)/(H-th);t.style.cssText=`left:${r.right-14}px;top:${r.top+4}px;height:${H}px`;h.style.height=th+'px';h.style.top=e.scrollTop/k+'px';return r};
+ const lay=()=>{const e=get();if(!e||!e.clientHeight||e.scrollHeight<e.clientHeight+4){t.classList.remove('on');return null}const r=e.getBoundingClientRect(),H=r.height-8,th=Math.max(40,H*e.clientHeight/e.scrollHeight);k=(e.scrollHeight-e.clientHeight)/(H-th);t.style.cssText=`left:${r.right-14}px;top:${r.top+4}px;height:${H}px`;h.style.height=th+'px';h.style.transform=`translateY(${e.scrollTop/k}px)`;return r};
  const show=()=>{if(!lay())return;t.classList.add('on');clearTimeout(tm);tm=setTimeout(()=>{dr==null&&!t.matches(':hover')&&t.classList.remove('on')},900)};
- document.addEventListener('scroll',e=>e.target==get()&&show(),true);
+ document.addEventListener('scroll',e=>{const el=get();if(e.target!=el)return;if(t.classList.contains('on')){h.style.transform=`translateY(${el.scrollTop/k}px)`;clearTimeout(tm);tm=setTimeout(()=>{dr==null&&!t.matches(':hover')&&t.classList.remove('on')},900)}else show()},{capture:true,passive:true});
  addEventListener('pointermove',e=>{const el=get();if(dr!=null){el.scrollTop=dr.s+(e.clientY-dr.y)*k;return}if(!el)return;const r=el.getBoundingClientRect();if(e.clientX>r.right-20&&e.clientX<=r.right+2&&e.clientY>r.top&&e.clientY<r.bottom)show()});
  t.onpointerdown=e=>{e.preventDefault();const el=get(),b=h.getBoundingClientRect();if(e.clientY<b.top||e.clientY>b.bottom)el.scrollTop=(e.clientY-t.getBoundingClientRect().top-b.height/2)*k;dr={y:e.clientY,s:el.scrollTop};t.classList.add('dr')};
  addEventListener('pointerup',()=>{if(dr!=null){dr=null;t.classList.remove('dr');show()}});t.onpointerleave=show}
