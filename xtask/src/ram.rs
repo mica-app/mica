@@ -44,7 +44,31 @@ pub fn gate(app: &Path) -> Result<(), String> {
     }
 }
 
+/// Make the throwaway data look like a normal user's: a first launch creates it, then the
+/// intro counts as seen. Otherwise the intro's web page is measured along with Home.
+fn warm_up(exe: &Path, tmp: &Path) -> Result<(), String> {
+    let a = launch(exe, tmp, &[])?;
+    std::thread::sleep(Duration::from_secs(8));
+    drop(a);
+    let db = std::fs::read_dir(tmp.join("data"))
+        .map_err(|e| format!("data folder: {e}"))?
+        .filter_map(|f| Some(f.ok()?.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "sqlite" || x == "db"))
+        .ok_or("gate ram: the first launch made no database")?;
+    let st = Command::new("/usr/bin/sqlite3")
+        .arg(&db)
+        .arg("INSERT INTO setting (key, value, updated_at) VALUES ('intro_done', 'true', 0) ON CONFLICT(key) DO UPDATE SET value = 'true'")
+        .status()
+        .map_err(|e| format!("sqlite3: {e}"))?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("gate ram: could not mark the intro as seen ({st})"))
+    }
+}
+
 fn measure(exe: &Path, tmp: &Path) -> Result<Vec<(&'static str, f64, f64)>, String> {
+    warm_up(exe, tmp)?;
     let before = pids(DECODER);
     let idle = {
         let a = launch(exe, tmp, &[])?;
