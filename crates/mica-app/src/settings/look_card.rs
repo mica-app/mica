@@ -223,7 +223,6 @@ impl Card {
             b.setIdentifier(Some(&NSString::from_str(id)));
             b.setFrame(rect(x, y, DOT_W, DOT + 26.0));
             b.setAccessibilityLabel(Some(&NSString::from_str(&format!("Colour: {name}"))));
-            self.addSubview(&b);
             let dot = flip(mtm, None, DOT / 2.0);
             dot.setFrame(rect(x + (DOT_W - DOT) / 2.0, y + 2.0, DOT, DOT));
             let root = dot.layer().unwrap_or_default();
@@ -261,6 +260,8 @@ impl Card {
             l.setAlignment(NSTextAlignment::Center);
             l.setFrame(rect(x, y + DOT + 6.0, DOT_W, 16.0));
             self.addSubview(&l);
+            // Over the dot and its name, or they take the click and the hover.
+            self.addSubview(&b);
             self.ivars()
                 .marks
                 .borrow_mut()

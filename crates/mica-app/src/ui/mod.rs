@@ -369,13 +369,17 @@ define_class!(
 
         #[unsafe(method(windowWillExitFullScreen:))]
         fn will_exit_full_screen(&self, _n: &NSNotification) {
-            guard(|| self.show_toolbar(true))
+            guard(|| {
+                self.show_toolbar(true);
+                crate::playback::window_left_full();
+            })
         }
 
         #[unsafe(method(windowDidResize:))]
         fn did_resize(&self, _n: &NSNotification) {
             guard(|| {
                 self.relayout();
+                crate::playback::full_resized();
                 if let Some(v) = self.ivars().v.borrow().as_ref() {
                     crate::background::resized(&v.root);
                 }
@@ -613,6 +617,15 @@ define_class!(
         #[unsafe(method(refreshPage:))]
         fn refresh_page(&self, _s: Option<&AnyObject>) {
             guard(|| self.refresh())
+        }
+
+        #[unsafe(method(closeVideo:))]
+        fn close_video(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                // Stopped first, so it does not move to the corner.
+                crate::playback::stop();
+                self.navigate(Route::Home);
+            })
         }
 
         #[unsafe(method(goBack:))]
@@ -1420,6 +1433,10 @@ impl Delegate {
                             }
                         }
                         "refresh" => d.refresh(),
+                        "audit" => d.test_audit(),
+                        // `wheel:600:500:-300`: a scroll wheel turned over that spot.
+                        other if other.starts_with("wheel:") => d.test_wheel(other),
+                        "switches" => d.test_switches(),
                         // `click:600:300`, `rclick:600:300`: real mouse events, from the top left.
                         other if other.contains("click:") => d.test_click(other),
                         other => {
@@ -1471,6 +1488,116 @@ impl Delegate {
     }
 
     #[cfg(feature = "test-hooks")]
+    fn test_wheel(&self, spec: &str) {
+        use objc2_core_graphics::{CGEvent, CGScrollEventUnit};
+        let p: Vec<f64> = spec
+            .split(':')
+            .skip(1)
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        let (Some(content), &[x, y, dy]) = (
+            self.ivars().window.get().and_then(|w| w.contentView()),
+            p.as_slice(),
+        ) else {
+            return;
+        };
+        let hit = content.hitTest(NSPoint::new(x, content.bounds().size.height - y));
+        let offset = || {
+            let g = self.ivars().home.borrow();
+            g.as_ref()
+                .map(|u| u.rows.scroll_view().contentView().bounds().origin.y)
+        };
+        let before = offset();
+        if let Some(e) =
+            CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 1, dy as i32, 0, 0)
+                .and_then(|c| NSEvent::eventWithCGEvent(&c))
+            && let Some(v) = &hit
+        {
+            v.scrollWheel(&e);
+        }
+        let name = hit.map(|v| v.class().name());
+        eprintln!("wheel: over {name:?} page {before:?} -> {:?}", offset());
+    }
+
+    /// Flip every switch on the page as a click does, and say which did not stick.
+    #[cfg(feature = "test-hooks")]
+    fn test_switches(&self) {
+        fn walk(v: &NSView, out: &mut Vec<Retained<NSSwitch>>) {
+            for s in v.subviews().iter().filter(|s| !s.isHidden()) {
+                match s.downcast_ref::<NSSwitch>() {
+                    Some(w) => out.push(w.retain()),
+                    None => walk(&s, out),
+                }
+            }
+        }
+        let mut all = Vec::new();
+        walk(&self.views().root, &mut all);
+        for w in all.iter().filter(|w| w.isEnabled()) {
+            let key = w.identifier().map(|i| i.to_string()).unwrap_or_default();
+            let read = || state::settings().get_raw(&key);
+            let before = read();
+            w.setState(isize::from(w.state() == 0));
+            // SAFETY: the switch's own action on its own target.
+            unsafe { w.sendAction_to(w.action(), w.target().as_deref()) };
+            let ok = read().is_some() && read() != before;
+            eprintln!(
+                "switch: {} {key} {before:?} -> {:?}",
+                if ok { "ok" } else { "DEAD" },
+                read()
+            );
+        }
+    }
+
+    /// Every control on screen must be what a click on its middle reaches.
+    #[cfg(feature = "test-hooks")]
+    fn test_audit(&self) {
+        fn walk(v: &NSView, out: &mut Vec<Retained<NSControl>>) {
+            for s in v.subviews().iter().filter(|s| !s.isHidden()) {
+                if let Some(c) = s.downcast_ref::<NSControl>()
+                    && c.downcast_ref::<NSTextField>().is_none()
+                    && c.isEnabled()
+                    && c.action().is_some()
+                {
+                    out.push(c.retain());
+                }
+                walk(&s, out);
+            }
+        }
+        let Some(content) = self.ivars().window.get().and_then(|w| w.contentView()) else {
+            return;
+        };
+        let mut all = Vec::new();
+        walk(&content, &mut all);
+        let (mut seen, mut dead) = (0, 0);
+        for c in &all {
+            let r = c.visibleRect();
+            let b = c.bounds();
+            // Scrolled away or cut off: not on screen.
+            if r.size.width < b.size.width * 0.9 || r.size.height < b.size.height * 0.9 {
+                continue;
+            }
+            seen += 1;
+            let mid = NSPoint::new(b.size.width / 2.0, b.size.height / 2.0);
+            let hit = content.hitTest(c.convertPoint_toView(mid, None));
+            if hit.is_none() || c.downcast_ref::<NSScroller>().is_some() {
+                continue;
+            }
+            if !hit.as_ref().is_some_and(|h| h.isDescendantOf(c)) {
+                dead += 1;
+                eprintln!(
+                    "audit: DEAD {:?} {:?} {:?} under {:?}",
+                    c.accessibilityLabel().map(|l| l.to_string()),
+                    c.action(),
+                    c.convertRect_toView(b, None),
+                    hit.map(|h| h.class().name())
+                );
+            }
+        }
+        let route = self.ivars().route.borrow().clone();
+        eprintln!("audit: {route:?} {seen} controls, {dead} dead");
+    }
+
+    #[cfg(feature = "test-hooks")]
     fn test_click(&self, spec: &str) {
         let mut p = spec
             .split(':')
@@ -1505,6 +1632,13 @@ impl Delegate {
             // SAFETY: the button's own action on its own target.
             let sent = unsafe { b.sendAction_to(b.action(), b.target().as_deref()) };
             eprintln!("test: button sent {sent}");
+            return;
+        }
+        if let Some(s) = hit.as_ref().and_then(|v| v.downcast_ref::<NSSwitch>()) {
+            s.setState(i64::from(s.state() == 0) as isize);
+            // SAFETY: the switch's own action on its own target.
+            let sent = unsafe { s.sendAction_to(s.action(), s.target().as_deref()) };
+            eprintln!("test: switch sent {sent}");
             return;
         }
         // Cards take a real event; other views get the press directly, because a window that
@@ -1637,6 +1771,7 @@ impl Delegate {
             &bar.root,
             &bar.back,
             &bar.refresh,
+            &bar.close,
         ] {
             root.addSubview(v);
         }

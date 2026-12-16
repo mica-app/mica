@@ -255,7 +255,8 @@ Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The
 
 ### First on 17 December (owner)
 
-- Search suggestions are on by default and work like YouTube's: words only, on every letter. The welcome screens and Settings > Privacy say that typed letters go to YouTube, with the switch to turn it off. Never in a private session.
+- Done on the 16th: search suggestions are on by default, words only, YouTube's own list. Still to do: the welcome screens and Settings > Privacy say that typed letters go to YouTube, with the switch to turn it off. Never in a private session.
+- Right-click on a category on Home or in Settings: Always keep on Home, Mark as favourite (moves to the top and gets more videos), Never show, Remove category.
 - Hiding Shorts: the switch moves to Settings > Home, removes Shorts from every row at once, and a second switch removes Shorts from the bar.
 
 ### Full screen, 16 December

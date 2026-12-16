@@ -544,7 +544,7 @@ settings! {
     SegOutro: SegmentAction = "segment_outro", SegmentAction::Ignore;
     SegOffTopic: SegmentAction = "segment_off_topic", SegmentAction::Ignore;
     /// Off by default: nothing typed leaves the Mac unless the user opts in.
-    SearchSuggestionsOnline: bool = "search_suggestions_online", false;
+    SearchSuggestionsOnline: bool = "search_suggestions_online", true;
 }
 
 #[cfg(test)]

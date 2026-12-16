@@ -392,13 +392,16 @@ mod tests {
     }
 
     #[test]
-    fn online_suggestions_only_while_opted_in() {
+    fn online_suggestions_follow_the_setting() {
         use crate::settings::{MemoryBackend, SearchSuggestionsOnline, SponsorSkip};
         let u = url("https://suggestqueries-clients6.youtube.com/complete/search?q=ab");
         let p = Policy::default();
         let s = crate::Settings::new(MemoryBackend::default());
         p.follow(&s);
-        assert!(!p.allows(&u), "off by default");
+        assert!(p.allows(&u), "on by default (owner, 2026-12-16)");
+        s.set::<SearchSuggestionsOnline>(false);
+        p.follow(&s);
+        assert!(!p.allows(&u));
         assert!(!p.is_on(OptIn::SponsorBlock), "sponsor skip is opt-in");
         s.set::<SearchSuggestionsOnline>(true);
         s.set::<SponsorSkip>(true);

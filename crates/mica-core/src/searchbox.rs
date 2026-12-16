@@ -24,7 +24,7 @@ pub struct Entry {
 pub struct Inputs<'a> {
     pub typed: &'a str,
     pub recents: &'a [String],
-    /// YouTube's suggestions, the last answer that still fits the typed text.
+    /// YouTube's suggestions as it sent them, corrections of the spelling included.
     pub suggestions: &'a [String],
     pub own: &'a [String],
     pub suggestions_on: bool,
@@ -71,7 +71,7 @@ pub fn entries(i: &Inputs) -> Vec<Entry> {
         push(&mut out, Kind::Recent, r);
     }
     if i.suggestions_on {
-        for s in i.suggestions.iter().filter(|s| fits(s, typed)) {
+        for s in i.suggestions {
             push(&mut out, Kind::Suggestion, s);
         }
     } else {
@@ -237,6 +237,13 @@ mod tests {
             Act::AddHome("football".into())
         );
         assert_eq!(rows[0].kind, Kind::Suggestion);
+    }
+
+    #[test]
+    fn youtubes_spelling_corrections_are_shown() {
+        let sug = s(&["football highlights"]);
+        let rows = entries(&inputs("footbal hihglights", &[], &sug));
+        assert_eq!(rows[0].text, "football highlights");
     }
 
     #[test]

@@ -327,6 +327,13 @@ impl Player {
         }
     }
 
+    /// Width over height of the picture, once it shows.
+    pub fn shape(&self) -> Option<f64> {
+        // SAFETY: property reads.
+        let z = unsafe { self.layer.videoRect() }.size;
+        (z.width > 0.0 && z.height > 0.0).then(|| z.width / z.height)
+    }
+
     pub fn is_playing(&self) -> bool {
         // SAFETY: property read.
         unsafe { self.player.timeControlStatus() != AVPlayerTimeControlStatus::Paused }

@@ -29,7 +29,7 @@ thread_local!(static ROW_BUILD: std::cell::Cell<u64> = const { std::cell::Cell::
 thread_local!(static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) });
 
 pub(crate) struct HomeUi {
-    rows: Rows,
+    pub(super) rows: Rows,
     hero: Rc<RefCell<Hero>>,
     input: home::Input,
     /// Progress and "N min left" for each carry-on video, in the same order.

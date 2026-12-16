@@ -36,8 +36,22 @@ pub(crate) fn set_mini(on: bool) {
     MINI.set(on);
 }
 
-fn strip_height(host: &NSView) -> f64 {
-    if host.isInFullScreenMode() {
+thread_local! {
+    /// Where the video came from while it fills the screen.
+    static FULL_FROM: std::cell::RefCell<Option<Retained<NSView>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Full screen began with the video, so it ends with it.
+    static FULL_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The video fills the screen: a view over the page in the window's own full screen, so
+/// swiping between spaces and Mission Control work as in any app.
+fn is_full_screen() -> bool {
+    FULL_FROM.with_borrow(Option::is_some)
+}
+
+fn strip_height(_host: &NSView) -> f64 {
+    if is_full_screen() {
         0.0
     } else if MINI.get() {
         SEEK_LINE
@@ -199,6 +213,11 @@ define_class!(
             })
         }
 
+        #[unsafe(method(theatre:))]
+        fn theatre(&self, _s: Option<&AnyObject>) {
+            guard(|| act(Act::Theatre))
+        }
+
         #[unsafe(method(fullScreen:))]
         fn full_screen(&self, _s: Option<&AnyObject>) {
             guard(toggle_full_screen)
@@ -250,6 +269,7 @@ struct Controls {
     captions: Retained<NSPopUpButton>,
     pip: Retained<NSButton>,
     full: Retained<NSButton>,
+    wide: Retained<NSButton>,
     speed: Retained<NSButton>,
     /// Live streams: jump to the live edge.
     go_live: Retained<NSButton>,
@@ -259,6 +279,8 @@ struct Controls {
     /// Click-through view over the timeline that carries the gaps: the slider redraws its
     /// own layers on every value change and took foreign ones with it.
     gap_view: Retained<NSView>,
+    /// Full screen: darkens the picture under the controls, so they show on a bright video.
+    shade: Retained<objc2_quartz_core::CAGradientLayer>,
 }
 
 struct Notice {
@@ -594,6 +616,7 @@ fn build_controls(mtm: MainThreadMarker) {
     }
     go_live.setHidden(true);
     let full = icon(crate::playicons::FULL, "Full screen", sel!(fullScreen:));
+    let wide = icon(crate::playicons::WIDE, "Theatre mode", sel!(theatre:));
     let pip = icon(
         crate::playicons::PIP,
         "Picture in picture",
@@ -628,11 +651,30 @@ fn build_controls(mtm: MainThreadMarker) {
         &captions,
         &pip,
         &full,
+        &wide,
         &speed,
         &go_live,
         &chapter,
     ] {
         host.addSubview(v);
+    }
+    let shade = objc2_quartz_core::CAGradientLayer::new();
+    let (top, bottom) = (
+        color_a(0x000000, 0.0).CGColor(),
+        color_a(0x000000, 0.72).CGColor(),
+    );
+    // SAFETY: CGColor objects are what the layer expects.
+    unsafe {
+        let as_obj =
+            |c: &Retained<objc2_core_graphics::CGColor>| &*(&**c as *const _ as *const AnyObject);
+        shade.setColors(Some(&objc2_foundation::NSArray::from_slice(&[
+            as_obj(&top),
+            as_obj(&bottom),
+        ])));
+    }
+    shade.setHidden(true);
+    if let Some(root) = host.layer() {
+        root.addSublayer(&shade);
     }
     let idx = with(|s| QUALITIES.iter().position(|q| q.1 == s.height)).flatten();
     if let Some(i) = idx {
@@ -650,11 +692,13 @@ fn build_controls(mtm: MainThreadMarker) {
             captions,
             pip,
             full,
+            wide,
             speed,
             go_live,
             chapter,
             gaps: std::cell::RefCell::new(Vec::new()),
             gap_view,
+            shade,
         })
     });
 }
@@ -934,11 +978,10 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         }
         Act::Seek(d) => {
             seek_by(f64::from(d));
-            Some(format!(
-                "{} {} s",
-                if d < 0 { "Back" } else { "Forward" },
-                d.abs()
-            ))
+            if let Some(host) = with(|s| s.player.is_some().then(|| s.host.clone())).flatten() {
+                crate::keyhud::skipped(&host, f64::from(d), pic_rect(&host));
+            }
+            None
         }
         Act::Volume(d) => with(|s| {
             let p = s.player.as_ref()?;
@@ -1089,6 +1132,17 @@ pub(crate) fn set_next(id: &str, next: Option<String>) {
     });
     // The controls may already be laid out, without a Next button.
     relayout();
+}
+
+thread_local!(static SHAPE: std::cell::Cell<f64> = const { std::cell::Cell::new(16.0 / 9.0) });
+const USUAL_SHAPE: f64 = 16.0 / 9.0;
+
+/// Width over height of the playing video once it is known. Tall videos keep the usual box.
+pub(crate) fn shape() -> f64 {
+    with(|s| s.player.as_ref().and_then(Player::shape))
+        .flatten()
+        .filter(|r| (*r - USUAL_SHAPE).abs() > 0.03)
+        .map_or(USUAL_SHAPE, |r| r.clamp(4.0 / 3.0, 2.4))
 }
 
 /// The dark backdrop goes clear so the card's picture under the video shows.
@@ -1251,6 +1305,7 @@ pub(crate) fn minimize(mtm: MainThreadMarker, root: &NSView, title: &str, channe
     .flatten() else {
         return false;
     };
+    leave_full(&host, true);
     crate::corner::show(mtm, root, &host, &id, title, channel);
     true
 }
@@ -1277,10 +1332,6 @@ fn toggle() {
     });
     refresh();
     sync_now_playing();
-}
-
-fn is_full_screen() -> bool {
-    with(|s| s.host.isInFullScreenMode()).unwrap_or(false)
 }
 
 fn pip_on() -> bool {
@@ -1534,12 +1585,79 @@ fn toggle_full_screen() {
     let Some(host) = with(|s| s.host.clone()) else {
         return;
     };
-    if host.isInFullScreenMode() {
-        // SAFETY: plain AppKit call, no options.
-        unsafe { host.exitFullScreenModeWithOptions(None) };
-    } else if let Some(screen) = host.window().and_then(|w| w.screen()) {
-        // SAFETY: plain AppKit call, no options.
-        let _ = unsafe { host.enterFullScreenMode_withOptions(&screen, None) };
+    if is_full_screen() {
+        leave_full(&host, true);
+        return;
+    }
+    let (Some(win), Some(root)) = (
+        host.window(),
+        crate::with_app_ref(|d| d.views().root.clone()),
+    ) else {
+        return;
+    };
+    // SAFETY: property read on the main thread.
+    let Some(from) = (unsafe { host.superview() }) else {
+        return;
+    };
+    FULL_FROM.set(Some(from));
+    host.removeFromSuperview();
+    root.addSubview(&host);
+    host.setFrame(root.bounds());
+    if let Some(l) = host.layer() {
+        l.setBackgroundColor(Some(&color(0x000000).CGColor()));
+    }
+    let window_full = win.styleMask().contains(NSWindowStyleMask::FullScreen);
+    FULL_WINDOW.set(!window_full);
+    if !window_full {
+        switch_window(&win);
+    }
+    relayout();
+}
+
+/// A hidden test window never takes the screen.
+fn switch_window(win: &NSWindow) {
+    if std::env::var_os("MICA_TEST_WINDOW").is_none() {
+        win.toggleFullScreen(None);
+    }
+}
+
+/// Put the video back where it was; `window`: end the window's full screen if it began
+/// with the video.
+fn leave_full(host: &NSView, window: bool) {
+    let Some(from) = FULL_FROM.take() else { return };
+    let win = host.window();
+    host.removeFromSuperview();
+    from.addSubview(host);
+    if let Some(l) = host.layer() {
+        l.setBackgroundColor(None);
+    }
+    if FULL_WINDOW.replace(false)
+        && window
+        && let Some(w) = win
+        && w.styleMask().contains(NSWindowStyleMask::FullScreen)
+    {
+        switch_window(&w);
+    }
+    crate::watchside::host_back(host);
+    crate::with_app(|d| d.layout_watch());
+    relayout();
+}
+
+/// The window changed size: the video goes on filling it.
+pub(crate) fn full_resized() {
+    if is_full_screen()
+        && let Some(host) = with(|s| s.host.clone())
+        // SAFETY: property read on the main thread.
+        && let Some(root) = unsafe { host.superview() }
+    {
+        host.setFrame(root.bounds());
+    }
+}
+
+/// The window leaves full screen some other way (the green button, a menu).
+pub(crate) fn window_left_full() {
+    if let Some(host) = with(|s| s.host.clone()) {
+        leave_full(&host, false);
     }
 }
 
@@ -1688,6 +1806,12 @@ fn fmt_time(s: f64) -> String {
 
 /// Every 0.5 s: controls, the stall nudge (each second), progress saving, autoplay.
 fn tick() {
+    // The video's own shape is known a moment after it starts: a wide film gets a wide box,
+    // without bands above and below it.
+    let now = shape();
+    if (SHAPE.replace(now) - now).abs() > 0.01 {
+        crate::with_app(|d| d.layout_watch());
+    }
     retime_or_quit();
     refresh();
     auto_hide();
@@ -1842,7 +1966,7 @@ fn refresh() {
 }
 
 impl Controls {
-    fn views(&self) -> [&NSView; 14] {
+    fn views(&self) -> [&NSView; 15] {
         [
             &self.gap_view,
             &self.play,
@@ -1855,6 +1979,7 @@ impl Controls {
             &self.captions,
             &self.pip,
             &self.full,
+            &self.wide,
             &self.speed,
             &self.go_live,
             &self.chapter,
@@ -1879,6 +2004,10 @@ fn auto_hide() {
             s.shown = want;
             for v in c.views() {
                 crate::keyhud::set_opacity(v, if want { 1.0 } else { 0.0 });
+            }
+            crate::keyhud::fade_layer(&c.shade, if want { 1.0 } else { 0.0 }, 0.26);
+            if !want {
+                NSCursor::setHiddenUntilMouseMoves(true);
             }
         }
     });
@@ -1914,7 +2043,7 @@ pub(crate) fn relayout() {
     with(|s| {
         let b = s.host.bounds();
         let (w, h) = (b.size.width, b.size.height);
-        let full = s.host.isInFullScreenMode();
+        let full = is_full_screen();
         let pic = pic_rect(&s.host);
         objc2_quartz_core::CATransaction::begin();
         objc2_quartz_core::CATransaction::setDisableActions(true);
@@ -1925,7 +2054,7 @@ pub(crate) fn relayout() {
             if s.height == Height::Auto && state::get::<SmartQuality>() && !full {
                 let backing = s.host.window().map_or(2.0, |w| w.backingScaleFactor());
                 p.fit_lines(((pic.size.height * backing).ceil() as u32).clamp(360, 1080));
-            } else if full {
+            } else if full && s.height == Height::Auto {
                 p.fit_lines(1080);
             }
             objc2_quartz_core::CATransaction::begin();
@@ -1941,6 +2070,7 @@ pub(crate) fn relayout() {
             s.idle = 0;
             s.shown = true;
             if let Some(c) = &s.controls {
+                crate::keyhud::fade_layer(&c.shade, 1.0, 0.0);
                 for v in c.views() {
                     crate::keyhud::set_opacity(v, 1.0);
                 }
@@ -1978,6 +2108,12 @@ pub(crate) fn relayout() {
             ] {
                 v.setHidden(compact || mini);
             }
+            c.wide.setHidden(compact || mini || full);
+            objc2_quartz_core::CATransaction::begin();
+            objc2_quartz_core::CATransaction::setDisableActions(true);
+            c.shade.setHidden(!full);
+            c.shade.setFrame(rect(0.0, h - 190.0, w, 190.0));
+            objc2_quartz_core::CATransaction::commit();
             if mini {
                 c.seek
                     .setFrame(rect(8.0, y, (w - 16.0).max(40.0), SEEK_LINE));
@@ -2004,7 +2140,7 @@ pub(crate) fn relayout() {
             }
             let tw = if s.live { 172.0 } else { 110.0 };
             c.time.setFrame(rect(x, row + 9.0, tw, 18.0));
-            let right = if compact { w - 8.0 } else { w - 348.0 };
+            let right = if compact { w - 8.0 } else { w - 388.0 };
             c.chapter.setFrame(rect(
                 x + tw + 4.0,
                 row + 9.0,
@@ -2013,10 +2149,15 @@ pub(crate) fn relayout() {
             ));
             c.chapter.setHidden(mini || compact || s.live);
             c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
-            c.pip.setFrame(rect(w - 84.0, row, 36.0, 36.0));
-            c.quality.setFrame(rect(w - 184.0, row + 5.0, 92.0, 26.0));
-            c.captions.setFrame(rect(w - 296.0, row + 5.0, 104.0, 26.0));
-            c.speed.setFrame(rect(w - 348.0, row + 3.0, 48.0, 30.0));
+            c.wide.setFrame(rect(w - 84.0, row, 36.0, 36.0));
+            let left = if full { 0.0 } else { 40.0 };
+            c.pip.setFrame(rect(w - 84.0 - left, row, 36.0, 36.0));
+            c.quality
+                .setFrame(rect(w - 184.0 - left, row + 5.0, 92.0, 26.0));
+            c.captions
+                .setFrame(rect(w - 296.0 - left, row + 5.0, 104.0, 26.0));
+            c.speed
+                .setFrame(rect(w - 348.0 - left, row + 3.0, 48.0, 30.0));
             if s.gap_for.1 != c.seek.frame().size.width {
                 s.gap_for = (0.0, 0.0);
             }
@@ -2048,10 +2189,7 @@ pub(crate) fn stop() {
         // SAFETY: observer token from addObserverForName.
         unsafe { NSNotificationCenter::defaultCenter().removeObserver(o.as_ref()) };
     }
-    if s.host.isInFullScreenMode() {
-        // SAFETY: plain AppKit call, no options.
-        unsafe { s.host.exitFullScreenModeWithOptions(None) };
-    }
+    leave_full(&s.host, true);
     if !system::pip_held() {
         crate::sponsor::end();
     }
@@ -2519,7 +2657,7 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
                 p.muted(),
                 p.speed(),
                 p.is_playing(),
-                s.host.isInFullScreenMode(),
+                is_full_screen(),
                 crate::keyhud::help_open(),
                 crate::corner::active().is_some()
             )

@@ -105,6 +105,15 @@ define_class!(
 
 struct ScrollIvars(RefCell<Option<Rc<dyn Fn()>>>, RefCell<Option<KeyHandler>>);
 
+thread_local! {
+    /// The way the scroll gesture in progress went first; `None` before it has moved.
+    static SIDEWAYS: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+fn sideways(decided: Option<bool>, dx: f64, dy: f64) -> Option<bool> {
+    decided.or_else(|| (dx != 0.0 || dy != 0.0).then(|| dx.abs() > dy.abs()))
+}
+
 define_class!(
     /// A row's horizontal scroller: tells the pool whenever the visible part moves.
     #[unsafe(super(NSScrollView))]
@@ -128,6 +137,29 @@ define_class!(
                 }
                 // SAFETY: the superclass implements this method with this signature.
                 let _: () = unsafe { msg_send![super(self), keyDown: e] };
+            })
+        }
+
+        /// A row only scrolls sideways: up and down belong to the page under the pointer.
+        /// The direction a gesture starts in holds until its momentum ends.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, e: &NSEvent) {
+            guard(|| {
+                let begins = e.phase().intersects(NSEventPhase::Began | NSEventPhase::MayBegin)
+                    || (e.phase().is_empty() && e.momentumPhase().is_empty());
+                let way = sideways(
+                    (!begins).then(|| SIDEWAYS.get()).flatten(),
+                    e.scrollingDeltaX(),
+                    e.scrollingDeltaY(),
+                );
+                SIDEWAYS.set(way);
+                if way == Some(true) {
+                    // SAFETY: the superclass implements this method with this signature.
+                    let _: () = unsafe { msg_send![super(self), scrollWheel: e] };
+                // SAFETY: property read on the main thread.
+                } else if let Some(page) = unsafe { self.nextResponder() } {
+                    page.scrollWheel(e);
+                }
             })
         }
 
@@ -1103,4 +1135,18 @@ fn release_row(r: &mut Row) {
         }
     }
     r.free.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn up_and_down_over_a_row_go_to_the_page() {
+        use super::sideways;
+        assert_eq!(sideways(None, 0.0, -3.0), Some(false));
+        assert_eq!(sideways(None, 4.0, 1.0), Some(true));
+        assert_eq!(sideways(None, 0.0, 0.0), None, "not moved yet");
+        // A wobble does not change the direction of a gesture.
+        assert_eq!(sideways(Some(false), 9.0, 1.0), Some(false));
+        assert_eq!(sideways(Some(true), 0.0, 5.0), Some(true));
+    }
 }

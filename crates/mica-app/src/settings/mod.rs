@@ -1205,7 +1205,7 @@ impl Controller {
         let Some(key) = s.key else { return };
         let value = match s.control {
             Control::Toggle => c
-                .downcast_ref::<NSButton>()
+                .downcast_ref::<NSSwitch>()
                 .map(|b| Value::Bool(b.state() == NSControlStateValueOn)),
             Control::Choice(opts) => c
                 .downcast_ref::<NSPopUpButton>()

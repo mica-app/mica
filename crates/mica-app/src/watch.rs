@@ -41,10 +41,16 @@ pub(crate) fn toggle_wide() -> bool {
 
 /// The picture's height for a column `width` wide in a view `view_h` high: 16:9, but low
 /// enough that the title and the first comments show below it.
-pub(crate) fn picture_size(width: f64, view_h: f64) -> (f64, f64) {
-    let cap = (view_h * 0.52).max(view_h - 420.0).max(240.0);
-    let h = (width * 9.0 / 16.0).min(cap).round();
-    ((h * 16.0 / 9.0).round().min(width), h)
+pub(crate) fn picture_size(width: f64, view_h: f64, shape: f64) -> (f64, f64) {
+    // Theatre mode gives the picture the height, down to the title.
+    let cap = if WIDE.get() {
+        view_h - 150.0
+    } else {
+        (view_h * 0.52).max(view_h - 340.0)
+    }
+    .max(240.0);
+    let h = (width / shape).min(cap).round();
+    ((h * shape).round().min(width), h)
 }
 
 pub(crate) struct WatchViews {
@@ -903,7 +909,7 @@ impl Delegate {
         let main_w = width - 2.0 * PAD - if two { COLUMN_GAP - PAD } else { 0.0 };
         let x = PAD;
         let mut y = 20.0;
-        let (vw, ph) = picture_size(main_w, view_h);
+        let (vw, ph) = picture_size(main_w, view_h, crate::playback::shape());
         let strip = crate::playback::STRIP_H;
         w.player.setFrame(rect(x, y, vw, ph + strip));
         if let Some(p) = &w.poster {
@@ -1685,13 +1691,13 @@ mod tests {
     #[test]
     fn picture_leaves_room_for_the_title_and_comments() {
         // 1440 x 900: the page is about 856 wide and 900 high.
-        let (w, h) = super::picture_size(856.0, 900.0);
+        let (w, h) = super::picture_size(856.0, 900.0, 16.0 / 9.0);
         assert!(
             h <= 900.0 - 400.0 && (w / h - 16.0 / 9.0).abs() < 0.02,
             "{w} {h}"
         );
         // A narrow window keeps 16:9 and never exceeds its column.
-        let (w, h) = super::picture_size(400.0, 900.0);
+        let (w, h) = super::picture_size(400.0, 900.0, 16.0 / 9.0);
         assert_eq!((w, h), (400.0, 225.0));
     }
 

@@ -14,7 +14,7 @@ use crate::guard;
 use crate::theme::*;
 use crate::ui::{FlipView, attributed, flip, pill_button, rect, text_button};
 
-pub(crate) const SIDE_W: f64 = 400.0;
+pub(crate) const SIDE_W: f64 = 352.0;
 const TABS_H: f64 = 36.0;
 const CHAPTER_H: f64 = 32.0;
 
@@ -364,6 +364,22 @@ pub(crate) fn dock(host: &NSView) {
         );
         s.docked = Some(objc2::rc::Retained::from(host));
         s.to_video.setHidden(false);
+    });
+}
+
+/// After full screen a docked player goes back under the click area over it.
+pub(crate) fn host_back(host: &NSView) {
+    SIDE.with_borrow(|s| {
+        if let Some(s) = s
+            && s.docked.is_some()
+        {
+            host.removeFromSuperview();
+            s.root.addSubview_positioned_relativeTo(
+                host,
+                NSWindowOrderingMode::Below,
+                Some(&s.to_video),
+            );
+        }
     });
 }
 

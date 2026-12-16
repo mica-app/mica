@@ -46,6 +46,8 @@ pub(crate) struct NavBar {
     pub(crate) back: Retained<NSButton>,
     /// Docked under the bar: ask again and swap in what changed (⌘R does the same).
     pub(crate) refresh: Retained<NSButton>,
+    /// In Refresh's place on the video page: stop the video and go Home.
+    pub(crate) close: Retained<NSButton>,
 }
 
 /// Fill of the glass: `soft` nearly opaque, so cards moving under the bar do not show.
@@ -126,12 +128,29 @@ pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar
     refresh.addSubview(&rtext);
     refresh.setAccessibilityLabel(Some(ns_string!("Refresh")));
     refresh.setToolTip(Some(ns_string!("Refresh (⌘R)")));
+    let close = text_button(mtm, "", target, sel!(closeVideo:));
+    style_glass(&close, BACK_H / 2.0);
+    let cross = icons::view(
+        mtm,
+        crate::playicons::CLOSE,
+        18.0,
+        &color(pal().ink).CGColor(),
+    );
+    cross.setFrameOrigin(NSPoint::new(20.0, 14.0));
+    close.addSubview(&cross);
+    let ctext = label_ink(mtm, "Close");
+    ctext.setFrame(rect(44.0, 14.0, 50.0, 18.0));
+    close.addSubview(&ctext);
+    close.setAccessibilityLabel(Some(ns_string!("Close the video")));
+    close.setToolTip(Some(ns_string!("Close the video and go Home")));
+    close.setHidden(true);
     NavBar {
         root,
         items,
         rule,
         back,
         refresh,
+        close,
     }
 }
 
@@ -228,6 +247,9 @@ impl Delegate {
         b.refresh
             .setFrame(rect(BAR_X, y + BAR_H + BACK_GAP, BAR_W, BACK_H));
         b.refresh.setHidden(hidden || !route.can_refresh());
+        b.close.setFrame(b.refresh.frame());
+        b.close
+            .setHidden(hidden || !matches!(route, Route::Watch(_)));
     }
 
     /// Selected item white with black text, the rest quiet; the count on Subscriptions.

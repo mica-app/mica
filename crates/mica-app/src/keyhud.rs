@@ -126,16 +126,46 @@ pub(crate) fn flash(mtm: MainThreadMarker, host: &NSView, text: &str, pic: NSRec
     });
 }
 
+/// Skipping: two arrows and the seconds at the side it goes to, as on YouTube.
+pub(crate) fn skipped(host: &NSView, secs: f64, pic: NSRect) {
+    let ahead = secs > 0.0;
+    let x = pic.origin.x + pic.size.width * if ahead { 0.84 } else { 0.16 };
+    let svg = if ahead {
+        crate::playicons::AHEAD
+    } else {
+        crate::playicons::BEHIND
+    };
+    let words = format!("{} seconds", secs.abs());
+    sign(
+        host,
+        svg,
+        (x, pic.origin.y + pic.size.height / 2.0),
+        Some(&words),
+    );
+}
+
 /// The round play or pause sign in the middle of the picture: it grows a little and fades.
 /// Under Reduce Motion it only fades.
 pub(crate) fn pulse(host: &NSView, svg: &str, pic: NSRect) {
+    let mid = (
+        pic.origin.x + pic.size.width / 2.0,
+        pic.origin.y + pic.size.height / 2.0,
+    );
+    sign(host, svg, mid, None);
+}
+
+fn sign(host: &NSView, svg: &str, at: (f64, f64), words: Option<&str>) {
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_quartz_core::{
         CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CAShapeLayer,
     };
-    const D: f64 = 72.0;
     const ICON: f64 = 34.0;
-    const SECS: f64 = 0.5;
+    #[allow(non_snake_case)]
+    let (D, SECS) = if words.is_some() {
+        (112.0, 0.7)
+    } else {
+        (72.0, 0.5)
+    };
     PULSE.with_borrow_mut(|p| {
         if let Some(old) = p.take() {
             old.removeFromSuperlayer();
@@ -144,16 +174,17 @@ pub(crate) fn pulse(host: &NSView, svg: &str, pic: NSRect) {
     let Some(root) = host.layer() else { return };
     let disc = CALayer::new();
     disc.setBounds(CGRect::new(CGPoint::ZERO, CGSize::new(D, D)));
-    disc.setPosition(CGPoint::new(
-        pic.origin.x + pic.size.width / 2.0,
-        pic.origin.y + pic.size.height / 2.0,
-    ));
+    disc.setPosition(CGPoint::new(at.0, at.1));
     disc.setCornerRadius(D / 2.0);
     disc.setBackgroundColor(Some(&color_a(0x0B0E10, 0.62).CGColor()));
     disc.setZPosition(5.0);
     let sign = CAShapeLayer::new();
-    let at = (D - ICON) / 2.0;
-    sign.setFrame(CGRect::new(CGPoint::new(at, at), CGSize::new(ICON, ICON)));
+    let (ix, iy) = ((D - ICON) / 2.0, (D - ICON) / 2.0);
+    let up = if words.is_some() { 12.0 } else { 0.0 };
+    sign.setFrame(CGRect::new(
+        CGPoint::new(ix, iy - up),
+        CGSize::new(ICON, ICON),
+    ));
     sign.setPath(Some(&crate::icons::cg_path(
         &crate::icons::parse(svg),
         ICON,
@@ -168,6 +199,19 @@ pub(crate) fn pulse(host: &NSView, svg: &str, pic: NSRect) {
         2.0
     });
     disc.addSublayer(&sign);
+    if let Some(words) = words {
+        let t = objc2_quartz_core::CATextLayer::new();
+        // SAFETY: an attributed string is valid text layer content.
+        unsafe { t.setString(Some(&crate::ui::attributed(words, 13.0, true, BADGE_INK))) };
+        // SAFETY: framework constant, only read.
+        t.setAlignmentMode(unsafe { objc2_quartz_core::kCAAlignmentCenter });
+        t.setContentsScale(host.window().map_or(2.0, |w| w.backingScaleFactor()));
+        t.setFrame(CGRect::new(
+            CGPoint::new(0.0, D / 2.0 + 14.0),
+            CGSize::new(D, 18.0),
+        ));
+        disc.addSublayer(&t);
+    }
     disc.setOpacity(0.0);
     root.addSublayer(&disc);
     let run = |key: &NSString, from: f64, to: f64| {

@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use mica_core::searchbox::{self as sb, Act, Entry, Inputs, Kind};
-use mica_core::settings::SearchSuggestionsOnline;
+use mica_core::settings::{PrivateSession, SearchSuggestionsOnline};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -216,8 +216,9 @@ fn begin(mtm: MainThreadMarker) {
     let _ = mtm;
 }
 
+/// Never in a private session: each letter goes to YouTube.
 fn suggestions_on() -> bool {
-    crate::state::get::<SearchSuggestionsOnline>()
+    crate::state::get::<SearchSuggestionsOnline>() && !crate::state::get::<PrivateSession>()
 }
 
 /// A key changed the words: rewrite the list from what is known, then ask for more.
@@ -251,22 +252,22 @@ fn rewrite() {
         Vec::new()
     };
     let m = mode();
-    let have_cat = {
-        let list = mica_core::categories::parse(&crate::state::get::<
-            mica_core::settings::HomeCategories,
-        >());
-        list.iter().any(|c| c.eq_ignore_ascii_case(&typed))
-    };
     let entries = ST.with_borrow(|s| {
-        let cached = s.cache.get(&typed.to_lowercase()).unwrap_or(&s.last.1);
+        // Until the answer for these words is here, what still fits of the last one.
+        let low = typed.to_lowercase();
+        let suggestions = s.cache.get(&low).cloned().unwrap_or_else(|| {
+            let fits = |t: &&String| t.to_lowercase().contains(&low);
+            s.last.1.iter().filter(fits).cloned().collect()
+        });
         sb::entries(&Inputs {
             typed: &typed,
             recents: &s.recents,
-            suggestions: cached,
+            suggestions: &suggestions,
             own: if on { &[] } else { &own },
             suggestions_on: on,
             filter_page: m == Mode::Filter,
-            offer_add: m == Mode::Home && !have_cat,
+            // Only searches in this list, as on YouTube; Settings > Home adds categories.
+            offer_add: false,
         })
     });
     let keep = ST.with_borrow(|s| {
@@ -352,6 +353,8 @@ fn build_panel(mtm: MainThreadMarker) {
         let text = label(mtm, "", 15.0, false, pal().ink);
         let hit = text_button(mtm, "", Some(&c), sel!(dropRow:));
         hit.setTransparent(true);
+        // A row that took the focus would close the list before its click counted.
+        hit.setRefusesFirstResponder(true);
         hit.setTag(i as isize);
         let remove = text_button(mtm, "", Some(&c), sel!(dropRemove:));
         remove.setImage(
@@ -363,6 +366,7 @@ fn build_panel(mtm: MainThreadMarker) {
         );
         remove.setContentTintColor(Some(&color_a(pal().ink, 0.6)));
         remove.setTag(i as isize);
+        remove.setRefusesFirstResponder(true);
         remove.setToolTip(Some(ns_string!("Remove from recent searches")));
         for v in [
             icon.as_ref() as &NSView,
