@@ -735,7 +735,8 @@ impl Delegate {
             .window
             .get()
             .is_some_and(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
-        v.meter.setHidden(!on);
+        // The whole-app lock shows nothing but its own page.
+        v.meter.setHidden(!on || crate::lockin::app_locked());
         if on && (visible || v.meter.stringValue().length() == 0) {
             let mb = footprint_bytes().map_or(0, |b| b / (1024 * 1024));
             v.meter

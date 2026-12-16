@@ -225,7 +225,11 @@ pub(crate) fn load(d: &Delegate) {
             .filter(|(_, n)| spec.split('+').any(|t| n.to_lowercase().starts_with(t)))
             .map(|(w, _)| *w)
             .collect();
-        start(d, &what, Choice::Minutes(25), false);
+        let mins = std::env::var("MICA_TEST_LOCK_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(25);
+        start(d, &what, Choice::Minutes(mins), false);
         return;
     }
     let g = Gate::from_setting(&state::get::<LockIn>(), now_ms());

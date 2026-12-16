@@ -368,7 +368,19 @@ impl Delegate {
         if loading {
             return;
         }
-        if let Some(token) = token {
+        self.start_comments(token);
+    }
+
+    /// Fetch the first comments, or say why there are none: turned off, or locked.
+    fn start_comments(&self, token: Option<String>) {
+        if crate::lockin::covers(mica_core::lock::What::Comments) {
+            let row = self.notice_row(mica_core::lock::What::Comments);
+            if let Some(w) = self.ivars().watch.borrow_mut().as_mut() {
+                w.doc.addSubview(&row);
+                w.comments.push(row);
+            }
+            self.layout_watch();
+        } else if let Some(token) = token {
             self.fetch_comments(token);
         } else {
             self.set_comments_head("Comments are turned off or unavailable.");
@@ -443,7 +455,10 @@ impl Delegate {
         let mtm = self.mtm();
         let t = self.target();
         crate::dearrow::want(&page.id);
-        let rows: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+        let mut rows: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+        if crate::lockin::covers(mica_core::lock::What::Next) {
+            rows = vec![self.notice_row(mica_core::lock::What::Next)];
+        }
         let chapters: Vec<_> = page
             .chapters
             .iter()
@@ -504,11 +519,7 @@ impl Delegate {
             crate::ui::remove_after_fade(s.outer);
         }
         self.layout_watch();
-        if let Some(token) = page.comments_token {
-            self.fetch_comments(token);
-        } else {
-            self.set_comments_head("Comments are turned off or unavailable.");
-        }
+        self.start_comments(page.comments_token);
     }
 
     /// Watch the page's scroll position: the player docks to the column when the picture

@@ -290,6 +290,11 @@ define_class!(
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
+                // A locked app loads nothing, so the opening animation would wait for a
+                // Home that never comes: the calm page replaces it at once.
+                if crate::lockin::app_locked() {
+                    crate::launch::dismiss();
+                }
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 {
                     crate::settings::test_open(self.mtm());
@@ -1693,7 +1698,7 @@ impl Delegate {
         }
         self.ivars().search_channels.borrow_mut().clear();
         let route_now = route.clone();
-        if matches!(route, Route::Home) {
+        if matches!(route, Route::Home) && locked.is_none() {
             crate::timed("home open", || self.home_open());
         } else {
             self.home_leave(&route_now);
