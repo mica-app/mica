@@ -143,6 +143,7 @@ pub struct Player {
     buffer: Rc<Cell<f64>>,
     /// (last position, ticks without progress while waiting).
     stuck: Cell<(f64, u32)>,
+    lines: Cell<u32>,
     #[cfg(feature = "test-hooks")]
     probe: Retained<objc2_av_foundation::AVPlayerItemVideoOutput>,
 }
@@ -211,6 +212,7 @@ impl Player {
                 stalls,
                 buffer,
                 stuck: Cell::new((0.0, 0)),
+                lines: Cell::new(max_lines),
                 #[cfg(feature = "test-hooks")]
                 probe,
             }
@@ -349,6 +351,42 @@ impl Player {
 
     pub fn seek_by(&self, delta: f64) {
         self.seek_to(self.position() + delta);
+    }
+
+    /// The window is hidden: no picture is drawn (the layer lets go of the player) and the
+    /// stream drops to 360p; audio goes on.
+    pub fn set_visible(&self, visible: bool) {
+        let lines = if visible { self.lines.get() } else { 360 };
+        let l = f64::from(lines);
+        // SAFETY: plain property writes on the main thread.
+        unsafe {
+            self.layer
+                .setPlayer(if visible { Some(&self.player) } else { None });
+            self.item
+                .setPreferredMaximumResolution(CGSize::new(l * 16.0 / 9.0, l));
+        }
+    }
+
+    /// The picture got bigger or smaller: ask for a stream that fits (docs/ui-build-2.md).
+    pub fn fit_lines(&self, lines: u32) {
+        let old = self.lines.get();
+        if lines.abs_diff(old) * 10 < old {
+            return;
+        }
+        self.lines.set(lines);
+        if self.layer_visible() {
+            let l = f64::from(lines);
+            // SAFETY: plain property write on the main thread.
+            unsafe {
+                self.item
+                    .setPreferredMaximumResolution(CGSize::new(l * 16.0 / 9.0, l));
+            }
+        }
+    }
+
+    fn layer_visible(&self) -> bool {
+        // SAFETY: property read on the main thread.
+        MainThreadMarker::new().is_some_and(|m| unsafe { self.layer.player(m) }.is_some())
     }
 
     pub fn volume(&self) -> f32 {

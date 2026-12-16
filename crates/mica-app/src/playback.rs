@@ -225,6 +225,7 @@ struct Session {
     raw_master: Option<String>,
     height: Height,
     timer: Option<Retained<NSTimer>>,
+    rate: f64,
     ticks: u32,
     dragging: bool,
     saved_at: f64,
@@ -307,6 +308,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             raw_master: None,
             height: height_setting(),
             timer: None,
+            rate: 0.5,
             ticks: 0,
             dragging: false,
             saved_at: 0.0,
@@ -555,15 +557,39 @@ fn build_controls(mtm: MainThreadMarker) {
     });
 }
 
+fn make_timer(secs: f64) -> Retained<NSTimer> {
+    let block = block2::RcBlock::new(|_t: NonNull<NSTimer>| guard(tick));
+    // SAFETY: the block lives as long as the timer; it only touches main-thread state.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(secs, true, &block) }
+}
+
+thread_local!(static WINDOW_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Is the app going on with the window closed: Background play is on and something plays.
+pub(crate) fn keeps_playing() -> bool {
+    state::get::<BackgroundPlay>()
+        && (with(|s| s.player.as_ref().is_some_and(Player::is_playing)).unwrap_or(false)
+            || crate::shorts::any_playing())
+}
+
+/// The window was closed (hidden) or came back. While hidden no picture is decoded: the
+/// layer lets go of the player and the stream drops to 360p; both return with the window.
+pub(crate) fn window_hidden(hidden: bool) {
+    WINDOW_HIDDEN.set(hidden);
+    with(|s| {
+        if let Some(p) = &s.player {
+            p.set_visible(!hidden);
+        }
+    });
+}
+
 /// Timer, key monitor and background-play observer, installed once per session.
 fn install_runtime(mtm: MainThreadMarker) {
     let _ = mtm;
     if with(|s| s.timer.is_some()).unwrap_or(true) {
         return;
     }
-    let block = block2::RcBlock::new(|_t: NonNull<NSTimer>| guard(tick));
-    // SAFETY: the block lives as long as the timer; it only touches main-thread state.
-    let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.5, true, &block) };
+    let timer = make_timer(0.5);
     let keys = block2::RcBlock::new(|e: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: AppKit passes a valid event for the call.
         let ev = unsafe { e.as_ref() };
@@ -1288,6 +1314,7 @@ fn fmt_time(s: f64) -> String {
 
 /// Every 0.5 s: controls, the stall nudge (each second), progress saving, autoplay.
 fn tick() {
+    retime_or_quit();
     refresh();
     auto_hide();
     captions_tick();
@@ -1333,6 +1360,35 @@ fn tick() {
         AUTOPLAYED.set(true);
         crate::with_app(|d| d.navigate(Route::Watch(next)));
     }
+}
+
+/// Slow the timer down when paused or hidden (fewer wakeups), and quit when the window
+/// was closed to keep sound going and nothing plays any more.
+fn retime_or_quit() {
+    let hidden = WINDOW_HIDDEN.get();
+    let playing = with(|s| s.player.as_ref().is_some_and(Player::is_playing)).unwrap_or(false);
+    if hidden && !playing && !crate::shorts::any_playing() {
+        if let Some(m) = MainThreadMarker::new() {
+            NSApplication::sharedApplication(m).terminate(None);
+        }
+        return;
+    }
+    let want = if !playing {
+        2.0
+    } else if hidden {
+        1.0
+    } else {
+        0.5
+    };
+    with(|s| {
+        if (s.rate - want).abs() > 0.01 {
+            if let Some(t) = s.timer.take() {
+                t.invalidate();
+            }
+            s.timer = Some(make_timer(want));
+            s.rate = want;
+        }
+    });
 }
 
 fn refresh() {
@@ -1481,6 +1537,12 @@ pub(crate) fn relayout() {
         s.pic.setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
         objc2_quartz_core::CATransaction::commit();
         if let Some(p) = &s.player {
+            if s.height == Height::Auto && state::get::<SmartQuality>() && !full {
+                let backing = s.host.window().map_or(2.0, |w| w.backingScaleFactor());
+                p.fit_lines(((pic.size.height * backing).ceil() as u32).clamp(360, 1080));
+            } else if full {
+                p.fit_lines(1080);
+            }
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
             p.layer().setFrame(pic);
@@ -1735,6 +1797,47 @@ fn test_hooks() {
             .and_then(|v| v.parse::<f64>().ok())
     {
         crate::with_app(|d| d.test_scroll(y));
+    }
+    // MICA_TEST_CLOSE=<tick>: close the window as the red button does; MICA_TEST_REOPEN=<tick>
+    // brings it back behind the desktop (never in front); MICA_TEST_PAUSE=<tick> pauses.
+    let at = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u32>().ok());
+    if at("MICA_TEST_CLOSE") == Some(n) {
+        eprintln!("test: closing the window");
+        if let Some(w) = with(|s| s.host.window()).flatten() {
+            w.close();
+        }
+    }
+    if at("MICA_TEST_REOPEN") == Some(n) {
+        eprintln!("test: reopening the window");
+        if let Some(w) = with(|s| s.host.window()).flatten() {
+            w.orderBack(None);
+        }
+        window_hidden(false);
+    }
+    if at("MICA_TEST_PAUSE") == Some(n) {
+        eprintln!("test: pausing");
+        with(|s| s.player.as_ref().map(Player::pause));
+    }
+    if n.is_multiple_of(4) && std::env::var_os("MICA_TEST_CLOSE").is_some() {
+        let st = with(|s| {
+            s.player.as_ref().map(|p| {
+                format!(
+                    "attached={} playing={} pos={:.1} timer={}",
+                    // SAFETY: property read on the main thread.
+                    MainThreadMarker::new()
+                        .is_some_and(|m| unsafe { p.layer().player(m) }.is_some()),
+                    p.is_playing(),
+                    p.position(),
+                    s.rate
+                )
+            })
+        })
+        .flatten();
+        eprintln!(
+            "test: n={n} hidden={} {}",
+            WINDOW_HIDDEN.get(),
+            st.unwrap_or_default()
+        );
     }
     let leave = std::env::var("MICA_PLAY_LEAVE_AFTER")
         .ok()

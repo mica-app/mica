@@ -275,11 +275,32 @@ define_class!(
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn last_window_closed(&self, _app: &NSApplication) -> bool {
-            true
+            // Closing the window keeps the app (and the sound) going while Background
+            // play is on and something plays; otherwise it quits.
+            !crate::playback::keeps_playing()
+        }
+
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_reopen(&self, _app: &NSApplication, visible: bool) -> bool {
+            guard(|| {
+                if !visible
+                    && std::env::var_os("MICA_TEST_WINDOW").is_none()
+                    && let Some(w) = self.ivars().window.get()
+                {
+                    w.makeKeyAndOrderFront(None);
+                    crate::playback::window_hidden(false);
+                }
+                true
+            })
         }
     }
 
     unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _n: &NSNotification) {
+            guard(|| crate::playback::window_hidden(true))
+        }
+
         #[unsafe(method(windowDidResize:))]
         fn did_resize(&self, _n: &NSNotification) {
             guard(|| {

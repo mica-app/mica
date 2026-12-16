@@ -146,6 +146,17 @@ fn with<R>(f: impl FnOnce(&mut Sess) -> R) -> Option<R> {
     SESS.with_borrow_mut(|s| s.as_mut().map(f))
 }
 
+/// Does any Shorts player have sound going.
+pub(crate) fn any_playing() -> bool {
+    with(|s| {
+        s.slots
+            .iter()
+            .filter_map(|x| x.player.as_ref())
+            .any(Player::is_playing)
+    })
+    .unwrap_or(false)
+}
+
 pub(crate) fn active() -> bool {
     ACTIVE.get()
 }
