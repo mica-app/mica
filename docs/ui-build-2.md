@@ -60,7 +60,7 @@ Memory is checked after each part lands, not at the end. A part that goes over i
 
 ### Watching
 Changed by the owner on 2026-12-16 after trying the page: the video was too big, the bar covered part of it, and Up next was out of sight while reading comments.
-- The video sits right of the bar, never under it, sized so its title and the first comments show below it. Full screen is for those who want it large. The bar stays; only the controls over the video fade.
+- The video sits right of the bar, never under it, sized so its title and the first comments show below it. The timeline and buttons sit in a strip under the picture, so nothing covers the video; they lie over it and fade only in full screen. The bar stays. Up next titles stop at two lines.
 - A column on the right holds Up next, with Chapters as its second tab. It stays in view while the page scrolls and scrolls by itself. When the video has scrolled out of view, a small live version sits on top of the column (the same player moved, never a second one); a click goes back up.
 - Title in full, then channel, Subscribe, Watch later and Copy link. No Download button until downloads work.
 - Leaving a playing video keeps it in the corner player; leaving a paused one frees the player.

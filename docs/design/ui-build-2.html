@@ -130,6 +130,11 @@ html{background:#0b0b0b}body{background:none}body::before{content:"";position:fi
 @container(max-width:600px){.wi .btn[data-later]{font-size:0;gap:0}}
 .nxt{top:66px;height:calc(100vh - 78px)}.nr{grid-template-columns:132px 1fr;gap:11px;padding:7px 8px}
 @media(max-width:1180px){.wp{grid-template-columns:minmax(0,1fr) 262px;gap:0 16px;padding-right:14px}.nr{grid-template-columns:104px 1fr}}
+.wp{--vh:calc((100vh - 226px)*16/9)}
+.wp .pl:not(:fullscreen){aspect-ratio:auto;background:#0d0d0d}.wp .pl:not(:fullscreen)>img{aspect-ratio:16/9;height:auto}
+.wp .pl:not(:fullscreen) .sc{position:relative;inset:auto;z-index:1;background:#0d0d0d;padding:12px 16px 10px;opacity:1}.wp .pl.on.idle:not(:fullscreen){cursor:auto}.wp .pl:not(:fullscreen) .tl{height:22px}.wp .pl:not(:fullscreen) .tl i{height:6px}.wp .pl:not(:fullscreen) .cb{margin-top:6px}
+.wp .nx{bottom:112px}
+.ti{display:block;-webkit-line-clamp:none;overflow:visible}.ti>span,.ti>b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 </style>
 </head>
 <body>
@@ -164,7 +169,7 @@ const im=(id,q,big)=>`<img src="${T(id,q||'hq720')}" alt="" loading="lazy" decod
 const av=v=>`<img src="${v.a}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'),{className:'in',textContent:'${esc(v.c[0])}'}))">`;
 const prog=k=>S.pos[k]>5&&S.pos[k]<V[k].s-5?`<span class="pr"><i style="width:${S.pos[k]/V[k].s*100}%"></i></span>`:'';
 const lat=k=>S.later.includes(k);
-const nrow=k=>{const v=V[k];return`<article class="nr"><button class="th" data-v="${k}" aria-label="${esc(v.t)}, ${esc(v.c)}">${im(k,'mqdefault')}${prog(k)}<span class="len num">${fm(v.s)}</span></button><div><button class="ti" data-v="${k}" tabindex="-1">${esc(v.t)}</button><p>${esc(v.c)}</p><p>${esc(v.p||'')}</p></div><div class="qa"><button data-later="${k}" aria-pressed="${lat(k)}">${ic('later',15)}${lat(k)?'Saved':'Later'}</button></div></article>`};
+const nrow=k=>{const v=V[k];return`<article class="nr"><button class="th" data-v="${k}" aria-label="${esc(v.t)}, ${esc(v.c)}">${im(k,'mqdefault')}${prog(k)}<span class="len num">${fm(v.s)}</span></button><div><button class="ti" data-v="${k}" tabindex="-1"><span>${esc(v.t)}</span></button><p>${esc(v.c)}</p><p>${esc(v.p||'')}</p></div><div class="qa"><button data-later="${k}" aria-pressed="${lat(k)}">${ic('later',15)}${lat(k)?'Saved':'Later'}</button></div></article>`};
 const card=k=>{const v=V[k],x=[v.v,v.p].filter(Boolean).join(', ');return`<article class="card"><button class="th" data-v="${k}" aria-label="${esc(v.t)}, ${esc(v.c)}, ${hm(v.s)}">${im(k)}${prog(k)}<span class="len num">${fm(v.s)}</span></button><div class="qa"><button data-later="${k}" aria-pressed="${lat(k)}">${ic('later',16)}${lat(k)?'Saved':'Watch later'}</button></div><button class="ti" data-v="${k}" tabindex="-1"><b>${esc(v.t)}</b></button><p class="me"><button data-ch="${esc(v.c)}" tabindex="-1">${esc(v.c)}</button><span class="ex">, ${esc(x)}</span></p></article>`};
 const shelf=(t,body,go,ex='')=>`<section class="sf"><div class="hd"><h2>${go?`<button ${go}>${t}${ic('fwd',18)}</button>`:t}</h2>${ex}<span class="ar"><button class="ib" data-sc="-1" aria-label="Scroll back" disabled>${ic('back',18)}</button><button class="ib" data-sc="1" aria-label="Scroll on">${ic('fwd',18)}</button></span></div><div class="rl">${body}</div></section>`;
 const mini=(k,sub)=>`<button class="mini" data-v="${k}"><span class="th">${im(k,'mqdefault')}${prog(k)}${sub?'':`<span class="len num">${fm(V[k].s)}</span>`}</span><span style="min-width:0"><b>${esc(V[k].t)}</b><p>${esc(sub||V[k].c)}</p>${sub?'':`<p>${esc(V[k].v)}</p>`}</span></button>`;
