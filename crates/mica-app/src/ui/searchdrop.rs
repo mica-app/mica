@@ -142,7 +142,10 @@ fn ctl(mtm: MainThreadMarker) -> Retained<Ctl> {
 pub(crate) fn attach(mtm: MainThreadMarker, bar: &SearchBar, mode: Mode) {
     let c = ctl(mtm);
     // SAFETY: the controller lives for the whole run (kept in CTL).
-    unsafe { bar.field.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*c))) };
+    unsafe {
+        bar.field
+            .setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*c)))
+    };
     bar.enable_go(Some(&c));
     let hint = match mode {
         Mode::Home | Mode::Results => "Search YouTube",
@@ -150,9 +153,13 @@ pub(crate) fn attach(mtm: MainThreadMarker, bar: &SearchBar, mode: Mode) {
     };
     bar.field
         .setPlaceholderAttributedString(Some(&attributed(hint, 15.0, false, pal().mute)));
-    bar.field.setAccessibilityLabel(Some(&NSString::from_str(hint)));
+    bar.field
+        .setAccessibilityLabel(Some(&NSString::from_str(hint)));
     ST.with_borrow_mut(|s| {
-        if s.field.as_ref().is_none_or(|f| !std::ptr::eq(&**f, &*bar.field)) {
+        if s.field
+            .as_ref()
+            .is_none_or(|f| !std::ptr::eq(&**f, &*bar.field))
+        {
             s.field = Some(bar.field.clone());
             s.anchor = Some(Retained::into_super(bar.root.clone()));
         }
@@ -329,6 +336,10 @@ fn arrived(seq: u64, q: String, list: Vec<String>) {
 fn build_panel(mtm: MainThreadMarker) {
     let panel = flip(mtm, None, 0.0);
     searchbar::glass_layer(&panel, 22.0);
+    // More solid than the bars: the list sits over text and pictures and must stay readable.
+    if let Some(l) = panel.layer() {
+        l.setBackgroundColor(Some(&color_a(pal().bg, 0.95).CGColor()));
+    }
     panel.setAccessibilityRole(Some(unsafe { NSAccessibilityListRole }));
     panel.setAccessibilityLabel(Some(ns_string!("Search suggestions")));
     let c = ctl(mtm);
@@ -402,7 +413,12 @@ fn paint() {
         };
         let bar = root.convertRect_fromView(anchor.frame(), Some(&sup));
         let h = 12.0 + n as f64 * ROW_H;
-        panel.setFrame(rect(bar.origin.x, bar.origin.y + bar.size.height + 6.0, bar.size.width, h));
+        panel.setFrame(rect(
+            bar.origin.x,
+            bar.origin.y + bar.size.height + 6.0,
+            bar.size.width,
+            h,
+        ));
         let was_open = s.open;
         if panel.superview_is_none() {
             root.addSubview(&panel);
@@ -413,8 +429,12 @@ fn paint() {
                 continue;
             };
             r.view.setHidden(false);
-            r.view
-                .setFrame(rect(8.0, 6.0 + i as f64 * ROW_H, bar.size.width - 16.0, ROW_H));
+            r.view.setFrame(rect(
+                8.0,
+                6.0 + i as f64 * ROW_H,
+                bar.size.width - 16.0,
+                ROW_H,
+            ));
             let (sym, text, strong) = match e.kind {
                 Kind::Recent => ("clock", e.text.clone(), false),
                 Kind::Suggestion | Kind::Own => ("magnifyingglass", e.text.clone(), false),
@@ -430,12 +450,13 @@ fn paint() {
                     false,
                 ),
             };
-            r.icon
-                .setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            r.icon.setImage(
+                NSImage::imageWithSystemSymbolName_accessibilityDescription(
                     &NSString::from_str(sym),
                     None,
                 )
-                .as_deref());
+                .as_deref(),
+            );
             r.icon.setFrame(rect(14.0, 12.0, 20.0, 20.0));
             let quiet = matches!(e.kind, Kind::TurnOn | Kind::AddHome);
             r.text.setAttributedStringValue(&attributed(
@@ -446,16 +467,23 @@ fn paint() {
             ));
             let rw = bar.size.width - 16.0;
             let rm = e.kind == Kind::Recent;
-            r.text
-                .setFrame(rect(46.0, 11.0, rw - 46.0 - if rm { 50.0 } else { 14.0 }, 20.0));
-            r.hit.setFrame(rect(0.0, 0.0, rw - if rm { 44.0 } else { 0.0 }, ROW_H));
-            r.hit.setAccessibilityLabel(Some(&NSString::from_str(&text)));
+            r.text.setFrame(rect(
+                46.0,
+                11.0,
+                rw - 46.0 - if rm { 50.0 } else { 14.0 },
+                20.0,
+            ));
+            r.hit
+                .setFrame(rect(0.0, 0.0, rw - if rm { 44.0 } else { 0.0 }, ROW_H));
+            r.hit
+                .setAccessibilityLabel(Some(&NSString::from_str(&text)));
             r.remove.setHidden(!rm);
             r.remove.setFrame(rect(rw - 40.0, 6.0, 32.0, 32.0));
-            r.remove.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                "Remove {} from recent searches",
-                e.text
-            ))));
+            r.remove
+                .setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                    "Remove {} from recent searches",
+                    e.text
+                ))));
             if let Some(l) = r.view.layer() {
                 l.setBackgroundColor(
                     (s.sel == Some(i))
@@ -465,9 +493,7 @@ fn paint() {
             }
         }
         s.open = true;
-        if !was_open
-            && let (Some(l), false) = (panel.layer(), crate::startup::reduce_motion())
-        {
+        if !was_open && let (Some(l), false) = (panel.layer(), crate::startup::reduce_motion()) {
             motion::animate(&l, "opacity", 0.0, 1.0, motion::POINT_SECS);
         }
     });
