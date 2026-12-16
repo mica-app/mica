@@ -11,7 +11,9 @@ use objc2_foundation::{NSSize, NSString, ns_string};
 
 use crate::state;
 use crate::theme::*;
-use crate::ui::{Delegate, Route, attributed, flip, label, pill_button, rect, text_button, wrapping};
+use crate::ui::{
+    Delegate, Route, attributed, flip, label, pill_button, rect, text_button, wrapping,
+};
 
 /// What the grid shows; playlist cards open a playlist, everything else a video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -203,9 +205,7 @@ impl Delegate {
 
     pub(crate) fn page_head_height(&self, r: &Route) -> f64 {
         match r {
-            Route::Page(i) if crate::ui::SIDE[*i] == "Subscriptions" => {
-                ROW_Y + CHANNEL_ROW_H + 8.0
-            }
+            Route::Page(i) if crate::ui::SIDE[*i] == "Subscriptions" => ROW_Y + CHANNEL_ROW_H + 8.0,
             Route::Page(_) => TABS_Y + CHIP_TAB_H + 18.0,
             Route::Search(_) if !self.ivars().search_channels.borrow().is_empty() => {
                 ROW_Y + CHANNEL_ROW_H + 8.0
@@ -542,16 +542,20 @@ impl Delegate {
         );
     }
 
-    /// The latest from every subscribed channel, two at a time like Home.
+    /// Subscriptions, newest first from the stored feed; until the first refresh has
+    /// stored anything, the latest of each channel from the network.
     fn load_subscriptions(&self) {
         let generation = self.ivars().generation.get();
+        crate::feedsync::refresh(|d, _| {
+            d.refresh_subs_new();
+        });
         state::with_store(
-            |s| s.subscriptions(),
-            move |d, subs| {
+            |s| Ok((s.subscriptions()?, s.feed(300)?)),
+            move |d, r| {
                 if generation != d.ivars().generation.get() {
                     return;
                 }
-                let Some(subs) = subs else {
+                let Some((subs, feed)) = r else {
                     d.show_status("Couldn't read your subscriptions. Try again.", true);
                     return;
                 };
@@ -560,6 +564,15 @@ impl Delegate {
                     return;
                 }
                 d.set_empty_line("You're all caught up.");
+                if !feed.is_empty() {
+                    let items = feed.iter().map(|(v, _)| item_from_row(v)).collect();
+                    d.on_videos(generation, Ok(items));
+                    // Looking at them clears the count on the bar.
+                    if state::may_remember() {
+                        state::with_store(|s| s.mark_feed_seen(), |d, _| d.refresh_subs_new());
+                    }
+                    return;
+                }
                 d.load_home_from(
                     subs.into_iter()
                         .map(|c| crate::data::HomeSource::Channel(c.id))

@@ -51,6 +51,7 @@ pub(crate) fn destination(id: &str) -> Option<&'static str> {
         "go.history" => "History",
         "go.playlists" => "Playlists",
         "go.watch_later" => "Watch later",
+        "go.downloads" => "Downloads",
         _ => return None,
     })
 }

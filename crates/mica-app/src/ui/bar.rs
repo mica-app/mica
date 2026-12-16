@@ -170,14 +170,17 @@ impl Delegate {
         let mut iy = BAR_PAD;
         for (i, it) in b.items.iter().enumerate() {
             if i == DESTS.len() - 1 {
-                b.rule.setFrame(rect(BAR_PAD + 14.0, iy + 6.0, ITEM_W - 28.0, 1.0));
+                b.rule
+                    .setFrame(rect(BAR_PAD + 14.0, iy + 6.0, ITEM_W - 28.0, 1.0));
                 iy += RULE_H;
             }
             it.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ITEM_H));
-            it.icon.setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0, 23.0, 23.0));
+            it.icon
+                .setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0, 23.0, 23.0));
             it.label.setFrame(rect(-8.0, 40.0, ITEM_W + 16.0, 16.0));
             it.hit.setFrame(rect(0.0, 0.0, ITEM_W, ITEM_H));
-            it.badge.setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0, 18.0, 18.0));
+            it.badge
+                .setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0, 18.0, 18.0));
             iy += ITEM_H;
         }
         let route = self.ivars().route.borrow().clone();
@@ -205,16 +208,23 @@ impl Delegate {
             for old in it.icon.subviews().iter() {
                 old.removeFromSuperview();
             }
-            it.icon
-                .addSubview(&icons::view(self.mtm(), DESTS[i].1, 23.0, &color(fg).CGColor()));
+            it.icon.addSubview(&icons::view(
+                self.mtm(),
+                DESTS[i].1,
+                23.0,
+                &color(fg).CGColor(),
+            ));
             it.label.setFont(Some(&font(11.0, sel)));
             it.label.setTextColor(Some(&color(fg)));
             it.hit.setAccessibilitySelected(sel);
             let count = (DESTS[i].0 == "Subscriptions" && new > 0).then_some(new);
             it.badge.setHidden(count.is_none());
             if let Some(n) = count {
-                it.badge
-                    .setStringValue(&NSString::from_str(&if n > 99 { "99+".into() } else { n.to_string() }));
+                it.badge.setStringValue(&NSString::from_str(&if n > 99 {
+                    "99+".into()
+                } else {
+                    n.to_string()
+                }));
                 let (tc, bc) = if sel {
                     (pal().ink, pal().bg)
                 } else {
@@ -227,7 +237,8 @@ impl Delegate {
                 Some(n) => format!("{}, {n} new", DESTS[i].0),
                 None => DESTS[i].0.to_owned(),
             };
-            it.hit.setAccessibilityLabel(Some(&NSString::from_str(&said)));
+            it.hit
+                .setAccessibilityLabel(Some(&NSString::from_str(&said)));
         }
         // Back's fill and edge follow the palette too.
         if let Some(l) = v.bar.back.layer() {
@@ -238,7 +249,7 @@ impl Delegate {
     /// Recount the new videos behind the Subscriptions item (off the main thread).
     pub(crate) fn refresh_subs_new(&self) {
         state::with_store(
-            |s| Ok(s.feed(500)?.iter().filter(|(_, seen)| !seen).count()),
+            |s| Ok(s.new_feed_count()? as usize),
             |d, n| {
                 let n = n.unwrap_or(0);
                 if d.ivars().subs_new.replace(n) != n && d.built() {
@@ -247,4 +258,25 @@ impl Delegate {
             },
         );
     }
+}
+
+/// How long a place takes to fade in (the page allows 120 to 260 ms).
+pub(crate) const FADE_SECS: f64 = 0.18;
+
+/// Fade a freshly shown area in with opacity only, on Core Animation's own thread. No
+/// completion block, so nothing calls back into the app. Reduce Motion cuts instead.
+pub(crate) fn fade_in(v: &NSView) {
+    if crate::startup::reduce_motion() || std::env::var_os("MICA_TEST_NO_FADE").is_some() {
+        return;
+    }
+    v.setWantsLayer(true);
+    let Some(l) = v.layer() else { return };
+    let a = objc2_quartz_core::CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
+    // SAFETY: plain numbers for a numeric key path.
+    unsafe {
+        a.setFromValue(Some(&NSNumber::new_f64(0.0)));
+        a.setToValue(Some(&NSNumber::new_f64(1.0)));
+    }
+    objc2_quartz_core::CAMediaTiming::setDuration(&*a, FADE_SECS);
+    l.addAnimation_forKey(&a, Some(ns_string!("mica-fade")));
 }

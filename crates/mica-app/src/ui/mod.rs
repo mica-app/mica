@@ -24,15 +24,15 @@ use crate::theme::*;
 use crate::{data, guard, state};
 use mica_core::settings::SearchHistoryPaused;
 
+mod bar;
 pub(crate) mod restyle;
 mod shelf;
-mod bar;
 mod skeleton;
 mod thumbs;
 mod views;
 mod widgets;
 
-use bar::{CONTENT_X, TOP_PAD};
+use bar::{CONTENT_X, TOP_PAD, fade_in};
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
@@ -829,7 +829,7 @@ impl Delegate {
                 let r = self.ivars().route.borrow().clone();
                 self.show(r);
             }
-            "addon_dearrow" => self.views().grid.reloadData(),
+            "addon_dearrow" | "addon_dearrow_thumbs" => self.views().grid.reloadData(),
             "theme" | "appearance" | "accent" | "text_size" => self.restyle_in_place(),
             "theme_preset" => {
                 let (old, scale) = (pal(), crate::fonts::scale());
@@ -1084,11 +1084,12 @@ impl Delegate {
         let watch_scroll = NSScrollView::new(mtm);
         watch_scroll.setHasVerticalScroller(true);
         watch_scroll.setBackgroundColor(&color(pal().bg));
+        watch_scroll.setDrawsBackground(!crate::background::active());
         watch_scroll.setHidden(true);
 
         let status = label(mtm, "", 14.0, false, pal().mute);
         status.setAlignment(NSTextAlignment::Center);
-        let retry = pill_button(mtm, "Try again", t, sel!(retry:), false);
+        let retry = pill_button(mtm, "Retry", t, sel!(retry:), false);
         retry.setHidden(true);
         let toast = label(mtm, "", 14.0, true, pal().bg);
         toast.setAlignment(NSTextAlignment::Center);
@@ -1196,7 +1197,8 @@ impl Delegate {
         v.status
             .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
         let bar_end = ((h - 425.0) / 2.0).max(TOP_PAD) + 425.0;
-        v.meter.setFrame(rect(16.0, (bar_end + 10.0).min(h - 24.0), 92.0, 16.0));
+        v.meter
+            .setFrame(rect(16.0, (bar_end + 10.0).min(h - 24.0), 92.0, 16.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
         // visible ones centred.
         let row: Vec<&NSButton> = [&v.another, &v.retry, &v.browser, &v.show_log]
@@ -1233,7 +1235,28 @@ impl Delegate {
         self.navigate(route);
     }
 
+    /// The one place that decides whether a place may open (a lock goes here).
+    fn may_open(&self, _route: &Route) -> bool {
+        true
+    }
+
     pub(crate) fn navigate(&self, route: Route) {
+        if !self.may_open(&route) {
+            return;
+        }
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        let t0 = std::time::Instant::now();
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        let kind = route_kind(&route);
+        self.navigate_now(route);
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        eprintln!(
+            "mica: timing navigate={kind} main_thread={:.1}ms",
+            t0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+
+    fn navigate_now(&self, route: Route) {
         let y = self.scroll_y();
         let prev = self.ivars().route.replace(route.clone());
         if self.built() && prev != route {
@@ -1257,11 +1280,18 @@ impl Delegate {
         let Some(visit) = from.borrow_mut().pop() else {
             return;
         };
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        let t0 = std::time::Instant::now();
         let y = self.scroll_y();
         let cur = self.ivars().route.replace(visit.route.clone());
         push_capped(&mut to.borrow_mut(), Visit { route: cur, y });
         self.ivars().pending_y.set(Some(visit.y));
         self.show(visit.route);
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        eprintln!(
+            "mica: timing navigate=back main_thread={:.1}ms",
+            t0.elapsed().as_secs_f64() * 1e3
+        );
     }
 
     fn active_scroll(&self) -> Retained<NSScrollView> {
@@ -1382,6 +1412,9 @@ impl Delegate {
             Route::Page(i) => self.show_page(i),
             Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
         }
+        fade_in(&v.scroll);
+        fade_in(&v.head);
+        fade_in(&v.watch_scroll);
     }
 
     fn show_page(&self, i: usize) {
@@ -1412,7 +1445,7 @@ impl Delegate {
                 }
                 if subs.as_ref().is_some_and(|s| !s.is_empty()) {
                     // Keeps "new since last time" and Subscriptions by date current.
-                    crate::feedsync::refresh(|_, _| {});
+                    crate::feedsync::refresh(|d, _| d.refresh_subs_new());
                 }
                 use mica_core::settings::{HomeSubscriptions, HomeTopics};
                 let sources: Vec<data::HomeSource> = match subs {
@@ -1575,7 +1608,6 @@ impl Delegate {
             crate::pages::report_start_time();
         }
         if *self.ivars().route.borrow() == Route::Home
-            && self.ivars().chip.get() == 0
             && let Ok(items) = &r
         {
             self.store_page("home", items);
@@ -1758,17 +1790,16 @@ impl Delegate {
     /// One plain line and a retry button (DESIGN.md "Empty and error states").
     fn show_error(&self, e: &YtError) {
         eprintln!("mica: {}", data::err_kind(e));
-        let line = match e {
-            YtError::RateLimited => "YouTube is asking Mica to slow down. Try again in a minute.",
-            YtError::BotCheck(_) => {
-                "YouTube wants to check this connection. Try again, or open it in your browser."
-            }
-            _ => "Couldn't load this page. Check your connection.",
-        };
-        let blocked = matches!(e, YtError::BotCheck(_));
+        let line = error_line(e);
         let v = self.views();
-        v.browser.setHidden(!blocked);
-        v.another.setHidden(!blocked);
+        // A page you can open in a browser instead is offered wherever there is one.
+        let page = !matches!(
+            &*self.ivars().route.borrow(),
+            Route::Page(_) | Route::Playlist(_)
+        );
+        v.browser
+            .setHidden(!(page || matches!(e, YtError::BotCheck(_))));
+        v.another.setHidden(true);
         v.show_log.setHidden(false);
         self.show_status(line, true);
         self.relayout();
@@ -1822,6 +1853,20 @@ async fn slow_net() {
         .and_then(|v| v.parse::<u64>().ok())
     {
         tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
+}
+
+/// The one plain line for a failed load: offline, YouTube changed, or too slow.
+fn error_line(e: &YtError) -> &'static str {
+    match e {
+        YtError::Offline | YtError::Network(_) => "You're offline. Check your connection.",
+        YtError::Timeout => "YouTube is too slow to answer right now.",
+        YtError::RateLimited => "YouTube is asking Mica to slow down. Try again in a minute.",
+        YtError::BotCheck(_) => "YouTube wants to check this connection. Open it in your browser.",
+        YtError::Parse(_) | YtError::TooLarge | YtError::ClientRejected => {
+            "YouTube changed something Mica doesn't understand yet."
+        }
+        _ => "Couldn't load this page.",
     }
 }
 
@@ -1964,6 +2009,13 @@ mod tests {
         assert_eq!(l.len(), 100);
         assert_eq!(l[0].route, Route::Page(50));
         assert_eq!(l[99].route, Route::Page(149));
+    }
+
+    #[test]
+    fn errors_have_plain_lines() {
+        assert!(error_line(&YtError::Offline).contains("offline"));
+        assert!(error_line(&YtError::Timeout).contains("too slow"));
+        assert!(error_line(&YtError::Parse("x".into())).contains("changed"));
     }
 
     #[test]
