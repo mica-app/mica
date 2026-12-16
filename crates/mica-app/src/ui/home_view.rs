@@ -491,7 +491,7 @@ impl Delegate {
 
     /// Open a video from Home: a Short plays in the Shorts player over Home's Shorts.
     pub(crate) fn home_open_video(&self, id: &str) {
-        let (is_short, shorts) = {
+        let (found, shorts) = {
             let g = self.ivars().home.borrow();
             let Some(ui) = g.as_ref() else { return };
             let i = &ui.input;
@@ -502,17 +502,35 @@ impl Delegate {
                 .chain(&i.mix)
                 .chain(&i.shorts)
                 .chain(i.topics.iter().flat_map(|t| &t.1));
-            let short = all
-                .into_iter()
-                .find(|v| v.id == id)
-                .is_some_and(|v| v.short);
-            (short, i.shorts.clone())
+            (all.into_iter().find(|v| v.id == id).cloned(), i.shorts.clone())
         };
-        if is_short {
+        if found.as_ref().is_some_and(|v| v.short) {
             crate::shorts::set_feed(shorts);
             self.navigate(Route::Shorts(id.to_owned()));
         } else {
+            if let Some(v) = found {
+                self.seed_watch(v);
+            }
             self.navigate(Route::Watch(id.to_owned()));
+        }
+    }
+
+    /// Test hook: click the first video of the first row, as a person would.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn home_test_click_first(&self) {
+        let id = {
+            let g = self.ivars().home.borrow();
+            let Some(ui) = g.as_ref() else { return };
+            let i = &ui.input;
+            i.fresh
+                .iter()
+                .chain(&i.mix)
+                .chain(i.topics.iter().flat_map(|t| &t.1))
+                .find(|v| !v.short)
+                .map(|v| v.id.clone())
+        };
+        if let Some(id) = id {
+            self.home_open_video(&id);
         }
     }
 

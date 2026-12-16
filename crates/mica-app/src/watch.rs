@@ -61,9 +61,29 @@ pub(crate) struct WatchViews {
     more: Retained<NSButton>,
     comments_token: Option<String>,
     page: WatchPage,
+    /// The page's own data has not arrived yet: placeholders show where it will go.
+    loading: bool,
+    /// The card's picture under the video until its first frame.
+    poster: Option<Retained<NSView>>,
+    skel: Option<Skel>,
+}
+
+/// Placeholder shapes, placed by `layout_watch` with the real views' own geometry.
+struct Skel {
+    outer: Retained<NSView>,
+    title: Retained<NSView>,
+    channel: Retained<NSView>,
+    subs: Retained<NSView>,
+    desc: [Retained<NSView>; 2],
+    comments: Vec<[Retained<NSView>; 4]>,
 }
 
 impl Delegate {
+    /// The clicked card's own details, shown at once while the page loads.
+    pub(crate) fn seed_watch(&self, v: VideoItem) {
+        *self.ivars().watch_seed.borrow_mut() = Some(v);
+    }
+
     /// DeArrow branding arrived: swap the open Watch page's title.
     pub(crate) fn rebrand_watch(&self, ids: &[String]) {
         {
@@ -79,7 +99,62 @@ impl Delegate {
         self.layout_watch();
     }
 
+    /// A video opened from the screen in front (a grid card, an Up next row): what that
+    /// screen knows about it.
+    pub(crate) fn seed_from_screen(&self, id: &str) {
+        if self
+            .ivars()
+            .watch_seed
+            .borrow()
+            .as_ref()
+            .is_some_and(|v| v.id == id)
+        {
+            return;
+        }
+        let found = self
+            .ivars()
+            .watch
+            .borrow()
+            .as_ref()
+            .and_then(|w| w.page.related.iter().find(|r| r.id == id).cloned())
+            .or_else(|| self.ivars().items.borrow().iter().find(|r| r.id == id).cloned());
+        *self.ivars().watch_seed.borrow_mut() = found;
+    }
+
+    /// Click: the page exists in its final layout at once, from what the card knew.
+    pub(crate) fn open_watch_shell(&self, id: &str) {
+        let seed = self.ivars().watch_seed.borrow_mut().take();
+        let mut page = WatchPage {
+            id: id.to_owned(),
+            ..WatchPage::default()
+        };
+        if let Some(v) = seed.filter(|v| v.id == id) {
+            page.title = v.title;
+            page.channel = v.channel;
+            page.channel_id = v.channel_id;
+            page.avatar = v.avatar;
+            page.views = v.views;
+            page.published = v.published;
+        }
+        self.build_watch(page, true);
+    }
+
+    /// The page's data arrived: fill the shell in place.
     pub(crate) fn open_watch(&self, page: WatchPage) {
+        let shell = self
+            .ivars()
+            .watch
+            .borrow()
+            .as_ref()
+            .is_some_and(|w| w.loading && w.page.id == page.id);
+        if shell {
+            self.fill_watch(page);
+        } else {
+            self.build_watch(page, false);
+        }
+    }
+
+    fn build_watch(&self, page: WatchPage, loading: bool) {
         let mtm = self.mtm();
         let t = self.target();
         let v = self.views();
@@ -89,8 +164,15 @@ impl Delegate {
         player.setAccessibilityElement(true);
         player.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
         let next = page.related.first().map(|r| r.id.clone());
-        let host = crate::playback::adopt(&page.id)
-            .unwrap_or_else(|| crate::playback::start(mtm, &page.id, next));
+        let adopted = crate::playback::adopt(&page.id);
+        let poster = adopted.is_none().then(|| self.poster(&page.id));
+        if let Some(p) = &poster {
+            player.addSubview(p);
+        }
+        let host = adopted.unwrap_or_else(|| crate::playback::start(mtm, &page.id, next));
+        if poster.is_some() {
+            crate::playback::clear_backdrop();
+        }
         player.addSubview(&host);
         crate::system::set_meta(&page.id, &page.title, &page.channel);
 
@@ -135,6 +217,7 @@ impl Delegate {
                 });
                 crate::ui::sync_subscribe(&subscribe, id.clone());
             }
+            None if loading => subscribe.setEnabled(false),
             None => crate::ui::dim(&subscribe, "This channel can't be subscribed to from here"),
         }
 
@@ -173,6 +256,9 @@ impl Delegate {
             .collect();
         crate::playback::set_chapters(chapters.clone());
         crate::watchside::build(mtm, rows, &chapters);
+        if loading {
+            crate::watchside::set_loading();
+        }
 
         for c in [
             &*player as &NSView,
@@ -209,6 +295,7 @@ impl Delegate {
         self.watch_scroll_observer();
         crate::mousemon::install();
 
+        let skel = loading.then(|| Self::watch_skel(mtm, &doc, &page));
         let token = page.comments_token.clone();
         *self.ivars().watch.borrow_mut() = Some(WatchViews {
             doc,
@@ -226,9 +313,146 @@ impl Delegate {
             more,
             comments_token: None,
             page,
+            loading,
+            poster,
+            skel,
         });
         self.layout_watch();
+        if loading {
+            return;
+        }
         if let Some(token) = token {
+            self.fetch_comments(token);
+        } else {
+            self.set_comments_head("Comments are turned off or unavailable.");
+        }
+    }
+
+    /// The card's picture, with one quiet pulsing dot, under the video until it has a frame.
+    fn poster(&self, id: &str) -> Retained<NSView> {
+        let mtm = self.mtm();
+        let poster = flip(mtm, Some(pal().soft), CARD_RADIUS);
+        let px = 960.0;
+        let urls = crate::images::card_sources(id, false, px, None);
+        if !urls.is_empty() {
+            self.image_into_any(&poster, id, urls, px as i32);
+        }
+        let dot = crate::ui::skeleton::shape(mtm, 6.0);
+        if let Some(l) = dot.layer() {
+            l.setBackgroundColor(Some(&color_a(0xFFFFFF, 0.85).CGColor()));
+        }
+        dot.setFrame(rect(0.0, 0.0, 12.0, 12.0));
+        dot.setIdentifier(Some(&NSString::from_str("poster-dot")));
+        if let Some(l) = dot.layer() {
+            crate::ui::skeleton::pulse(&l);
+        }
+        poster.addSubview(&dot);
+        Retained::into_super(poster)
+    }
+
+    /// The video has a picture: the poster fades out.
+    pub(crate) fn watch_first_frame(&self) {
+        let poster = self
+            .ivars()
+            .watch
+            .borrow_mut()
+            .as_mut()
+            .and_then(|w| w.poster.take());
+        if let Some(p) = poster {
+            crate::ui::remove_after_fade(p);
+        }
+    }
+
+    fn watch_skel(mtm: objc2::MainThreadMarker, doc: &NSView, page: &WatchPage) -> Skel {
+        use crate::ui::skeleton::{ghost_pair, shape};
+        let (outer, inner) = ghost_pair(mtm);
+        let mk = |r: f64| {
+            let b = shape(mtm, r);
+            inner.addSubview(&b);
+            b
+        };
+        let (title, channel) = (mk(5.0), mk(4.0));
+        title.setHidden(!page.title.is_empty());
+        channel.setHidden(!page.channel.is_empty());
+        let subs = mk(4.0);
+        let desc = [mk(4.0), mk(4.0)];
+        let comments = (0..3).map(|_| [mk(16.0), mk(4.0), mk(4.0), mk(4.0)]).collect();
+        subs.setHidden(page.subscribers.is_some());
+        doc.addSubview(&outer);
+        Skel {
+            outer,
+            title,
+            channel,
+            subs,
+            desc,
+            comments,
+        }
+    }
+
+    /// Put the data into the shell where the placeholders were; nothing changes size.
+    fn fill_watch(&self, page: WatchPage) {
+        let mtm = self.mtm();
+        let t = self.target();
+        crate::dearrow::want(&page.id);
+        let rows: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+        let chapters: Vec<_> = page
+            .chapters
+            .iter()
+            .map(|c| (c.start, c.title.clone()))
+            .collect();
+        let _ = (mtm, t);
+        let skel = {
+            let mut g = self.ivars().watch.borrow_mut();
+            let Some(w) = g.as_mut() else { return };
+            let shown = crate::dearrow::title(&page.id).unwrap_or_else(|| page.title.clone());
+            if w.title.stringValue().to_string() != shown {
+                w.title.setStringValue(&NSString::from_str(&shown));
+            }
+            w.channel
+                .setAttributedTitle(&attributed(&page.channel, 15.0, true, pal().ink));
+            w.subscribers.setStringValue(&NSString::from_str(
+                page.subscribers.as_deref().unwrap_or(""),
+            ));
+            w.subscribe.setEnabled(true);
+            match &page.channel_id {
+                Some(id) => {
+                    w.channel
+                        .setIdentifier(Some(&NSString::from_str(&format!("channel:{id}"))));
+                    w.channel.setEnabled(true);
+                    *self.ivars().channel_row.borrow_mut() = Some(mica_store::ChannelRow {
+                        id: id.clone(),
+                        title: page.channel.clone(),
+                        handle: None,
+                        avatar_url: page.avatar.clone(),
+                    });
+                    crate::ui::sync_subscribe(&w.subscribe, id.clone());
+                }
+                None => crate::ui::dim(&w.subscribe, "This channel can't be subscribed to from here"),
+            }
+            if page.avatar != w.page.avatar
+                && let Some(url) = &page.avatar
+            {
+                self.image_into(&w.avatar, url, url, 120);
+            }
+            w.desc_meta.setStringValue(&NSString::from_str(&join(
+                [page.views.as_deref(), page.published.as_deref()],
+                " · ",
+            )));
+            w.desc.setStringValue(&NSString::from_str(&page.description));
+            w.loading = false;
+            w.comments_token = None;
+            w.page = page.clone();
+            w.skel.take()
+        };
+        crate::system::set_meta(&page.id, &page.title, &page.channel);
+        crate::playback::set_chapters(chapters.clone());
+        crate::playback::set_next(&page.id, page.related.first().map(|r| r.id.clone()));
+        crate::watchside::fill(rows, &chapters);
+        if let Some(s) = skel {
+            crate::ui::remove_after_fade(s.outer);
+        }
+        self.layout_watch();
+        if let Some(token) = page.comments_token {
             self.fetch_comments(token);
         } else {
             self.set_comments_head("Comments are turned off or unavailable.");
@@ -462,15 +686,27 @@ impl Delegate {
         let (vw, ph) = picture_size(main_w, view_h);
         let strip = crate::playback::STRIP_H;
         w.player.setFrame(rect(x, y, vw, ph + strip));
+        if let Some(p) = &w.poster {
+            p.setFrame(rect(0.0, 0.0, vw, ph));
+            if let Some(dot) = p.subviews().firstObject() {
+                dot.setFrame(rect(vw / 2.0 - 6.0, ph / 2.0 - 6.0, 12.0, 12.0));
+            }
+        }
         if !crate::watchside::is_docked()
             && let Some(host) = w.player.subviews().firstObject()
         {
             host.setFrame(rect(0.0, 0.0, vw, ph + strip));
         }
         y += ph + strip + 10.0;
-        let h = text_height(&w.title, vw);
+        let h = if w.loading && w.page.title.is_empty() {
+            28.0
+        } else {
+            text_height(&w.title, vw)
+        };
         w.title.setFrame(rect(x, y, vw, h));
+        let title_y = y;
         y += h + 12.0;
+        let row_y = y;
 
         w.avatar.setFrame(rect(x, y, 44.0, 44.0));
         let cw = w.channel.attributedTitle().size().width.ceil() + 4.0;
@@ -500,8 +736,10 @@ impl Delegate {
 
         w.desc_meta.setFrame(rect(x, y, vw, 20.0));
         y += 24.0;
-        let dh = text_height(&w.desc, vw).min(40.0);
+        // A fixed two lines, so the placeholder and the real text take the same room.
+        let dh = 40.0;
         w.desc.setFrame(rect(x, y, vw, dh));
+        let (meta_y, desc_y) = (y - 24.0, y);
         y += dh + 20.0;
 
         if two {
@@ -529,6 +767,29 @@ impl Delegate {
             y += side_h + 24.0;
         }
         w.doc.setFrame(rect(0.0, 0.0, width, y + 40.0));
+        if let Some(k) = &w.skel {
+            k.outer.setFrame(w.doc.bounds());
+            if let Some(inner) = k.outer.subviews().firstObject() {
+                inner.setFrame(w.doc.bounds());
+            }
+            k.title.setFrame(rect(x, title_y, vw * 0.6, 22.0));
+            k.channel.setFrame(rect(x + 56.0, row_y + 6.0, 140.0, 14.0));
+            k.subs.setFrame(rect(x + 56.0, row_y + 27.0, 90.0, 10.0));
+            let _ = meta_y;
+            k.desc[0].setFrame(rect(x, desc_y + 2.0, vw, 12.0));
+            k.desc[1].setFrame(rect(x, desc_y + 22.0, vw * 0.6, 12.0));
+            let cy = w.comments_head.frame().origin.y + 40.0;
+            for (i, c) in k.comments.iter().enumerate() {
+                let top = cy + i as f64 * 84.0;
+                c[0].setFrame(rect(x, top, 32.0, 32.0));
+                c[1].setFrame(rect(x + 44.0, top + 2.0, vw * 0.25, 10.0));
+                c[2].setFrame(rect(x + 44.0, top + 22.0, vw * 0.85, 12.0));
+                c[3].setFrame(rect(x + 44.0, top + 42.0, vw * 0.55, 12.0));
+            }
+            if w.doc.frame().size.height < cy + 3.0 * 84.0 + 40.0 {
+                w.doc.setFrame(rect(0.0, 0.0, width, cy + 3.0 * 84.0 + 40.0));
+            }
+        }
     }
 
     fn fetch_comments(&self, token: String) {

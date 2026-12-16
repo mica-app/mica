@@ -22,6 +22,7 @@ mod keys;
 mod launch;
 mod menus;
 mod mousemon;
+mod navprobe;
 mod pages;
 mod palette;
 mod palette_logic;

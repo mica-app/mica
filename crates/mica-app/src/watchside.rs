@@ -37,6 +37,8 @@ struct Side {
     to_video: Retained<NSButton>,
     _target: Retained<SideTarget>,
     size: (f64, f64),
+    /// Placeholder rows while the page loads.
+    skel: Option<Retained<NSView>>,
 }
 
 thread_local!(static SIDE: RefCell<Option<Side>> = const { RefCell::new(None) });
@@ -136,6 +138,9 @@ fn layout_rows(s: &Side) {
             y += CHAPTER_H;
         }
     }
+    if s.skel.is_some() {
+        y = y.max(8.0 * LOADING_STRIDE);
+    }
     s.doc.setFrame(rect(0.0, 0.0, w, y.max(1.0)));
 }
 
@@ -175,7 +180,39 @@ pub(crate) fn build(
     for r in &rows {
         doc.addSubview(r);
     }
-    let chapter_rows: Vec<_> = chapters
+    let chapter_rows = chapter_buttons(mtm, t, &doc, chapters);
+    for v in [&*t0 as &NSView, &t1, &refresh, &scroll, &to_video] {
+        root.addSubview(v);
+    }
+    let mut side = Side {
+        root,
+        tabs: [t0, t1],
+        refresh,
+        scroll,
+        doc,
+        hover: Vec::new(),
+        hot: None,
+        rows,
+        chapters: chapter_rows,
+        tab: 0,
+        docked: None,
+        to_video,
+        _target: target,
+        size: (SIDE_W, 400.0),
+        skel: None,
+    };
+    side.hover = side.rows.iter().map(hover_layer).collect();
+    show_tab(&mut side);
+    SIDE.with_borrow_mut(|s| *s = Some(side));
+}
+
+fn chapter_buttons(
+    mtm: MainThreadMarker,
+    t: &AnyObject,
+    doc: &FlipView,
+    chapters: &[(u64, String)],
+) -> Vec<Retained<NSButton>> {
+    chapters
         .iter()
         .map(|(start, title)| {
             let b = text_button(mtm, "", Some(t), sel!(chapter:));
@@ -203,29 +240,59 @@ pub(crate) fn build(
             doc.addSubview(&b);
             b
         })
-        .collect();
-    for v in [&*t0 as &NSView, &t1, &refresh, &scroll, &to_video] {
-        root.addSubview(v);
+        .collect()
+}
+
+/// Placeholder Up next rows until the page's own arrive.
+pub(crate) fn set_loading() {
+    SIDE.with_borrow_mut(|s| {
+        let Some(s) = s else { return };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let (outer, inner) = crate::ui::skeleton::ghost_pair(mtm);
+        for i in 0..8 {
+            let y = f64::from(i) * LOADING_STRIDE + 6.0;
+            for (x, yy, w, h, r) in [
+                (8.0, y, 156.0, 88.0, 8.0),
+                (176.0, y + 4.0, SIDE_W - 200.0, 14.0, 4.0),
+                (176.0, y + 26.0, (SIDE_W - 200.0) * 0.7, 14.0, 4.0),
+                (176.0, y + 52.0, (SIDE_W - 200.0) * 0.4, 12.0, 4.0),
+            ] {
+                let b = crate::ui::skeleton::shape(mtm, r);
+                b.setFrame(rect(x, yy, w, h));
+                inner.addSubview(&b);
+            }
+        }
+        outer.setFrame(rect(0.0, 0.0, SIDE_W, 8.0 * LOADING_STRIDE));
+        inner.setFrame(outer.bounds());
+        s.doc.addSubview(&outer);
+        s.skel = Some(outer);
+        layout_rows(s);
+    });
+}
+
+const LOADING_STRIDE: f64 = 100.0;
+
+/// The page's own Up next rows and chapters replace the placeholders, which fade away.
+pub(crate) fn fill(rows: Vec<Retained<FlipView>>, chapters: &[(u64, String)]) {
+    if let Some(old) = SIDE.with_borrow_mut(|s| s.as_mut().and_then(|s| s.skel.take())) {
+        crate::ui::remove_after_fade(old);
     }
-    let mut side = Side {
-        root,
-        tabs: [t0, t1],
-        refresh,
-        scroll,
-        doc,
-        hover: Vec::new(),
-        hot: None,
-        rows,
-        chapters: chapter_rows,
-        tab: 0,
-        docked: None,
-        to_video,
-        _target: target,
-        size: (SIDE_W, 400.0),
-    };
-    side.hover = side.rows.iter().map(hover_layer).collect();
-    show_tab(&mut side);
-    SIDE.with_borrow_mut(|s| *s = Some(side));
+    set_rows(rows);
+    SIDE.with_borrow_mut(|s| {
+        let Some(s) = s else { return };
+        let t: &AnyObject = &s._target;
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        for c in s.chapters.drain(..) {
+            c.removeFromSuperview();
+        }
+        s.chapters = chapter_buttons(mtm, t, &s.doc, chapters);
+        s.tabs[1].setHidden(chapters.is_empty());
+        show_tab(s);
+    });
 }
 
 pub(crate) fn clear() {

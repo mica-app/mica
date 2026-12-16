@@ -72,6 +72,68 @@ fn card_shapes(parent: &CALayer, grid_w: f64, rows: usize, fill: &NSColor, shelf
     }
 }
 
+objc2::define_class!(
+    /// Flipped, and clicks pass through it: placeholder shapes never block real controls.
+    #[unsafe(super(NSView))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "MicaGhostView"]
+    pub(crate) struct Ghost;
+
+    impl Ghost {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, _p: NSPoint) -> *mut NSView {
+            std::ptr::null_mut()
+        }
+    }
+);
+
+/// One placeholder shape. The caller sets its frame.
+pub(crate) fn shape(mtm: MainThreadMarker, radius: f64) -> Retained<NSView> {
+    // SAFETY: `init` on a freshly allocated object of this class.
+    let v: Retained<Ghost> = unsafe { objc2::msg_send![Ghost::alloc(mtm), init] };
+    v.setWantsLayer(true);
+    if let Some(l) = v.layer() {
+        l.setBackgroundColor(Some(&color(pal().soft).CGColor()));
+        l.setCornerRadius(radius);
+    }
+    Retained::into_super(v)
+}
+
+/// A click-through container whose children pulse together by opacity (still under
+/// Reduce Motion). Returns (outer, inner): fade `outer` away, put shapes in `inner`.
+pub(crate) fn ghost_pair(mtm: MainThreadMarker) -> (Retained<NSView>, Retained<NSView>) {
+    // SAFETY: `init` on freshly allocated objects of this class.
+    let outer: Retained<Ghost> = unsafe { objc2::msg_send![Ghost::alloc(mtm), init] };
+    let inner: Retained<Ghost> = unsafe { objc2::msg_send![Ghost::alloc(mtm), init] };
+    outer.setWantsLayer(true);
+    inner.setWantsLayer(true);
+    outer.addSubview(&inner);
+    if let Some(root) = inner.layer()
+        && !crate::startup::reduce_motion()
+    {
+        pulse(&root);
+    }
+    (Retained::into_super(outer), Retained::into_super(inner))
+}
+
+pub(crate) fn pulse(root: &CALayer) {
+    let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("opacity")));
+    // SAFETY: plain numbers for a numeric key path.
+    unsafe {
+        a.setFromValue(Some(&NSNumber::new_f64(1.0)));
+        a.setToValue(Some(&NSNumber::new_f64(0.55)));
+    }
+    a.setDuration(0.9);
+    a.setAutoreverses(true);
+    a.setRepeatCount(f32::INFINITY);
+    root.addAnimation_forKey(&a, Some(&NSString::from_str("pulse")));
+}
+
 impl Delegate {
     /// Cover the grid with placeholder cards in the current layout until real ones arrive.
     pub(crate) fn show_skeleton(&self) {

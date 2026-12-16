@@ -35,7 +35,7 @@ pub(crate) mod restyle;
 pub(crate) mod rows;
 pub(crate) mod searchbar;
 mod shelf;
-mod skeleton;
+pub(crate) mod skeleton;
 mod thumbs;
 mod views;
 mod widgets;
@@ -165,6 +165,8 @@ pub struct Ivars {
     swipe_x: Cell<f64>,
     swipe_monitor: OnceCell<Retained<AnyObject>>,
     items: RefCell<Vec<VideoItem>>,
+    /// What the clicked card already told us about the video being opened.
+    pub(crate) watch_seed: RefCell<Option<VideoItem>>,
     /// The page's search bar filter: the text and the `items` indexes it keeps.
     pub(crate) filter_q: RefCell<String>,
     pub(crate) filter_ix: RefCell<Vec<usize>>,
@@ -780,6 +782,7 @@ impl Delegate {
             swipe_x: Cell::new(0.0),
             swipe_monitor: OnceCell::new(),
             items: RefCell::new(Vec::new()),
+            watch_seed: RefCell::new(None),
             filter_q: RefCell::new(String::new()),
             filter_ix: RefCell::new(Vec::new()),
             page_search: RefCell::new(None),
@@ -1164,6 +1167,28 @@ impl Delegate {
                 eprintln!("mica: nav test done");
             });
         }
+        // `MICA_TEST_STEPS=8:card,14:back,20:channel:UC...`: timed navigations by script.
+        #[cfg(feature = "test-hooks")]
+        if let Ok(steps) = std::env::var("MICA_TEST_STEPS") {
+            for step in steps.split(',').map(str::to_owned) {
+                let Some((at, what)) = step.split_once(':') else {
+                    continue;
+                };
+                let (at, what) = (at.parse::<u64>().unwrap_or(0), what.to_owned());
+                crate::runtime().spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(at * 1000)).await;
+                    crate::on_main(move |d| match what.as_str() {
+                        "card" => d.home_test_click_first(),
+                        "back" => d.go(-1),
+                        other => {
+                            if let Some(r) = test_route(other) {
+                                d.navigate(r);
+                            }
+                        }
+                    });
+                });
+            }
+        }
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         if let Ok(mode) = std::env::var("MICA_TEST_HOME") {
             // Later, so the network client exists when the pictures are asked for.
@@ -1420,6 +1445,7 @@ impl Delegate {
         let t0 = std::time::Instant::now();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         let kind = route_kind(&route);
+        crate::navprobe::click(route_kind(&route));
         self.navigate_now(route);
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         eprintln!(
@@ -1429,6 +1455,9 @@ impl Delegate {
     }
 
     fn navigate_now(&self, route: Route) {
+        if let Route::Watch(id) = &route {
+            self.seed_from_screen(id);
+        }
         let y = self.scroll_y();
         let prev = self.ivars().route.replace(route.clone());
         if self.built() && prev != route {
@@ -1454,6 +1483,7 @@ impl Delegate {
         };
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         let t0 = std::time::Instant::now();
+        crate::navprobe::click("back");
         let y = self.scroll_y();
         let cur = self.ivars().route.replace(visit.route.clone());
         push_capped(&mut to.borrow_mut(), Visit { route: cur, y });
@@ -1595,6 +1625,7 @@ impl Delegate {
             Route::Channel(id) => self.load_channel(id),
             Route::Watch(id) => {
                 v.scroll.setHidden(true);
+                self.open_watch_shell(&id);
                 self.load_watch(id);
             }
             Route::Shorts(id) => {
@@ -1902,7 +1933,6 @@ impl Delegate {
 
     fn load_watch(&self, id: String) {
         let generation = self.ivars().generation.get();
-        self.show_status("Loading video…", false);
         crate::runtime().spawn(async move {
             let r = data::watch(&id).await;
             crate::on_main(move |d| d.on_watch(generation, r));
@@ -1923,7 +1953,10 @@ impl Delegate {
                 self.open_watch(page);
                 self.restore_scroll();
             }
-            Err(e) => self.show_error(&e),
+            Err(e) => {
+                self.close_watch();
+                self.show_error(&e);
+            }
         }
     }
 
@@ -1947,6 +1980,7 @@ impl Delegate {
                 self.navigate(Route::Shorts(v.id));
                 return;
             }
+            self.seed_watch(v.clone());
             self.navigate(Route::Watch(v.id));
         }
     }
@@ -2177,6 +2211,26 @@ pub(crate) fn video_row(p: &WatchPage) -> mica_store::VideoRow {
 
 /// A Subscribe button's look for `on` (tag 1 = subscribed): `ink` fill to subscribe,
 /// `soft` once subscribed (DESIGN.md "Buttons").
+/// Fade a placeholder away (140 ms), then take it out of the window.
+pub(crate) fn remove_after_fade(v: Retained<NSView>) {
+    if crate::startup::reduce_motion() {
+        v.removeFromSuperview();
+        return;
+    }
+    crate::keyhud::set_opacity_in(&v, 0.0, motion::POINT_SECS);
+    let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
+        v.removeFromSuperview();
+    });
+    // SAFETY: the block only touches the view, on the main thread.
+    unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_repeats_block(
+            motion::POINT_SECS + 0.06,
+            false,
+            &block,
+        );
+    }
+}
+
 pub(crate) fn style_subscribe(b: &NSButton, on: bool) {
     let (title, fg, bg) = if on {
         ("Subscribed", pal().ink, pal().soft)

@@ -462,6 +462,9 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         unsafe { root.setContents(None) };
         root.addSublayer(p.layer());
     }
+    // Nothing of the player shows before it has a picture: the page's poster stays.
+    p.layer().setOpacity(0.0);
+    await_first_frame();
     with(|s| {
         if let Some(pip) = s.pip.take()
             && pip.active()
@@ -984,6 +987,58 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
 /// Test runs stay silent whatever is pressed.
 fn kept_silent() -> bool {
     std::env::var_os("MICA_TEST_WINDOW").is_some() || std::env::var_os("MICA_TEST_MUTE").is_some()
+}
+
+/// The first Up next video, for autoplay, once the page has told us.
+pub(crate) fn set_next(id: &str, next: Option<String>) {
+    with(|s| {
+        if s.id == id {
+            s.next = next;
+        }
+    });
+}
+
+/// The dark backdrop goes clear so the card's picture under the video shows.
+pub(crate) fn clear_backdrop() {
+    with(|s| s.pic.setBackgroundColor(None));
+}
+
+/// Poll (every 30 ms, cheap) until the layer has a frame, then fade the video in over
+/// the poster and tell the page.
+fn await_first_frame() {
+    let block = block2::RcBlock::new(|t: NonNull<NSTimer>| {
+        // SAFETY: the timer passed to its own block.
+        let t = unsafe { t.as_ref() };
+        let state = with(|s| {
+            s.player
+                .as_ref()
+                .map(|p| (p.ready_for_display(), p.layer().opacity() < 1.0))
+        })
+        .flatten();
+        match state {
+            None => t.invalidate(),
+            Some((true, _)) => {
+                t.invalidate();
+                with(|s| {
+                    if let Some(p) = &s.player {
+                        let l = p.layer();
+                        l.setOpacity(1.0);
+                        crate::ui::motion::animate(l, "opacity", 0.0, 1.0, crate::ui::motion::POINT_SECS);
+                    }
+                });
+                crate::navprobe::mark("first_frame");
+                crate::with_app(|d| d.watch_first_frame());
+            }
+            Some(_) => {}
+        }
+    });
+    // SAFETY: the block only touches main-thread state.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.03, true, &block) };
+}
+
+/// Has the picture of the playing video been drawn.
+pub(crate) fn first_frame_ready() -> bool {
+    with(|s| s.player.as_ref().is_some_and(Player::ready_for_display)).unwrap_or(false)
 }
 
 /// The chapters of the video on the page: names by the time, gaps in the timeline.

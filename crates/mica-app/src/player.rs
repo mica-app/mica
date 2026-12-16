@@ -438,6 +438,12 @@ impl Player {
         self.seek_by(f64::from(dir.signum()) / 30.0);
     }
 
+    /// The layer has a video frame to show.
+    pub fn ready_for_display(&self) -> bool {
+        // SAFETY: property read on the main thread.
+        unsafe { self.layer.isReadyForDisplay() }
+    }
+
     pub fn set_volume(&self, v: f32) {
         // SAFETY: plain call.
         unsafe { self.player.setVolume(v.clamp(0.0, 1.0)) };
