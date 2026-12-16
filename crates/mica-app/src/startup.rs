@@ -73,10 +73,13 @@ pub fn store() -> Option<&'static Arc<Store>> {
 pub fn settings() -> &'static Arc<Settings> {
     static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
     SETTINGS.get_or_init(|| {
-        Arc::new(match store() {
+        let s = match store() {
             Some(s) => Settings::new(StoreSettings(s.clone())),
             None => Settings::new(MemoryBackend::default()),
-        })
+        };
+        let existing = s.get_raw(intro::KEY_INTRO_DONE) == Some(Value::Bool(true));
+        mica_core::themes::switch_to_stone_once(&s, existing);
+        Arc::new(s)
     })
 }
 
