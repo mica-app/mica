@@ -37,6 +37,37 @@ pub(crate) struct HomeUi {
     loaded: HashSet<String>,
     /// One category request at a time.
     loading: bool,
+    /// Each category's whole answer, for Refresh.
+    pools: std::collections::HashMap<String, home::Pool>,
+    /// Refresh and remove buttons at the end of each category's heading.
+    cat_tools: Vec<(String, Retained<FlipView>)>,
+}
+
+/// Rows the person removed last: for Undo.
+struct Removed {
+    name: String,
+    at: usize,
+    was_off: bool,
+    items: Vec<VideoItem>,
+    pool: Option<home::Pool>,
+}
+
+thread_local! {
+    static REMOVED: RefCell<Option<Removed>> = const { RefCell::new(None) };
+    static UNDO_BAR: RefCell<Option<Retained<FlipView>>> = const { RefCell::new(None) };
+    static UNDO_SEQ: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The categories Home shows now: the list without the ones turned off.
+fn home_names() -> Vec<String> {
+    use mica_core::{
+        categories as c,
+        settings::{HomeCategories, HomeCategoriesOff},
+    };
+    c::active(
+        &c::parse(&state::get::<HomeCategories>()),
+        &c::parse(&state::get::<HomeCategoriesOff>()),
+    )
 }
 
 fn ids(items: &[VideoItem]) -> Vec<String> {
@@ -159,6 +190,8 @@ impl Delegate {
             reload: false,
             loaded: HashSet::new(),
             loading: false,
+            pools: Default::default(),
+            cat_tools: Vec::new(),
         });
         v.scroll.setHidden(true);
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -190,6 +223,26 @@ impl Delegate {
         }
         self.home_layout_now();
         self.home_style_chips();
+        // `MICA_TEST_HOME_CAT=add:Football;refresh:Music;remove:Football;undo`, 4 s apart.
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        if let Ok(spec) = std::env::var("MICA_TEST_HOME_CAT") {
+            crate::runtime().spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                for st in spec.split(';').map(str::to_owned) {
+                    crate::on_main(move |d| {
+                        let (c, a) = st.split_once(':').unwrap_or((&st, ""));
+                        match c {
+                            "add" => d.home_add_named(a),
+                            "refresh" => d.home_cat_refresh(a),
+                            "remove" => d.home_cat_remove(a),
+                            "undo" => d.home_cat_undo(),
+                            _ => {}
+                        }
+                    });
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                }
+            });
+        }
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         if std::env::var_os("MICA_TEST_DUMP").is_some() {
             crate::runtime().spawn(async {
@@ -318,6 +371,85 @@ impl Delegate {
                     .setFrame(rect(hf.origin.x + tw + 36.0, hf.origin.y - 1.0, x, 34.0));
             }
             None => ui.chips.setHidden(true),
+        }
+        // Each category's buttons sit right of its heading.
+        for (name, tools) in &ui.cat_tools {
+            let hf = doc.subviews().iter().find_map(|v| {
+                let b = v.downcast_ref::<NSButton>()?;
+                (b.attributedTitle().string().to_string() == *name).then(|| v.frame())
+            });
+            doc.addSubview(tools);
+            match hf {
+                Some(hf) => {
+                    let tw = attributed(name, 20.0, true, pal().ink).size().width;
+                    tools.setHidden(false);
+                    let f = tools.frame();
+                    tools.setFrame(rect(
+                        hf.origin.x + tw + 32.0,
+                        hf.origin.y - 1.0,
+                        f.size.width,
+                        34.0,
+                    ));
+                }
+                None => tools.setHidden(true),
+            }
+        }
+    }
+
+    /// Make the refresh and remove buttons for new category rows and drop the others'.
+    fn home_sync_tools(&self) {
+        let mtm = self.mtm();
+        let mut g = self.ivars().home.borrow_mut();
+        let Some(ui) = g.as_mut() else { return };
+        let names: Vec<String> = ui.input.topics.iter().map(|t| t.0.clone()).collect();
+        ui.cat_tools.retain(|(n, v)| {
+            let keep = names.contains(n);
+            if !keep {
+                v.removeFromSuperview();
+            }
+            keep
+        });
+        let defaults = mica_core::categories::parse(mica_core::categories::DEFAULT);
+        for n in names {
+            if ui.cat_tools.iter().any(|(x, _)| *x == n) {
+                continue;
+            }
+            let own = !defaults.iter().any(|d| d.eq_ignore_ascii_case(&n));
+            let v = flip(mtm, None, 0.0);
+            let mk = |sym: &str, tip: &str, act: Sel, x: f64| {
+                let b = text_button(mtm, "", self.target(), act);
+                b.setImage(
+                    NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                        &NSString::from_str(sym),
+                        Some(&NSString::from_str(tip)),
+                    )
+                    .as_deref(),
+                );
+                b.setContentTintColor(Some(&color_a(pal().ink, 0.7)));
+                b.setIdentifier(Some(&NSString::from_str(&n)));
+                b.setToolTip(Some(&NSString::from_str(tip)));
+                b.setAccessibilityLabel(Some(&NSString::from_str(tip)));
+                b.setFrame(rect(x, 0.0, 34.0, 34.0));
+                v.addSubview(&b);
+            };
+            mk(
+                "arrow.clockwise",
+                &format!("Show other {n} videos"),
+                sel!(homeCatRefresh:),
+                0.0,
+            );
+            let mut w = 34.0;
+            if own {
+                mk(
+                    "xmark",
+                    &format!("Remove {n} from Home"),
+                    sel!(homeCatRemove:),
+                    36.0,
+                );
+                w = 70.0;
+            }
+            v.setFrame(rect(0.0, 0.0, w, 34.0));
+            ui.cat_tools.push((n, v));
         }
     }
 
@@ -488,8 +620,11 @@ impl Delegate {
             ui.fresh = true;
             if let Some(name) = topic {
                 ui.loaded.insert(name.clone());
+                let mut pool = home::Pool::new(items.clone());
+                let first = pool.take(home::ROW_N);
+                ui.pools.insert(name.clone(), pool);
                 ui.input.topics.retain(|t| t.0 != name);
-                ui.input.topics.push((name.clone(), items.clone()));
+                ui.input.topics.push((name.clone(), first));
                 Self::order_topics(&mut ui.input.topics);
             }
             if in_mix {
@@ -507,8 +642,7 @@ impl Delegate {
 
     /// Topic rows in the order of the categories setting; a removed category's row goes.
     fn order_topics(topics: &mut Vec<(String, Vec<VideoItem>)>) {
-        let list =
-            mica_core::categories::parse(&state::get::<mica_core::settings::HomeCategories>());
+        let list = home_names();
         topics.retain(|t| list.contains(&t.0));
         topics.sort_by_key(|t| list.iter().position(|n| *n == t.0));
     }
@@ -595,6 +729,7 @@ impl Delegate {
 
     /// Plan the rows and hand over only what changed.
     fn home_apply(&self) {
+        self.home_sync_tools();
         let mut g = self.ivars().home.borrow_mut();
         let Some(ui) = g.as_mut() else { return };
         Self::size_chips(ui);
@@ -700,7 +835,7 @@ impl Delegate {
         let shorts_on = state::get::<mica_core::settings::ShortsOnHome>()
             != mica_core::settings::ShortsMode::Hide;
         let categories = if topics_wanted {
-            mica_core::categories::parse(&state::get::<mica_core::settings::HomeCategories>())
+            home_names()
         } else {
             Vec::new()
         };
@@ -820,4 +955,205 @@ fn placeholders(name: &str) -> Vec<VideoItem> {
             ..VideoItem::default()
         })
         .collect()
+}
+
+// ---- Category rows on Home: refresh, remove with Undo, follow the settings ----
+
+impl Delegate {
+    /// The list or the off marks changed: rows come and go, the others stay as they are.
+    pub(crate) fn home_categories_changed(&self) {
+        let names = home_names();
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            ui.input.topics.retain(|t| names.contains(&t.0));
+            ui.loaded.retain(|n| names.contains(n));
+            ui.pools.retain(|n, _| names.contains(n));
+            for n in &names {
+                if !ui.input.topics.iter().any(|t| t.0 == *n) {
+                    ui.input.topics.push((n.clone(), placeholders(n)));
+                }
+            }
+            Self::order_topics(&mut ui.input.topics);
+        }
+        self.home_apply();
+        self.home_check_visible();
+    }
+
+    /// A category's refresh button: other videos in that row only.
+    pub(crate) fn home_cat_refresh(&self, name: &str) {
+        let generation = self.ivars().generation.get();
+        let batch = {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            match ui.pools.get_mut(name) {
+                Some(p) if p.unseen() >= home::ROW_N / 2 => Some(p.take(home::ROW_N)),
+                _ => None,
+            }
+        };
+        match batch {
+            Some(items) => self.home_cat_show(name, items),
+            None => {
+                // The answer is used up: ask again, keep what is on screen meanwhile.
+                let n = name.to_owned();
+                crate::runtime().spawn(async move {
+                    let r = data::search(&n).await.map(|f| f.videos);
+                    crate::on_main(move |d| d.home_cat_refreshed(generation, n, r));
+                });
+            }
+        }
+    }
+
+    fn home_cat_refreshed(
+        &self,
+        generation: u64,
+        name: String,
+        r: Result<Vec<VideoItem>, YtError>,
+    ) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        match r {
+            Ok(items) => {
+                let batch = {
+                    let mut g = self.ivars().home.borrow_mut();
+                    let Some(ui) = g.as_mut() else { return };
+                    let p = ui.pools.entry(name.clone()).or_default();
+                    p.merge(items);
+                    p.take(home::ROW_N)
+                };
+                self.home_cat_show(&name, batch);
+            }
+            Err(e) => eprintln!("mica: Home category refresh: {}", data::err_kind(&e)),
+        }
+    }
+
+    fn home_cat_show(&self, name: &str, items: Vec<VideoItem>) {
+        if items.is_empty() {
+            return;
+        }
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            if let Some(t) = ui.input.topics.iter_mut().find(|t| t.0 == name) {
+                t.1 = items;
+            }
+        }
+        self.home_apply();
+    }
+
+    /// Remove a category the person made; Undo brings it back where it was.
+    pub(crate) fn home_cat_remove(&self, name: &str) {
+        use mica_core::settings::{HomeCategories, HomeCategoriesOff};
+        let mut list = mica_core::categories::parse(&state::get::<HomeCategories>());
+        let Some(at) = mica_core::categories::remove(&mut list, name) else {
+            return;
+        };
+        let mut off = mica_core::categories::parse(&state::get::<HomeCategoriesOff>());
+        let was_off = off.iter().any(|o| o.eq_ignore_ascii_case(name));
+        mica_core::categories::set_off(&list, &mut off, name, false);
+        let (items, pool) = {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            let items = ui
+                .input
+                .topics
+                .iter()
+                .find(|t| t.0 == name)
+                .map(|t| t.1.clone())
+                .unwrap_or_default();
+            (items, ui.pools.get(name).cloned())
+        };
+        state::settings().set::<HomeCategoriesOff>(mica_core::categories::join(&off));
+        state::settings().set::<HomeCategories>(mica_core::categories::join(&list));
+        REMOVED.with(|r| {
+            *r.borrow_mut() = Some(Removed {
+                name: name.to_owned(),
+                at,
+                was_off,
+                items,
+                pool,
+            })
+        });
+        self.home_categories_changed();
+        self.undo_bar_show(&format!("Removed {name}"));
+    }
+
+    pub(crate) fn home_cat_undo(&self) {
+        use mica_core::settings::{HomeCategories, HomeCategoriesOff};
+        let Some(r) = REMOVED.with(|r| r.borrow_mut().take()) else {
+            return;
+        };
+        self.undo_bar_hide();
+        let mut list = mica_core::categories::parse(&state::get::<HomeCategories>());
+        mica_core::categories::insert_at(&mut list, &r.name, r.at);
+        if !list.contains(&r.name) {
+            self.toast("Home has 20 categories. Remove one to add another.");
+            return;
+        }
+        state::settings().set::<HomeCategories>(mica_core::categories::join(&list));
+        if r.was_off {
+            let mut off = mica_core::categories::parse(&state::get::<HomeCategoriesOff>());
+            off.push(r.name.clone());
+            state::settings().set::<HomeCategoriesOff>(mica_core::categories::join(&off));
+        }
+        if let Some(ui) = self.ivars().home.borrow_mut().as_mut()
+            && !r.was_off
+            && !r.items.iter().any(|v| v.id.starts_with("ph:"))
+            && !r.items.is_empty()
+        {
+            ui.input.topics.push((r.name.clone(), r.items));
+            ui.loaded.insert(r.name.clone());
+            if let Some(p) = r.pool {
+                ui.pools.insert(r.name.clone(), p);
+            }
+        }
+        self.home_categories_changed();
+    }
+
+    /// "Removed X   Undo", low and centred like the toast, for six seconds.
+    fn undo_bar_show(&self, text: &str) {
+        self.undo_bar_hide();
+        let mtm = self.mtm();
+        let p = pal();
+        let bar = flip(mtm, None, 0.0);
+        searchbar::glass_layer(&bar, 22.0);
+        let l = label(mtm, text, 14.0, false, p.ink);
+        let lw = attributed(text, 14.0, false, p.ink).size().width.ceil();
+        l.setFrame(rect(20.0, 12.0, lw + 4.0, 20.0));
+        let b = pill_button(mtm, "Undo", self.target(), sel!(homeCatUndo:), false);
+        b.setAttributedTitle(&attributed("Undo", 13.0, true, p.ink));
+        b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{text}. Undo"))));
+        b.setFrame(rect(lw + 36.0, 6.0, 64.0, 32.0));
+        bar.addSubview(&l);
+        bar.addSubview(&b);
+        let w = lw + 36.0 + 64.0 + 8.0;
+        let size = self.views().root.bounds().size;
+        bar.setFrame(rect((size.width - w) / 2.0, size.height - 72.0, w, 44.0));
+        self.views().root.addSubview(&bar);
+        announce(&bar, text);
+        if let (Some(layer), false) = (bar.layer(), crate::startup::reduce_motion()) {
+            motion::animate(&layer, "opacity", 0.0, 1.0, motion::CHANGE_SECS);
+        }
+        UNDO_BAR.with(|u| *u.borrow_mut() = Some(bar));
+        let seq = UNDO_SEQ.with(|s| {
+            s.set(s.get() + 1);
+            s.get()
+        });
+        crate::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+            crate::on_main(move |d| {
+                if UNDO_SEQ.with(Cell::get) == seq {
+                    d.undo_bar_hide();
+                    REMOVED.with(|r| r.borrow_mut().take());
+                }
+            });
+        });
+    }
+
+    fn undo_bar_hide(&self) {
+        if let Some(b) = UNDO_BAR.with(|u| u.borrow_mut().take()) {
+            b.removeFromSuperview();
+        }
+    }
 }

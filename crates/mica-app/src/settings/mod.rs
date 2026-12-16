@@ -19,6 +19,7 @@ use crate::icons;
 use crate::theme::{color, color_a, pal};
 use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
 
+mod home_card;
 mod look_card;
 
 const ROW_H: f64 = 64.0;
@@ -32,6 +33,7 @@ const COL_GAP: f64 = 20.0;
 /// The sections of the page, in order of the pills.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Section {
+    Home,
     Look,
     Playback,
     Downloads,
@@ -40,7 +42,8 @@ pub(crate) enum Section {
     More,
 }
 
-const SECTIONS: [(Section, &str); 6] = [
+const SECTIONS: [(Section, &str); 7] = [
+    (Section::Home, "Home"),
     (Section::Look, "Look"),
     (Section::Playback, "Playback"),
     (Section::Downloads, "Downloads"),
@@ -53,6 +56,7 @@ impl Section {
     /// The panes whose rows the section shows, in order.
     fn panes(self) -> &'static [Pane] {
         match self {
+            Section::Home => &[],
             Section::Look => &[Pane::Appearance],
             Section::Playback => &[Pane::Playback],
             Section::Downloads => &[Pane::Downloads],
@@ -64,7 +68,7 @@ impl Section {
 
     /// A section with nothing to show (all its rows wait for a feature) has no pill.
     fn has_rows(self) -> bool {
-        matches!(self, Section::Look | Section::Shortcuts)
+        matches!(self, Section::Home | Section::Look | Section::Shortcuts)
             || self.panes().iter().any(|p| spec::in_pane(*p).any(shown))
     }
 
@@ -94,6 +98,39 @@ fn shown(s: &SettingSpec) -> bool {
 enum View {
     Section(Section),
     Search(String),
+}
+
+/// A switch with an outline, so its off state shows on light glass too.
+pub(super) fn contrast_switch(sw: &NSSwitch) {
+    sw.setWantsLayer(true);
+    if let Some(l) = sw.layer() {
+        l.setCornerRadius(11.0);
+        l.setBorderWidth(1.0);
+        l.setBorderColor(Some(&color_a(pal().ink, 0.45).CGColor()));
+    }
+}
+
+/// The page's content grew or shrank in place: the scroll area follows.
+pub(super) fn fit_document() {
+    CURRENT.with(|c| {
+        let Some(c) = c.borrow().clone() else { return };
+        let Some(sc) = c.ivars().scroll.get() else {
+            return;
+        };
+        let Some(doc) = sc.documentView() else { return };
+        let bottom = doc
+            .subviews()
+            .iter()
+            .map(|v| v.frame().origin.y + v.frame().size.height)
+            .fold(0.0, f64::max);
+        let f = doc.frame();
+        doc.setFrame(rect(
+            0.0,
+            0.0,
+            f.size.width,
+            (bottom + 40.0).max(sc.frame().size.height),
+        ));
+    });
 }
 
 /// Write one setting from a control: a layout preset also sets its group, and the network
@@ -291,6 +328,7 @@ define_class!(
 
 thread_local! {
     static CURRENT: RefCell<Option<Retained<Controller>>> = const { RefCell::new(None) };
+    static PENDING_SECTION: Cell<Option<Section>> = const { Cell::new(None) };
     static PENDING: Cell<Option<(Option<Pane>, Option<&'static str>)>> = const { Cell::new(None) };
 }
 
@@ -301,6 +339,10 @@ pub(crate) fn restyle(_mtm: MainThreadMarker, _old: crate::theme::Palette, _old_
     CURRENT.with(|c| {
         let Some(c) = c.borrow().clone() else { return };
         c.restyle_nav();
+        // The Home list's icons are tinted when built.
+        if matches!(&*c.ivars().view.borrow(), View::Section(Section::Home)) {
+            c.render();
+        }
         crate::gallery::refresh_all();
     });
 }
@@ -315,6 +357,12 @@ pub fn show(_mtm: MainThreadMarker, pane: Option<Pane>, row: Option<&'static str
             d.navigate(crate::ui::Route::Settings);
         }
     });
+}
+
+/// Open Settings on a section that has no pane of rows (Home, Lock in).
+pub(crate) fn show_section(mtm: MainThreadMarker, sec: Section) {
+    PENDING_SECTION.with(|p| p.set(Some(sec)));
+    show(mtm, None, None);
 }
 
 /// The page opens (called by the router): built fresh, so nothing is kept from the last time.
@@ -336,9 +384,14 @@ pub(crate) fn enter(d: &crate::ui::Delegate) {
     }
     d.relayout();
     let (pane, row) = PENDING.with(Cell::take).unwrap_or((None, None));
+    if let Some(sec) = PENDING_SECTION.with(Cell::take) {
+        ctl.clear_search();
+        ctl.open_section(sec, None);
+        return;
+    }
     match pane {
         Some(p) => ctl.open(p, row),
-        None if fresh => ctl.open_section(Section::Look, None),
+        None if fresh => ctl.open_section(Section::Home, None),
         None => {}
     }
 }
@@ -373,7 +426,21 @@ pub fn test_open(mtm: MainThreadMarker) {
         .find(|(_, t)| t.eq_ignore_ascii_case(&v))
         .map(|(s, _)| *s);
     let pane = section.and_then(|s| s.panes().first().copied());
-    show(mtm, pane.or(Some(Pane::Appearance)), None);
+    match section {
+        Some(sec) if pane.is_none() => show_section(mtm, sec),
+        _ => show(mtm, pane.or(Some(Pane::Appearance)), None),
+    }
+    // `MICA_TEST_HOME_ACT`: steps on the Home card (see home_card::test_script).
+    if let Ok(spec) = std::env::var("MICA_TEST_HOME_ACT")
+        && let Some(c) = CURRENT.with(|c| c.borrow().clone())
+        && let Some(doc) = c.ivars().scroll.get().and_then(|s| s.documentView())
+        && let Some(card) = doc
+            .subviews()
+            .iter()
+            .find_map(|v| v.downcast::<home_card::Card>().ok())
+    {
+        home_card::test_script(card, spec);
+    }
     // `MICA_TEST_SETTINGS_END=1`: scroll to the end of the section after 5 s.
     if std::env::var_os("MICA_TEST_SETTINGS_END").is_some() {
         crate::runtime().spawn(async {
@@ -480,11 +547,11 @@ impl Controller {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             host: OnceCell::new(),
-            last: Cell::new(Section::Look),
+            last: Cell::new(Section::Home),
             heading: OnceCell::new(),
             pills: RefCell::new(Vec::new()),
             bar: OnceCell::new(),
-            view: RefCell::new(View::Section(Section::Look)),
+            view: RefCell::new(View::Section(Section::Home)),
             flash: RefCell::new(None),
             field: OnceCell::new(),
             scroll: OnceCell::new(),
@@ -725,6 +792,13 @@ impl Controller {
         if sec == Section::Shortcuts {
             return self.shortcuts(mtm, doc, x0, y + 6.0, cw);
         }
+        if sec == Section::Home {
+            let w = cw.min(720.0);
+            let (card, h) = home_card::Card::build(mtm, w);
+            card.setFrame(rect(x0, y, w, h));
+            doc.addSubview(&card);
+            return y + h + 28.0;
+        }
         if sec == Section::Look {
             let (card, h) = look_card::Card::build(mtm, cw);
             card.setFrame(rect(x0, y, cw, h));
@@ -860,6 +934,7 @@ impl Controller {
             Control::Toggle => {
                 let sw = NSSwitch::new(mtm);
                 sw.setFrame(rect(cx + ctl_w - 38.0, cy - 11.0, 38.0, 22.0));
+                contrast_switch(&sw);
                 sw.setState(if cur.and_then(|v| v.as_bool()) == Some(true) {
                     NSControlStateValueOn
                 } else {

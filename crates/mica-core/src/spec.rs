@@ -1679,6 +1679,7 @@ mod tests {
         "look_strength",
         "picture_text",
         "lock_in",
+        "lock_auth",
     ];
 
     #[test]

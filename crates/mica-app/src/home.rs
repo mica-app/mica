@@ -13,6 +13,58 @@ pub(crate) const LENGTHS: [(&str, Option<u32>); 5] = [
     ("1 hour", Some(60)),
 ];
 
+/// Videos shown in a category row at a time.
+pub(crate) const ROW_N: usize = 12;
+
+/// One category's whole answer and which of its videos the row has shown, so Refresh
+/// moves on without repeats until the answer runs out.
+#[derive(Default, Clone)]
+pub(crate) struct Pool {
+    all: Vec<VideoItem>,
+    seen: std::collections::HashSet<String>,
+}
+
+impl Pool {
+    pub(crate) fn new(items: Vec<VideoItem>) -> Pool {
+        Pool {
+            all: items,
+            seen: Default::default(),
+        }
+    }
+
+    pub(crate) fn unseen(&self) -> usize {
+        self.all
+            .iter()
+            .filter(|v| !self.seen.contains(&v.id))
+            .count()
+    }
+
+    /// Add what a new answer has that the pool lacks.
+    pub(crate) fn merge(&mut self, items: Vec<VideoItem>) {
+        for v in items {
+            if !self.all.iter().any(|o| o.id == v.id) {
+                self.all.push(v);
+            }
+        }
+    }
+
+    /// The next `n` videos not shown yet; once all were shown, start over.
+    pub(crate) fn take(&mut self, n: usize) -> Vec<VideoItem> {
+        if self.unseen() == 0 {
+            self.seen.clear();
+        }
+        let out: Vec<VideoItem> = self
+            .all
+            .iter()
+            .filter(|v| !self.seen.contains(&v.id))
+            .take(n)
+            .cloned()
+            .collect();
+        self.seen.extend(out.iter().map(|v| v.id.clone()));
+        out
+    }
+}
+
 pub(crate) struct Row {
     pub id: String,
     pub title: String,
@@ -161,6 +213,19 @@ pub(crate) fn hero(i: &Input) -> Option<Hero> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pool_moves_on_without_repeats_then_starts_over() {
+        let mut p = Pool::new((0..5).map(|i| v(&i.to_string(), None)).collect());
+        let a: Vec<_> = p.take(3).into_iter().map(|x| x.id).collect();
+        let b: Vec<_> = p.take(3).into_iter().map(|x| x.id).collect();
+        assert_eq!(a, ["0", "1", "2"]);
+        assert_eq!(b, ["3", "4"]);
+        assert_eq!(p.unseen(), 0);
+        assert_eq!(p.take(3).len(), 3);
+        p.merge(vec![v("4", None), v("9", None)]);
+        assert_eq!(p.unseen(), 3);
+    }
 
     fn v(id: &str, len: Option<&str>) -> VideoItem {
         VideoItem {
