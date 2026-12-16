@@ -67,6 +67,8 @@ Asked for by the owner on 2026-12-16; they love these, so keep the surfaces and 
 - Only the chosen surface is in memory; the tiles use small pictures that load when the page opens. Generators: `.shared/new-look/grounds.py` and `lights.py`, our own work. Watch the 15 MB size limit: lossy greyscale, about 100 KB each.
 
 ### Search
+
+**The search bar works like YouTube's first (owner, 2026-12-16):** click, type in place, Return shows YouTube results; recent searches and suggestions drop down under it. No commands or settings in it. Cmd-K stays a separate command panel. This replaces the Home bar opening the Cmd-K panel.
 - A glass search bar sits at the top of Home and opens the search bar in place. It finds videos and channels and offers to add a category. The bar's Search item stays.
 - Library tabs, Subscriptions, channels and category pages have the same bar in the same place; there it filters what is on the page as you type (title and channel), with a clear button and a plain line when nothing matches. ⌘F goes to it.
 
