@@ -45,6 +45,9 @@ pub fn get<S: Setting>() -> S::Value {
 /// made on first use so it costs nothing until then; its host policy follows the
 /// settings.
 pub fn http() -> Option<&'static Http> {
+    if crate::lockin::app_locked() {
+        return None;
+    }
     HTTP.get_or_init(|| {
         let h = Http::new()
             .inspect_err(|_| eprintln!("mica: network client did not start"))

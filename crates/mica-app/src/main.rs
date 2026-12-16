@@ -21,6 +21,8 @@ mod keyhud;
 mod keys;
 mod launch;
 mod links;
+mod lockin;
+mod lockpage;
 mod menus;
 mod mousemon;
 mod navprobe;

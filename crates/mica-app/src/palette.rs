@@ -206,7 +206,7 @@ fn glyph_for(kind: &Kind) -> &'static str {
             "go.explore" => TRENDING,
             "edit.search" => SEARCH,
             "view.customize" => CUSTOMIZE,
-            "app.settings" => SETTINGS,
+            "app.settings" | "app.lock_in" => SETTINGS,
             "help.intro" => HELP,
             _ => MENU,
         },

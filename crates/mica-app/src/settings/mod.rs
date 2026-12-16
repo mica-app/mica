@@ -20,6 +20,7 @@ use crate::theme::{color, color_a, pal};
 use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
 
 mod home_card;
+mod lock_card;
 mod look_card;
 
 const ROW_H: f64 = 64.0;
@@ -35,6 +36,7 @@ const COL_GAP: f64 = 20.0;
 pub(crate) enum Section {
     Home,
     Look,
+    Lock,
     Playback,
     Downloads,
     Privacy,
@@ -42,9 +44,10 @@ pub(crate) enum Section {
     More,
 }
 
-const SECTIONS: [(Section, &str); 7] = [
+const SECTIONS: [(Section, &str); 8] = [
     (Section::Home, "Home"),
     (Section::Look, "Look"),
+    (Section::Lock, "Lock in"),
     (Section::Playback, "Playback"),
     (Section::Downloads, "Downloads"),
     (Section::Privacy, "Privacy"),
@@ -56,7 +59,7 @@ impl Section {
     /// The panes whose rows the section shows, in order.
     fn panes(self) -> &'static [Pane] {
         match self {
-            Section::Home => &[],
+            Section::Home | Section::Lock => &[],
             Section::Look => &[Pane::Appearance],
             Section::Playback => &[Pane::Playback],
             Section::Downloads => &[Pane::Downloads],
@@ -68,8 +71,10 @@ impl Section {
 
     /// A section with nothing to show (all its rows wait for a feature) has no pill.
     fn has_rows(self) -> bool {
-        matches!(self, Section::Home | Section::Look | Section::Shortcuts)
-            || self.panes().iter().any(|p| spec::in_pane(*p).any(shown))
+        matches!(
+            self,
+            Section::Home | Section::Look | Section::Lock | Section::Shortcuts
+        ) || self.panes().iter().any(|p| spec::in_pane(*p).any(shown))
     }
 
     fn of(p: Pane) -> Section {
@@ -386,6 +391,16 @@ pub fn show(_mtm: MainThreadMarker, pane: Option<Pane>, row: Option<&'static str
 pub(crate) fn show_section(mtm: MainThreadMarker, sec: Section) {
     PENDING_SECTION.with(|p| p.set(Some(sec)));
     show(mtm, None, None);
+}
+
+/// A lock began or ended: the Lock in section shows the other card.
+pub(crate) fn lock_changed() {
+    let Some(c) = CURRENT.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    if matches!(&*c.ivars().view.borrow(), View::Section(Section::Lock)) {
+        c.render();
+    }
 }
 
 /// The page opens (called by the router): built fresh, so nothing is kept from the last time.
@@ -830,6 +845,13 @@ impl Controller {
         if sec == Section::Home {
             let w = cw.min(720.0);
             let (card, h) = home_card::Card::build(mtm, w);
+            card.setFrame(rect(x0, y, w, h));
+            doc.addSubview(&card);
+            return y + h + 28.0;
+        }
+        if sec == Section::Lock {
+            let w = cw.min(720.0);
+            let (card, h) = lock_card::Card::build(mtm, w);
             card.setFrame(rect(x0, y, w, h));
             doc.addSubview(&card);
             return y + h + 28.0;

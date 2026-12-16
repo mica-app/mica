@@ -90,6 +90,10 @@ impl Lock {
         self.what.contains(&What::App) || self.what.contains(&what)
     }
 
+    pub fn what(&self) -> &[What] {
+        &self.what
+    }
+
     pub fn whole_app(&self) -> bool {
         self.what.contains(&What::App)
     }

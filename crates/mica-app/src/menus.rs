@@ -16,6 +16,7 @@ use crate::guard;
 /// Commands that do something in this build; the rest are shown dimmed.
 const IMPLEMENTED: &[&str] = &[
     "app.settings",
+    "app.lock_in",
     "view.command_bar",
     "view.customize",
     "view.theme",
@@ -65,12 +66,17 @@ pub fn is_implemented(id: &str) -> bool {
 pub fn run(mtm: MainThreadMarker, id: &str) {
     use mica_core::spec::Pane;
     let none: Option<&AnyObject> = None;
+    // A locked app does nothing but minimise, full screen and quit.
+    if crate::lockin::app_locked() && !matches!(id, "window.minimize" | "view.full_screen") {
+        return;
+    }
     if let Some(name) = destination(id) {
         crate::with_app(|d| d.go_named(name));
         return;
     }
     match id {
         "app.settings" => crate::settings::show(mtm, None, None),
+        "app.lock_in" => crate::settings::show_section(mtm, crate::settings::Section::Lock),
         "file.export" => crate::settings::export(mtm),
         "view.command_bar" => crate::palette::toggle(mtm),
         "view.customize" => crate::customize::toggle(mtm),

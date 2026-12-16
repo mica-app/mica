@@ -979,7 +979,9 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
             None
         }
         Act::NextVideo => {
-            if let Some(n) = with(|s| s.next.clone()).flatten() {
+            if crate::lockin::covers(mica_core::lock::What::Next) {
+                Some("Up next is locked".into())
+            } else if let Some(n) = with(|s| s.next.clone()).flatten() {
                 crate::with_app(|d| d.navigate(Route::Watch(n)));
                 None
             } else {
@@ -1205,6 +1207,9 @@ pub(crate) fn sync_now_playing() {
 
 /// Next from Up next (media key); false when there is none.
 pub(crate) fn play_next() -> bool {
+    if crate::lockin::covers(mica_core::lock::What::Next) {
+        return false;
+    }
     let next = with(|s| s.next.clone())
         .flatten()
         .or_else(|| system::with_held(|h| h.next.clone()).flatten());
@@ -1564,7 +1569,9 @@ fn tick() {
     {
         state::write(move |s| s.save_progress(&id, pos, dur));
     }
-    if let Some(next) = autoplay.filter(|_| state::get::<Autoplay>()) {
+    if let Some(next) = autoplay
+        .filter(|_| state::get::<Autoplay>() && !crate::lockin::covers(mica_core::lock::What::Next))
+    {
         AUTOPLAYED.set(true);
         crate::with_app(|d| d.navigate(Route::Watch(next)));
     }

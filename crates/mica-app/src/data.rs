@@ -2,6 +2,7 @@
 //! shortcut: no SQLite cache yet (plan §5 `http_cache`, review W-6); swap in the store's
 //! cached browse when mica-store lands.
 
+use mica_core::lock::What;
 use mica_yt::feed::{
     ChannelPage, CommentPage, Feed, VideoItem, WatchPage, parse_channel, parse_comments,
     parse_watch,
@@ -39,7 +40,16 @@ pub fn err_kind(e: &YtError) -> &'static str {
     }
 }
 
+/// Locked things make no request: the refusal comes before the client is touched.
+fn allowed(what: What) -> Result<(), YtError> {
+    if crate::lockin::covers(what) {
+        return Err(crate::lockin::refusal());
+    }
+    Ok(())
+}
+
 fn client() -> Result<&'static mica_yt::Extractor, YtError> {
+    allowed(What::App)?;
     crate::yt().ok_or(YtError::InvalidInput("network client did not start"))
 }
 
@@ -56,6 +66,9 @@ pub async fn search(q: &str) -> Result<Feed, YtError> {
 
 /// `params` is one of YouTube's search filter codes ([`crate::ui::SEARCH_FILTERS`]).
 pub async fn search_with(q: &str, params: Option<&str>) -> Result<Feed, YtError> {
+    if q == "#shorts" {
+        allowed(What::Shorts)?;
+    }
     let body = match params {
         Some(p) => json!({ "query": q, "params": p }),
         None => json!({ "query": q }),
@@ -122,6 +135,7 @@ pub async fn image_bytes(url: &str) -> Result<Vec<u8>, YtError> {
 }
 
 pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
+    allowed(What::Comments)?;
     let v = client()?
         .yt
         .web_json(Endpoint::Next, json!({ "continuation": token }))
@@ -201,6 +215,7 @@ pub enum HomeSource {
 }
 
 pub async fn home_videos(src: &HomeSource) -> Result<Vec<VideoItem>, YtError> {
+    allowed(What::Rows)?;
     match src {
         HomeSource::Topic(id) => Ok(topic(id).await?.videos),
         HomeSource::Channel(id) => {

@@ -285,9 +285,12 @@ impl Delegate {
         let more = pill_button(mtm, "Show more comments", t, sel!(moreComments:), false);
         more.setHidden(true);
 
-        let rows: Vec<_> = crate::timed("up next rows", || {
+        let mut rows: Vec<_> = crate::timed("up next rows", || {
             page.related.iter().map(|r| self.up_next_row(r)).collect()
         });
+        if crate::lockin::covers(mica_core::lock::What::Next) {
+            rows = vec![self.notice_row(mica_core::lock::What::Next)];
+        }
         let chapters: Vec<_> = page
             .chapters
             .iter()
@@ -586,6 +589,9 @@ impl Delegate {
 
     /// Show other videos in Up next, in place.
     pub(crate) fn refresh_up_next(&self) {
+        if crate::lockin::covers(mica_core::lock::What::Next) {
+            return;
+        }
         let Some(id) = self
             .ivars()
             .watch
@@ -621,6 +627,13 @@ impl Delegate {
             Ok(_) => {}
             Err(e) => eprintln!("mica: up next: {}", crate::data::err_kind(&e)),
         }
+    }
+
+    /// A row that says a part of the page is locked (one subview: the layouts give it its own height).
+    fn notice_row(&self, what: mica_core::lock::What) -> Retained<FlipView> {
+        let row = flip(self.mtm(), None, 0.0);
+        row.addSubview(&crate::lockpage::inline(self.mtm(), what));
+        row
     }
 
     pub(crate) fn up_next_row(&self, r: &VideoItem) -> Retained<FlipView> {
@@ -1013,6 +1026,11 @@ impl Delegate {
 
 pub(crate) fn layout_up_next_row(row: &NSView, w: f64) -> f64 {
     let subs = row.subviews();
+    if subs.len() == 1 {
+        subs.objectAtIndex(0)
+            .setFrame(rect(0.0, 0.0, w, crate::lockpage::INLINE_H));
+        return crate::lockpage::INLINE_H;
+    }
     let (tw, th) = UP_NEXT_THUMB;
     let tx = tw + 8.0;
     let text_w = (w - tx).max(80.0);
@@ -1035,6 +1053,11 @@ pub(crate) fn layout_up_next_row(row: &NSView, w: f64) -> f64 {
 
 fn layout_comment(row: &NSView, w: f64) -> f64 {
     let subs = row.subviews();
+    if subs.len() == 1 {
+        subs.objectAtIndex(0)
+            .setFrame(rect(0.0, 0.0, w, crate::lockpage::INLINE_H));
+        return crate::lockpage::INLINE_H;
+    }
     let tx = 44.0;
     let tw = w - tx;
     let mut y = 0.0;

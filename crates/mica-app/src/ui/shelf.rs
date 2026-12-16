@@ -85,6 +85,11 @@ impl Delegate {
         });
     }
 
+    /// A Shorts lock began: the loaded shelf goes.
+    pub(crate) fn drop_shelf(&self) {
+        self.ivars().shelf.borrow_mut().clear();
+    }
+
     fn on_shelf(&self, r: Result<Vec<VideoItem>, YtError>) {
         self.ivars().shelf_loading.set(false);
         match r {

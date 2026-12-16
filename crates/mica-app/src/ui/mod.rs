@@ -266,6 +266,7 @@ define_class!(
         fn did_finish_launching(&self, _n: &NSNotification) {
             guard(|| {
                 self.build();
+                crate::lockin::load(self);
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 if let Ok(spec) = std::env::var("MICA_TEST_SET") {
                     test_settings_later(spec);
@@ -1505,7 +1506,13 @@ impl Delegate {
 
     /// The one place that decides whether a place may open (a lock goes here).
     fn may_open(&self, _route: &Route) -> bool {
-        true
+        !crate::lockin::app_locked()
+    }
+
+    /// Build the current place again (a lock ended).
+    pub(crate) fn reshow(&self) {
+        let route = self.ivars().route.borrow().clone();
+        self.show(route);
     }
 
     pub(crate) fn navigate(&self, route: Route) {
@@ -1552,6 +1559,9 @@ impl Delegate {
         } else {
             (&self.ivars().fwd, &self.ivars().back)
         };
+        if crate::lockin::app_locked() {
+            return;
+        }
         let Some(visit) = from.borrow_mut().pop() else {
             return;
         };
@@ -1645,6 +1655,12 @@ impl Delegate {
     /// Build the screen for `route`. The previous screen's data and images go: only the
     /// route values stay in the back list.
     fn show(&self, route: Route) {
+        crate::lockpage::clear_notice();
+        // A locked place is not built: a notice says so, and nothing is requested.
+        let locked = crate::lockin::blocked(&route);
+        if locked == Some(mica_core::lock::What::App) {
+            return;
+        }
         crate::timed("settings leave", crate::settings::leave);
         *self.ivars().route.borrow_mut() = route.clone();
         let v = self.views();
@@ -1689,6 +1705,12 @@ impl Delegate {
         self.style_nav();
         self.refresh_subs_new();
         crate::timed("relayout", || self.relayout());
+        if let Some(what) = locked {
+            v.scroll.setHidden(true);
+            v.status.setHidden(true);
+            crate::lockpage::show_page_notice(self, what);
+            return;
+        }
         match route {
             Route::Home => crate::timed("load home", || self.load_home()),
             Route::Search(q) => {
@@ -2104,7 +2126,8 @@ impl Delegate {
             }
         });
         match r {
-            Ok(page) => {
+            Ok(mut page) => {
+                crate::lockin::strip_page(&mut page);
                 self.show_status("", false);
                 if state::may_remember() {
                     let row = video_row(&page);
