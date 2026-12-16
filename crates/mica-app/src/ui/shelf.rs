@@ -45,7 +45,7 @@ impl Delegate {
     }
 
     pub(crate) fn open_card_slot(&self, ci: usize) {
-        if let Some(i) = self.video_index(ci) {
+        if let Some(i) = self.video_index(ci).and_then(|k| self.unfiltered_index(k)) {
             self.open_card(i);
         }
     }

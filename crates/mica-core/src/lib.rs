@@ -4,6 +4,7 @@
 pub mod addons;
 pub mod categories;
 pub mod commands;
+pub mod filter;
 pub mod http;
 pub mod look;
 pub mod privacy;
@@ -11,6 +12,7 @@ pub mod runtime;
 pub mod settings;
 pub mod sidebar;
 pub mod spec;
+pub mod surface;
 pub mod themes;
 
 pub use http::{Body, Http, HttpError};

@@ -95,10 +95,32 @@ pub fn of_theme(t: &mica_core::themes::Theme) -> Palette {
     }
 }
 
+/// Stone takes its colours from the Look: surface, colour and, for an own picture, the text.
+fn look_palette() -> Palette {
+    use mica_core::settings::{LookColour, LookSurface, PictureText};
+    let (sf, col) = (
+        crate::state::get::<LookSurface>(),
+        crate::state::get::<LookColour>(),
+    );
+    let k = mica_core::surface::colours(&sf, &col, crate::state::get::<PictureText>() == "dark");
+    Palette {
+        bg: k.bg,
+        ink: k.ink,
+        mute: k.mute,
+        line: k.line,
+        soft: k.soft,
+        hov: k.hov,
+        acc: k.ink,
+        on_acc: k.bg,
+        dark: !k.light,
+    }
+}
+
 /// The palette for the current settings: the applied gallery theme's own colours, else the
 /// base, mode and accent.
 pub fn resolve(theme: ThemeName, dark: bool, acc: AccentName) -> Palette {
     match mica_core::themes::current(crate::state::settings()) {
+        Some(t) if t.id == "stone" => look_palette(),
         Some(t) => of_theme(t),
         None => palette(theme, dark, acc),
     }

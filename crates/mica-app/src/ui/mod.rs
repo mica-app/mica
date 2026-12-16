@@ -27,11 +27,13 @@ use mica_core::settings::SearchHistoryPaused;
 mod bar;
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 mod demo;
+pub(crate) mod filter;
 pub(crate) mod hero;
 mod home_view;
 pub(crate) mod motion;
 pub(crate) mod restyle;
 pub(crate) mod rows;
+pub(crate) mod searchbar;
 mod shelf;
 mod skeleton;
 mod thumbs;
@@ -160,6 +162,10 @@ pub struct Ivars {
     swipe_x: Cell<f64>,
     swipe_monitor: OnceCell<Retained<AnyObject>>,
     items: RefCell<Vec<VideoItem>>,
+    /// The page's search bar filter: the text and the `items` indexes it keeps.
+    pub(crate) filter_q: RefCell<String>,
+    pub(crate) filter_ix: RefCell<Vec<usize>>,
+    pub(crate) page_search: RefCell<Option<searchbar::SearchBar>>,
     pub(crate) generation: Cell<u64>,
     cache: RefCell<Lru<Rc<Surface>>>,
     inflight: RefCell<HashSet<String>>,
@@ -312,13 +318,22 @@ define_class!(
         }
     }
 
+    unsafe impl NSControlTextEditingDelegate for Delegate {
+        #[unsafe(method(controlTextDidChange:))]
+        fn text_changed(&self, _n: &NSNotification) {
+            guard(|| self.filter_text_changed())
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for Delegate {}
+
     unsafe impl NSCollectionViewDataSource for Delegate {
         #[unsafe(method(collectionView:numberOfItemsInSection:))]
         fn number_of_items(&self, _cv: &NSCollectionView, _section: NSInteger) -> NSInteger {
             guard(|| {
                 let slot = self.shelf_slot();
                 self.ivars().shelf_slot_seen.set(slot);
-                (self.ivars().items.borrow().len() + usize::from(slot.is_some())) as NSInteger
+                (self.shown_count() + usize::from(slot.is_some())) as NSInteger
             })
         }
 
@@ -337,9 +352,10 @@ define_class!(
                     return item;
                 };
                 let item = cv.makeItemWithIdentifier_forIndexPath(&NSString::from_str(CARD_ID), path);
-                let video = self.ivars().items.borrow().get(i).cloned();
+                let video = self.unfiltered_index(i).and_then(|i| self.ivars().items.borrow().get(i).cloned());
                 if let Some(video) = video {
-                    self.configure(&item.view(), &video, i);
+                    let at = self.unfiltered_index(i).unwrap_or(i);
+                    self.configure(&item.view(), &video, at);
                 }
                 self.more_home(i);
                 item
@@ -392,9 +408,9 @@ define_class!(
             })
         }
 
-        #[unsafe(method(homeAddCategory:))]
-        fn home_add_category_action(&self, _s: Option<&AnyObject>) {
-            guard(|| self.home_add_category())
+        #[unsafe(method(homeSearch:))]
+        fn home_search(&self, _s: Option<&AnyObject>) {
+            guard(|| crate::palette::toggle(self.mtm()))
         }
 
         #[unsafe(method(homeLength:))]
@@ -467,7 +483,16 @@ define_class!(
         /// Search is the ⌘K bar.
         #[unsafe(method(focusSearch:))]
         fn focus_search(&self, _s: Option<&AnyObject>) {
-            guard(|| crate::palette::toggle(self.mtm()))
+            guard(|| {
+                if !self.filter_focus() {
+                    crate::palette::toggle(self.mtm())
+                }
+            })
+        }
+
+        #[unsafe(method(searchClear:))]
+        fn search_clear(&self, _s: Option<&AnyObject>) {
+            guard(|| self.filter_clear())
         }
 
         #[unsafe(method(openWatchTarget:))]
@@ -671,7 +696,7 @@ fn test_settings_later(spec: String) {
         // One change at a time: the settings channel keeps only the latest key.
         for kv in spec.split(',').map(str::to_owned).collect::<Vec<_>>() {
             tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-            crate::on_main(move |_| {
+            crate::on_main(move |d| {
                 let s = state::settings();
                 let Some((k, v)) = kv.split_once('=') else {
                     return;
@@ -689,6 +714,12 @@ fn test_settings_later(spec: String) {
                     "density" => serde_json::from_value(j)
                         .map(|x| s.set::<Density>(x))
                         .is_ok(),
+                    "filter" => {
+                        d.filter_test(v);
+                        true
+                    }
+                    "look_surface" => mica_core::surface::apply_surface(s, v),
+                    "look_colour" => mica_core::surface::apply_colour(s, v),
                     "videos_per_row" => n.map(|x| s.set::<VideosPerRow>(x)).is_some(),
                     other => s.set_raw(other, n.map_or(j, serde_json::Value::from)),
                 };
@@ -723,6 +754,9 @@ impl Delegate {
             swipe_x: Cell::new(0.0),
             swipe_monitor: OnceCell::new(),
             items: RefCell::new(Vec::new()),
+            filter_q: RefCell::new(String::new()),
+            filter_ix: RefCell::new(Vec::new()),
+            page_search: RefCell::new(None),
             generation: Cell::new(0),
             cache: RefCell::new(Lru::new(CACHE_BYTES)),
             inflight: RefCell::new(HashSet::new()),
@@ -894,13 +928,16 @@ impl Delegate {
             }
             "addon_dearrow" | "addon_dearrow_thumbs" => self.views().grid.reloadData(),
             "theme" | "appearance" | "accent" | "text_size" => self.restyle_in_place(),
-            "theme_preset" => {
+            "theme_preset" | "look_surface" | "look_colour" | "look_strength" | "picture_text" => {
                 let (old, scale) = (pal(), crate::fonts::scale());
                 if crate::background::active() != crate::background::showing() {
                     self.rebuild();
                     crate::settings::restyle(self.mtm(), old, scale);
                 } else {
                     self.restyle_in_place();
+                }
+                if key != "theme_preset" {
+                    crate::background::cross_fade(&self.views().root);
                 }
                 self.views().grid.reloadData();
             }
@@ -1268,7 +1305,7 @@ impl Delegate {
         let sw = CONTENT_X;
         let cw = w - sw;
         let route = self.ivars().route.borrow().clone();
-        let top = 0.0;
+        let top = self.filter_bar_sync(sw, cw);
         let above = match &route {
             Route::Channel(_) => crate::channel::head_height(&v.head, cw),
             r if self.page_head(r) => self.page_head_height(r),
@@ -1479,6 +1516,7 @@ impl Delegate {
         let refreshing = self.ivars().refreshing.get();
         self.next_generation();
         if !refreshing {
+            self.filter_reset();
             self.ivars().items.borrow_mut().clear();
         }
         self.ivars().grid_kind.set(crate::pages::GridKind::Videos);

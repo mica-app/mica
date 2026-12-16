@@ -1,0 +1,121 @@
+//! The glass search bar (`.gsb` of docs/design/ui-build-2.html): a pill at the top of the
+//! page in the same place everywhere. On Home it opens the ⌘K bar; on the pages that list
+//! videos it filters them (see `filter`). Glass is drawn like the nav bar's: translucent
+//! fill, light top edge, hairline, soft shadow; no live blur.
+
+use super::*;
+
+pub(crate) const WIDTH: f64 = 560.0;
+pub(crate) const HEIGHT: f64 = 46.0;
+/// Space the bar takes at the top of a page that has it as a strip (Library tabs, channels).
+pub(crate) const STRIP: f64 = 74.0;
+const TOP: f64 = 18.0;
+
+pub(crate) struct SearchBar {
+    pub(crate) root: Retained<FlipView>,
+    pub(crate) field: Retained<NSTextField>,
+    pub(crate) clear: Retained<NSButton>,
+    hint: Retained<NSTextField>,
+}
+
+pub(crate) fn glass_layer(v: &NSView, radius: f64) {
+    v.setWantsLayer(true);
+    if let Some(l) = v.layer() {
+        let dark = pal().dark;
+        let (fill, edge) = if dark {
+            (color_a(0x101010, 0.62), 0xFFFFFF)
+        } else {
+            (color_a(0xFFFFFF, 0.70), 0x000000)
+        };
+        l.setBackgroundColor(Some(&fill.CGColor()));
+        l.setCornerRadius(radius);
+        l.setBorderWidth(1.0);
+        l.setBorderColor(Some(
+            &color_a(edge, if dark { 0.18 } else { 0.14 }).CGColor(),
+        ));
+        l.setMasksToBounds(false);
+        l.setShadowColor(Some(&color(0x000000).CGColor()));
+        l.setShadowOpacity(if dark { 0.55 } else { 0.18 });
+        l.setShadowRadius(16.0);
+        l.setShadowOffset(NSSize::new(0.0, -8.0));
+    }
+}
+
+/// `launcher`: the whole pill is one button that calls `action` (Home); otherwise it holds
+/// an editable field that calls `action` as the text changes, and a clear button.
+pub(super) fn build(
+    mtm: MainThreadMarker,
+    target: Option<&AnyObject>,
+    launcher: Option<Sel>,
+    placeholder: &str,
+) -> SearchBar {
+    let root = flip(mtm, None, 0.0);
+    glass_layer(&root, HEIGHT / 2.0);
+    let ink = pal().ink;
+    let icon = icons::view(mtm, icons::SEARCH, 20.0, &color_a(ink, 0.85).CGColor());
+    icon.setFrameOrigin(NSPoint::new(18.0, 13.0));
+    root.addSubview(&icon);
+    let field = NSTextField::new(mtm);
+    field.setPlaceholderAttributedString(Some(&attributed(placeholder, 15.0, false, ink)));
+    field.setAccessibilityLabel(Some(&NSString::from_str(placeholder)));
+    field.setFont(Some(&font(15.0, false)));
+    field.setTextColor(Some(&color(ink)));
+    field.setBordered(false);
+    field.setDrawsBackground(false);
+    field.setFocusRingType(NSFocusRingType::None);
+    field.setEditable(launcher.is_none());
+    field.setSelectable(launcher.is_none());
+    field.setFrame(rect(48.0, 13.0, WIDTH - 130.0, 20.0));
+    root.addSubview(&field);
+    let hint = label(mtm, "⌘K", 12.0, false, pal().mute);
+    hint.setAlignment(NSTextAlignment::Right);
+    hint.setHidden(launcher.is_none());
+    root.addSubview(&hint);
+    let clear = text_button(mtm, "", target, sel!(searchClear:));
+    clear.setImage(
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            ns_string!("xmark.circle.fill"),
+            Some(ns_string!("Clear")),
+        )
+        .as_deref(),
+    );
+    clear.setContentTintColor(Some(&color_a(ink, 0.8)));
+    clear.setAccessibilityLabel(Some(ns_string!("Clear")));
+    clear.setHidden(true);
+    root.addSubview(&clear);
+    if let Some(sel) = launcher {
+        let hit = text_button(mtm, "", target, sel);
+        hit.setTransparent(true);
+        hit.setFrame(rect(0.0, 0.0, WIDTH, HEIGHT));
+        hit.setAccessibilityLabel(Some(&NSString::from_str(placeholder)));
+        hit.setToolTip(Some(ns_string!("Search (⌘K)")));
+        root.addSubview(&hit);
+        field.setAccessibilityElement(false);
+    }
+    SearchBar {
+        root,
+        field,
+        clear,
+        hint,
+    }
+}
+
+impl SearchBar {
+    /// Centre the bar in a page `w` wide whose left edge is at `x`.
+    pub(crate) fn place(&self, x: f64, w: f64) {
+        let bw = WIDTH.min(w - 2.0 * PAD).max(240.0);
+        self.root
+            .setFrame(rect(x + (w - bw) / 2.0, TOP, bw, HEIGHT));
+        self.field.setFrame(rect(48.0, 13.0, bw - 100.0, 20.0));
+        self.clear.setFrame(rect(bw - 44.0, 8.0, 30.0, 30.0));
+        self.hint.setFrame(rect(bw - 70.0, 14.0, 52.0, 18.0));
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.field.stringValue().to_string()
+    }
+
+    pub(crate) fn set_clear_visible(&self, on: bool) {
+        self.clear.setHidden(!on);
+    }
+}

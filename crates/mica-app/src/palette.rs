@@ -219,6 +219,7 @@ fn glyph_for(kind: &Kind) -> &'static str {
         Kind::Setting(_) => SETTINGS,
         Kind::Shortcut(_) => CUSTOMIZE,
         Kind::Playlist(_) => PLAYLISTS,
+        Kind::AddCategory(_) => HOME,
         Kind::Theme(_) | Kind::Video(_) | Kind::Channel(_) => MENU,
     }
 }
@@ -233,6 +234,7 @@ fn kind_label(kind: &Kind) -> &'static str {
         Kind::Video(_) => "Video",
         Kind::Channel(_) => "Channel",
         Kind::Playlist(_) => "Playlist",
+        Kind::AddCategory(_) => "Category",
     }
 }
 
@@ -1007,8 +1009,16 @@ impl Palette {
             let d = self.ivars().dynamic.borrow();
             let l = self.ivars().library.borrow();
             let s: &[Item] = self.ivars().statics.get().map_or(&[], Vec::as_slice);
+            let add: Vec<Item> = add_category_item(
+                &q,
+                &mica_core::categories::parse(&crate::state::get::<
+                    mica_core::settings::HomeCategories,
+                >()),
+            )
+            .into_iter()
+            .collect();
             build(
-                &[d.as_slice(), s, l.as_slice()],
+                &[d.as_slice(), s, l.as_slice(), add.as_slice()],
                 &self.ivars().online.borrow(),
                 &q,
                 &self.ivars().saved.borrow(),
@@ -1713,6 +1723,10 @@ fn open(mtm: MainThreadMarker, kind: &Kind) {
         Kind::Playlist(id) => {
             let id = id.clone();
             crate::with_app(|d| d.navigate_front(Route::Playlist(id)));
+        }
+        Kind::AddCategory(n) => {
+            let n = n.clone();
+            crate::with_app(move |d| d.home_add_named(&n));
         }
         Kind::Video(_) | Kind::Channel(_) => {}
     }

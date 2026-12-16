@@ -64,6 +64,10 @@ pub fn keys() -> Vec<&'static str> {
         PICTURE,
         SIDEBAR_ORDER,
         HOME_CATEGORIES,
+        crate::surface::SURFACE_KEY,
+        crate::surface::COLOUR_KEY,
+        crate::surface::STRENGTH_KEY,
+        crate::surface::TEXT_KEY,
     ]);
     v
 }

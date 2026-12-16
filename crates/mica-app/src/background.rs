@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use mica_core::settings::{
     Background, BackgroundBlur, BackgroundBlurAmount, BackgroundBuiltin, BackgroundDim,
-    BackgroundKind, BackgroundPicture, BackgroundStyle,
+    BackgroundKind, BackgroundPicture, BackgroundStyle, LookColour, LookStrength, LookSurface,
 };
 use objc2::AllocAnyThread;
 use objc2::rc::Retained;
@@ -29,7 +29,7 @@ use objc2_image_io::{
     kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceShouldCache,
     kCGImageSourceThumbnailMaxPixelSize,
 };
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CALayer, CAMediaTiming};
 
 use crate::state;
 use crate::theme::{Palette, color_a, pal};
@@ -48,6 +48,10 @@ pub struct Key {
     blur: BackgroundBlur,
     pal: Palette,
     grad: [u32; 3],
+    /// The Look: surface id, the colour the grey is tinted with, and its strength.
+    surface: String,
+    fill: Option<u32>,
+    strength: u8,
     scale: u8,
     w: usize,
     h: usize,
@@ -105,6 +109,33 @@ pub fn soften(v: &NSView, hex: u32) {
     }
 }
 
+/// Cross-fade whatever changes in `root` over the next frame (the Look applies at once, 260 ms).
+pub fn cross_fade(root: &NSView) {
+    if crate::launch::reduce_motion_enabled() {
+        return;
+    }
+    let Some(l) = root.layer() else { return };
+    let t = objc2_quartz_core::CATransition::animation();
+    // SAFETY: framework constant, only read.
+    unsafe { t.setType(objc2_quartz_core::kCATransitionFade) };
+    t.setDuration(crate::ui::motion::CHANGE_SECS);
+    t.setTimingFunction(Some(
+        &objc2_quartz_core::CAMediaTimingFunction::functionWithControlPoints(0.22, 1.0, 0.36, 1.0),
+    ));
+    l.addAnimation_forKey(&t, Some(objc2_foundation::ns_string!("look")));
+}
+
+/// The colour a surface's grey is tinted with (None: the grey is drawn as it is).
+fn look_fill() -> Option<u32> {
+    let own_dark = state::get::<mica_core::settings::PictureText>() == "dark";
+    mica_core::surface::colours(
+        &state::get::<LookSurface>(),
+        &state::get::<LookColour>(),
+        own_dark,
+    )
+    .fill
+}
+
 /// The applied theme's gradient stops (zeros when it has none).
 fn gradient_stops() -> [u32; 3] {
     if state::get::<BackgroundBuiltin>() != BackgroundStyle::Gradient {
@@ -147,6 +178,9 @@ pub fn sync(root: &NSView) {
         blur: state::get::<BackgroundBlurAmount>(),
         pal: pal(),
         grad: gradient_stops(),
+        surface: state::get::<LookSurface>(),
+        fill: look_fill(),
+        strength: state::get::<LookStrength>(),
         scale: scale.round() as u8,
         w,
         h,
@@ -164,6 +198,9 @@ pub fn sync(root: &NSView) {
         }
         if let Some(l) = &s.layer {
             l.setFrame(CGRect::new(CGPoint::ZERO, size));
+            if let Some(m) = l.mask() {
+                m.setFrame(l.bounds());
+            }
             if s.key.as_ref() == Some(&key) {
                 show(l, &key, s.image.as_ref());
             }
@@ -182,13 +219,23 @@ pub fn sync(root: &NSView) {
     }
 }
 
-/// Tiled built-ins become a pattern colour; pictures and Blend are stretched contents.
+/// Tiled built-ins become a pattern colour; pictures and Blend are stretched contents. A
+/// tinted surface is a colour layer under an alpha mask: one byte per pixel, no copy of
+/// the picture in colour.
 fn show(l: &CALayer, k: &Key, img: Option<&CFRetained<CGImage>>) {
     let gradient = k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Gradient;
+    let rock = k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Rock;
     let tiled = k.kind == BackgroundKind::Builtin
         && !gradient
         && !matches!(k.style, BackgroundStyle::Blend | BackgroundStyle::Rock);
     l.setBackgroundColor(None);
+    // SAFETY: clearing the mask.
+    unsafe { l.setMask(None) };
+    l.setOpacity(if rock {
+        1.0 - f32::from(k.strength) / 100.0
+    } else {
+        1.0
+    });
     // SAFETY: framework constants, only read.
     unsafe {
         l.setContentsGravity(if gradient {
@@ -201,7 +248,18 @@ fn show(l: &CALayer, k: &Key, img: Option<&CFRetained<CGImage>>) {
     // SAFETY: a CGImage is valid layer contents.
     unsafe { l.setContents(None) };
     let Some(img) = img else { return };
-    if tiled {
+    if let (true, Some(fill)) = (rock, k.fill) {
+        l.setBackgroundColor(Some(&color_a(fill, 1.0).CGColor()));
+        let m = CALayer::new();
+        // SAFETY: framework constant, only read; an alpha-only CGImage is valid contents.
+        unsafe {
+            m.setContentsGravity(objc2_quartz_core::kCAGravityResizeAspectFill);
+            m.setContents(contents(Some(img)));
+        }
+        m.setFrame(l.bounds());
+        // SAFETY: the mask layer is ours and is retained by `l`.
+        unsafe { l.setMask(Some(&m)) };
+    } else if tiled {
         let px = CGImage::width(Some(img)) as f64;
         let side = px / f64::from(k.scale.max(1));
         let ns = NSImage::initWithCGImage_size(NSImage::alloc(), img, NSSize::new(side, side));
@@ -233,6 +291,9 @@ pub fn resized(root: &NSView) {
     STATE.with(|s| {
         if let Some(l) = &s.borrow().layer {
             l.setFrame(CGRect::new(CGPoint::ZERO, root.bounds().size));
+            if let Some(m) = l.mask() {
+                m.setFrame(l.bounds());
+            }
         }
     });
     if !active() {
@@ -270,7 +331,7 @@ fn render(k: &Key) -> Option<CFRetained<CGImage>> {
         return gradient_image(k.grad);
     }
     if k.kind == BackgroundKind::Builtin && k.style == BackgroundStyle::Rock {
-        return rock_image();
+        return surface_image(&k.surface, k.fill.is_some(), false);
     }
     let builtin = k.kind == BackgroundKind::Builtin;
     let blurred = !builtin && k.blur != BackgroundBlur::Off;
@@ -322,31 +383,45 @@ fn render(k: &Key) -> Option<CFRetained<CGImage>> {
     CGBitmapContextCreateImage(Some(&ctx))
 }
 
-const ROCK_PNG: &[u8] = include_bytes!("../assets/stone-dark.png");
-const ROCK_W: usize = 1600;
-const ROCK_H: usize = 1000;
+/// The picture of a surface by id, embedded in the app.
+pub(crate) fn surface_bytes(id: &str, small: bool) -> Option<&'static [u8]> {
+    macro_rules! pic {
+        ($($id:literal),*) => {
+            match (id, small) {
+                $(($id, false) => Some(include_bytes!(concat!("../assets/surfaces/", $id, ".jpg")).as_slice()),
+                  ($id, true) => Some(include_bytes!(concat!("../assets/surfaces/", $id, "_s.jpg")).as_slice()),)*
+                _ => None,
+            }
+        };
+    }
+    pic!(
+        "rock", "dunes", "ice", "moon", "marble", "slate", "flakes", "water", "chalk", "salt",
+        "snow", "carrara", "frost", "paper"
+    )
+}
 
-/// The rock as one grey channel (1600 x 1000, 1.6 MB), already darkened in floating point
-/// by docs/design/stone.py, so there is nothing to band. Dim does not apply to it.
-fn rock_image() -> Option<CFRetained<CGImage>> {
-    let data = objc2_core_foundation::CFData::from_bytes(ROCK_PNG);
+/// A surface decoded as one grey channel, or as its mask (alpha only, one byte per pixel)
+/// when it is tinted. Both are about 1.9 MB at 1760 x 1100.
+pub(crate) fn grey_pixels(bytes: &[u8]) -> Option<(Vec<u8>, usize, usize)> {
+    let data = objc2_core_foundation::CFData::from_bytes(bytes);
     // SAFETY: ImageIO reads the bytes we own; no options.
     let src = unsafe { CGImageSource::with_data(&data, None) }?;
     // SAFETY: as above.
     let img = unsafe { src.image_at_index(0, None) }?;
+    let (w, h) = (CGImage::width(Some(&img)), CGImage::height(Some(&img)));
     // SAFETY: framework constant, only read.
     let space = CGColorSpace::with_name(Some(unsafe {
         objc2_core_graphics::kCGColorSpaceGenericGrayGamma2_2
     }))?;
-    let mut px = vec![0u8; ROCK_W * ROCK_H];
+    let mut px = vec![0u8; w * h];
     // SAFETY: the buffer is w * h bytes and outlives the context.
     let ctx = unsafe {
         CGBitmapContextCreate(
             px.as_mut_ptr().cast(),
-            ROCK_W,
-            ROCK_H,
+            w,
+            h,
             8,
-            ROCK_W,
+            w,
             Some(&space),
             CGImageAlphaInfo::None.0,
         )
@@ -357,9 +432,50 @@ fn rock_image() -> Option<CFRetained<CGImage>> {
     );
     CGContext::draw_image(
         Some(&ctx),
-        CGRect::new(CGPoint::ZERO, CGSize::new(ROCK_W as f64, ROCK_H as f64)),
+        CGRect::new(CGPoint::ZERO, CGSize::new(w as f64, h as f64)),
         Some(&img),
     );
+    Some((px, w, h))
+}
+
+pub(crate) fn surface_image(id: &str, tinted: bool, small: bool) -> Option<CFRetained<CGImage>> {
+    let (mut px, w, h) = grey_pixels(surface_bytes(id, small)?)?;
+    if tinted {
+        let light = mica_core::surface::find(id).is_some_and(|s| s.light);
+        let lut = mica_core::surface::mask_table(light);
+        for v in px.iter_mut() {
+            *v = lut[usize::from(*v)];
+        }
+        // SAFETY: the buffer is w * h bytes and outlives the context.
+        let ctx = unsafe {
+            CGBitmapContextCreate(
+                px.as_mut_ptr().cast(),
+                w,
+                h,
+                8,
+                w,
+                None,
+                CGImageAlphaInfo::Only.0,
+            )
+        }?;
+        return CGBitmapContextCreateImage(Some(&ctx));
+    }
+    // SAFETY: framework constant, only read.
+    let space = CGColorSpace::with_name(Some(unsafe {
+        objc2_core_graphics::kCGColorSpaceGenericGrayGamma2_2
+    }))?;
+    // SAFETY: as above.
+    let ctx = unsafe {
+        CGBitmapContextCreate(
+            px.as_mut_ptr().cast(),
+            w,
+            h,
+            8,
+            w,
+            Some(&space),
+            CGImageAlphaInfo::None.0,
+        )
+    }?;
     CGBitmapContextCreateImage(Some(&ctx))
 }
 
@@ -554,6 +670,65 @@ fn draw_picture(ctx: &CGContext, path: &str, w: usize, h: usize) -> bool {
     );
     CGContext::draw_image(Some(ctx), r, Some(&img));
     true
+}
+
+/// Mean brightness (0..=255) of a picture file, from a 32 px copy; None if unreadable.
+pub(crate) fn picture_brightness(path: &str) -> Option<u8> {
+    let img = picture_thumb(path, 32)?;
+    let (w, h) = (CGImage::width(Some(&img)), CGImage::height(Some(&img)));
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // SAFETY: framework constant, only read.
+    let space = CGColorSpace::with_name(Some(unsafe {
+        objc2_core_graphics::kCGColorSpaceGenericGrayGamma2_2
+    }))?;
+    let mut px = vec![0u8; w * h];
+    // SAFETY: the buffer is w * h bytes and outlives the context.
+    let ctx = unsafe {
+        CGBitmapContextCreate(
+            px.as_mut_ptr().cast(),
+            w,
+            h,
+            8,
+            w,
+            Some(&space),
+            CGImageAlphaInfo::None.0,
+        )
+    }?;
+    CGContext::draw_image(
+        Some(&ctx),
+        CGRect::new(CGPoint::ZERO, CGSize::new(w as f64, h as f64)),
+        Some(&img),
+    );
+    Some((px.iter().map(|&v| u64::from(v)).sum::<u64>() / px.len() as u64) as u8)
+}
+
+/// A picture file as a small image for a tile (`max` px on the long side).
+pub(crate) fn picture_thumb(path: &str, max: i32) -> Option<CFRetained<CGImage>> {
+    let url = CFURL::with_file_system_path(
+        None,
+        Some(&CFString::from_str(path)),
+        objc2_core_foundation::CFURLPathStyle::CFURLPOSIXPathStyle,
+        false,
+    )?;
+    let max = CFNumber::new_i32(max);
+    let yes: &CFType = CFBoolean::new(true).as_ref();
+    let no: &CFType = CFBoolean::new(false).as_ref();
+    // SAFETY: ImageIO's own keys with the documented value types.
+    unsafe {
+        let src = CGImageSource::with_url(&url, None)?;
+        let opts = CFDictionary::<CFString, CFType>::from_slices(
+            &[
+                kCGImageSourceCreateThumbnailFromImageAlways,
+                kCGImageSourceCreateThumbnailWithTransform,
+                kCGImageSourceShouldCache,
+                kCGImageSourceThumbnailMaxPixelSize,
+            ],
+            &[yes, yes, no, max.as_ref()],
+        );
+        src.thumbnail_at_index(0, Some(opts.as_opaque()))
+    }
 }
 
 #[cfg(test)]
