@@ -18,6 +18,19 @@ impl Delegate {
     }
 
     pub(crate) fn configure(&self, view: &NSView, v: &VideoItem, index: usize) {
+        self.configure_in(view, v, index, None);
+    }
+
+    /// `cell` is (width in points, is a Short) for cards outside the main grid (Home's
+    /// rows); the picture is then fetched for that size and the grid's row and column
+    /// are not announced.
+    pub(crate) fn configure_in(
+        &self,
+        view: &NSView,
+        v: &VideoItem,
+        index: usize,
+        cell: Option<(f64, bool)>,
+    ) {
         let subs = view.subviews();
         let sub = |k: usize| subs.iter().nth(k);
         let (Some(thumb), Some(avatar), Some(title), Some(channel), Some(meta), Some(link)) =
@@ -37,12 +50,15 @@ impl Delegate {
         if img.is_none() {
             // Decode at the display's real pixel size (2× on Retina): softness showed at
             // 1.5× (owner, 2026-12-08).
-            let short = self.ivars().grid_kind.get() == crate::pages::GridKind::Shorts;
+            let short = cell.map_or(
+                self.ivars().grid_kind.get() == crate::pages::GridKind::Shorts,
+                |c| c.1,
+            );
             let grid_w = self.views().grid.frame().size.width;
-            let w_pt = if short {
-                short_width(grid_w)
-            } else {
-                col_width(grid_w)
+            let w_pt = match cell {
+                Some((w, _)) => w,
+                None if short => short_width(grid_w),
+                None => col_width(grid_w),
             };
             // 16:9 grid cards stop at 1.75 px per point: 2× put idle Home at 41 MB, over
             // the 40 MB gate (measured 2026-12-08); Shorts use the full backing scale.
@@ -57,7 +73,11 @@ impl Delegate {
                 if let Some(u) = crate::dearrow::thumb_url(&v.id) {
                     urls.insert(0, u);
                 }
-                self.load_thumb(&key, urls, longest.ceil() as i32);
+                if cell.is_some() {
+                    self.image_into_any(&thumb, &key, urls, longest.ceil() as i32);
+                } else {
+                    self.load_thumb(&key, urls, longest.ceil() as i32);
+                }
             }
         }
         if let Some(badge) = thumb
@@ -132,9 +152,11 @@ impl Delegate {
         );
         view.setAccessibilityLabel(Some(&NSString::from_str(&a11y)));
         // VoiceOver reads "row 2, column 3" (plan §4 Accessibility).
-        let cols = cols_for(self.views().grid.frame().size.width);
-        view.setAccessibilityRowIndexRange(NSRange::new(index / cols, 1));
-        view.setAccessibilityColumnIndexRange(NSRange::new(index % cols, 1));
+        if cell.is_none() {
+            let cols = cols_for(self.views().grid.frame().size.width);
+            view.setAccessibilityRowIndexRange(NSRange::new(index / cols, 1));
+            view.setAccessibilityColumnIndexRange(NSRange::new(index % cols, 1));
+        }
         layout_card(view);
     }
 

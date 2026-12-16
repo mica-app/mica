@@ -1,0 +1,180 @@
+//! Test-hooks screen: `MICA_TEST_HOME=1` opens a hidden window with the large picture, rows
+//! of sample items and the stone, then scrolls it by script and logs the counters:
+//! live card views, decoded picture bytes, and how long the main thread was blocked
+//! between 120 Hz timer ticks while scrolling. `MICA_TEST_HOME=skeleton` shows the
+//! skeletons instead.
+
+use super::hero::{Hero, HeroItem};
+use super::rows::{Rows, Section};
+use super::*;
+use std::time::Instant;
+
+const IDS: [&str; 8] = [
+    "dQw4w9WgXcQ",
+    "jNQXAC9IVRw",
+    "A_5xGnBny0k",
+    "1H8_tk_dMLw",
+    "YE7VzlLtp-4",
+    "9bZkp7q19f0",
+    "kJQP7kiw5Fk",
+    "JGwWNGJdvx8",
+];
+
+fn sample(n: usize, short: bool) -> Vec<VideoItem> {
+    (0..n)
+        .map(|i| VideoItem {
+            id: IDS[i % IDS.len()].to_owned(),
+            title: format!(
+                "Sample video number {} with a title long enough to wrap",
+                i + 1
+            ),
+            channel: "Sample channel".into(),
+            length: (!short).then(|| format!("{}:{:02}", 3 + i % 9, (i * 7) % 60)),
+            views: Some("1.2M views".into()),
+            published: Some("3 days ago".into()),
+            short,
+            ..VideoItem::default()
+        })
+        .collect()
+}
+
+thread_local! {
+    static KEEP: RefCell<Vec<Box<dyn std::any::Any>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
+    let (w, h) = (1440.0, 900.0);
+    let window = {
+        // SAFETY: a plain window; released only when the process ends.
+        let win = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                rect(60.0, 60.0, w, h),
+                NSWindowStyleMask::Borderless,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe { win.setReleasedWhenClosed(false) };
+        win
+    };
+    let root = flip(mtm, Some(pal().bg), 0.0);
+    root.setFrame(rect(0.0, 0.0, w, h));
+    window.setContentView(Some(&root));
+    window.setLevel(-2147483623 - 1);
+    window.orderBack(None);
+    println!("MICA_HOME_WINDOW_ID={}", window.windowNumber());
+    root.setWantsLayer(true);
+    crate::background::sync(&root);
+
+    if mode == "skeleton" {
+        let kinds = [
+            skeleton::home(mtm, w / 2.0, h),
+            skeleton::grid(mtm, w / 2.0, h / 2.0),
+            skeleton::list(mtm, w / 2.0, h / 2.0),
+        ];
+        let (a, b, c) = (&kinds[0], &kinds[1], &kinds[2]);
+        a.setFrame(rect(0.0, 0.0, w / 2.0, h));
+        b.setFrame(rect(w / 2.0, 0.0, w / 2.0, h / 2.0));
+        c.setFrame(rect(w / 2.0, h / 2.0, w / 2.0, h / 2.0));
+        for k in &kinds {
+            root.addSubview(k);
+        }
+        KEEP.with(|k| k.borrow_mut().push(Box::new((window, root, kinds))));
+        return;
+    }
+
+    let mut rows = Rows::new(mtm);
+    rows.view().setFrame(rect(0.0, 0.0, w, h));
+    root.addSubview(rows.view());
+    let mut hero = Hero::new(mtm);
+    let hh = Hero::height_for(w, h);
+    hero.layout(w, hh);
+    hero.set(
+        (0..4)
+            .map(|i| HeroItem {
+                video: sample(4, false).remove(i),
+                progress: Some(0.3 + 0.1 * i as f64),
+                left: Some("12 min left".into()),
+            })
+            .collect(),
+    );
+    rows.set_header(hero.view(), hh);
+    rows.set_sections(
+        [
+            ("new", "New since last time", false),
+            ("len", "How long have you got?", false),
+            ("sh", "Shorts", true),
+            ("mu", "Music", false),
+            ("ga", "Gaming", false),
+        ]
+        .iter()
+        .map(|(id, t, short)| Section {
+            id: (*id).into(),
+            title: (*t).into(),
+            short: *short,
+            heading_target: None,
+            items: sample(14, *short),
+            footer: (*id == "new").then(|| "You're all caught up".into()),
+        })
+        .collect(),
+    );
+    rows.layout(w);
+    let scroll = rows.scroll_view().retain();
+    let first = rows.first_row_scroller();
+    let log = Rc::new(RefCell::new((Instant::now(), Vec::<f64>::new(), 0u32)));
+    let live = {
+        let rows_ptr = Rc::new(rows);
+        KEEP.with(|k| k.borrow_mut().push(Box::new(rows_ptr.clone())));
+        rows_ptr
+    };
+    let t0 = Instant::now();
+    let tick = {
+        let log = log.clone();
+        block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
+            guard(|| {
+                let el = t0.elapsed().as_secs_f64();
+                let mut l = log.borrow_mut();
+                let gap = l.0.elapsed().as_secs_f64() * 1000.0;
+                l.0 = Instant::now();
+                // Scripted scroll from 14 s: down for 2.5 s, then the first row sideways.
+                if (17.0..19.5).contains(&el) {
+                    l.1.push(gap);
+                    let y = (el - 17.0) / 2.5 * 900.0;
+                    scroll.contentView().scrollToPoint(NSPoint::new(0.0, y));
+                    scroll.reflectScrolledClipView(&scroll.contentView());
+                } else if (19.5..22.0).contains(&el) {
+                    l.1.push(gap);
+                    scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
+                    if let Some(f) = &first {
+                        let x = (el - 19.5) / 2.5 * 2400.0;
+                        f.contentView().scrollToPoint(NSPoint::new(x, 0.0));
+                        f.reflectScrolledClipView(&f.contentView());
+                    }
+                } else if el >= 22.0 && l.2 == 0 {
+                    l.2 = 1;
+                    let n = l.1.len().max(1) as f64;
+                    let over = l.1.iter().filter(|g| **g > 16.7).count() as f64;
+                    let longest = l.1.iter().cloned().fold(0.0, f64::max);
+                    let mut bytes = 0;
+                    crate::with_app(|d| bytes = d.ivars().cache.borrow().used());
+                    println!(
+                        "HOME_FRAMES ticks={} over_16.7ms={:.1}% longest={:.1}ms live_cards={} decoded_bytes={}",
+                        l.1.len(),
+                        over / n * 100.0,
+                        longest,
+                        live.live_cards(),
+                        bytes
+                    );
+                }
+            })
+        })
+    };
+    // SAFETY: the block lives as long as the timer (kept below).
+    let timer =
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 120.0, true, &tick) };
+    KEEP.with(|k| {
+        k.borrow_mut()
+            .push(Box::new((window, root, hero, timer, tick)))
+    });
+}
