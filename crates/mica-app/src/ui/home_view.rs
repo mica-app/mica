@@ -10,6 +10,20 @@ use std::collections::HashSet;
 
 const FIELD_H: f64 = 8.0;
 
+/// Home's lists as they were when a video opened, so coming back needs no new requests
+/// (each return used to fetch and parse every source again, which put 10 MB of transient
+/// heap on the memory reading and the network on the main thread's path).
+struct Kept {
+    at: std::time::Instant,
+    input: home::Input,
+    feeds: Vec<Vec<VideoItem>>,
+    loaded: HashSet<String>,
+}
+
+const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+thread_local!(static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) });
+
 pub(crate) struct HomeUi {
     rows: Rows,
     hero: Rc<RefCell<Hero>>,
@@ -281,6 +295,48 @@ impl Delegate {
     }
 
     /// Leaving Home frees its views and pictures.
+    /// Close Home for `next`. Going to a video keeps Home's lists for the way back; any other
+    /// place drops them. Home to Home leaves them alone.
+    pub(super) fn home_close_for(&self, next: &Route) {
+        let video = matches!(next, Route::Watch(_) | Route::Shorts(_));
+        if !video && !matches!(next, Route::Home) {
+            KEPT.take();
+        }
+        if video
+            && state::may_remember()
+            && let Some(ui) = self.ivars().home.borrow_mut().as_mut()
+            && ui.fresh
+        {
+            let kept = Kept {
+                at: std::time::Instant::now(),
+                input: std::mem::take(&mut ui.input),
+                feeds: std::mem::take(&mut ui.feeds),
+                loaded: std::mem::take(&mut ui.loaded),
+            };
+            KEPT.set(Some(kept));
+        }
+        self.home_close();
+    }
+
+    /// Show the lists kept when a video opened, if they are recent. True when it did.
+    pub(super) fn home_restore_kept(&self) -> bool {
+        let Some(k) = KEPT.take().filter(|k| k.at.elapsed() < KEEP_FOR) else {
+            return false;
+        };
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return false };
+            ui.input = k.input;
+            ui.feeds = k.feeds;
+            ui.loaded = k.loaded;
+            ui.fresh = true;
+        }
+        self.home_apply();
+        self.home_load_store_lists();
+        self.home_check_visible();
+        true
+    }
+
     pub(super) fn home_close(&self) {
         let ui = self.ivars().home.borrow_mut().take();
         if let Some(ui) = ui {
@@ -639,8 +695,8 @@ impl Delegate {
             ui.input.mix = shorts_filtered(data::interleave(ui.feeds.clone()), mode);
             ui.input.mix.clone()
         };
-        self.store_page("home", &mix);
-        self.home_apply();
+        crate::timed("store page", || self.store_page("home", &mix));
+        crate::timed("home apply", || self.home_apply());
     }
 
     /// Topic rows in the order of the categories setting; a removed category's row goes.

@@ -111,7 +111,11 @@ fn dump_detail(pid: u32, name: &str) {
     };
     for (tool, args, ext) in [
         ("/usr/bin/footprint", vec![pid.to_string()], "footprint"),
-        ("/usr/bin/vmmap", vec!["-summary".into(), pid.to_string()], "vmmap"),
+        (
+            "/usr/bin/vmmap",
+            vec!["-summary".into(), pid.to_string()],
+            "vmmap",
+        ),
     ] {
         if let Ok(o) = Command::new(tool).args(&args).output() {
             let _ = std::fs::write(Path::new(&dir).join(format!("{name}.{ext}")), o.stdout);

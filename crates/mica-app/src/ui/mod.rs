@@ -258,7 +258,7 @@ define_class!(
                 });
                 self.navigate(first.unwrap_or(Route::Home));
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
-                test_round_trip();
+                test_tour();
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
@@ -770,26 +770,30 @@ fn test_route(s: &str) -> Option<Route> {
     })
 }
 
-/// `MICA_TEST_ROUND_TRIP=<page>:<away s>:<back s>`: go to a sidebar page after `away`
-/// seconds and back to Home after `back`, logging "round trip away/back" (memory control).
+/// `MICA_TEST_TOUR=<s>=<route>,...`: goes to each route (`home`, `settings`, or what
+/// `MICA_TEST_ROUTE` takes) that many seconds after launch, logging "tour <route>".
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
-fn test_round_trip() {
-    let Ok(spec) = std::env::var("MICA_TEST_ROUND_TRIP") else {
+fn test_tour() {
+    let Ok(spec) = std::env::var("MICA_TEST_TOUR") else {
         return;
     };
-    let mut p = spec.split(':');
-    let (Some(page), Some(away), Some(back)) = (
-        p.next().and_then(side_index),
-        p.next().and_then(|v| v.parse::<u64>().ok()),
-        p.next().and_then(|v| v.parse::<u64>().ok()),
-    ) else {
-        return;
-    };
-    for (secs, route, say) in [(away, Route::Page(page), "away"), (back, Route::Home, "back")] {
+    for step in spec.split(',') {
+        let Some((secs, name)) = step.split_once('=') else {
+            continue;
+        };
+        let route = match name {
+            "home" => Some(Route::Home),
+            "settings" => Some(Route::Settings),
+            other => test_route(other),
+        };
+        let (Ok(secs), Some(route)) = (secs.parse::<u64>(), route) else {
+            continue;
+        };
+        let name = name.to_owned();
         crate::runtime().spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
             crate::on_main(move |d| {
-                eprintln!("round trip {say}");
+                eprintln!("tour {name}");
                 d.navigate(route)
             });
         });
@@ -1299,7 +1303,11 @@ impl Delegate {
         toast.setHidden(true);
         let meter = label(mtm, "", 12.0, false, pal().mute);
         meter.setAlignment(NSTextAlignment::Center);
-        meter.setAccessibilityLabel(Some(ns_string!("Memory used by Mica")));
+        let counts = ns_string!(
+            "Memory used by Mica itself. The video decoder is a separate system process and is not counted."
+        );
+        meter.setToolTip(Some(counts));
+        meter.setAccessibilityLabel(Some(counts));
         let browser = pill_button(mtm, "Open in browser", t, sel!(openInBrowser:), false);
         browser.setHidden(true);
         let another = pill_button(mtm, "Try another way", t, sel!(laterNote:), true);
@@ -1569,7 +1577,7 @@ impl Delegate {
     /// Build the screen for `route`. The previous screen's data and images go: only the
     /// route values stay in the back list.
     fn show(&self, route: Route) {
-        crate::settings::leave();
+        crate::timed("settings leave", crate::settings::leave);
         *self.ivars().route.borrow_mut() = route.clone();
         let v = self.views();
         let refreshing = self.ivars().refreshing.get();
@@ -1582,7 +1590,7 @@ impl Delegate {
         self.ivars().playlist_ids.borrow_mut().clear();
         self.set_empty_line("No videos here.");
         if !refreshing {
-            v.grid.reloadData();
+            crate::timed("grid reload", || v.grid.reloadData());
         }
         if crate::shorts::active() {
             v.watch_scroll.setHasVerticalScroller(true);
@@ -1590,22 +1598,22 @@ impl Delegate {
                 .setVerticalScrollElasticity(NSScrollElasticity::Automatic);
         }
         crate::shorts::stop();
-        self.close_watch();
+        crate::timed("close watch", || self.close_watch());
         v.browser.setHidden(true);
         v.another.setHidden(true);
         v.show_log.setHidden(true);
         if !refreshing {
             crate::channel::clear_head(&v.head);
             self.ivars().head_page.take();
-            self.purge_images();
+            crate::timed("purge images", || self.purge_images());
         }
         self.ivars().search_channels.borrow_mut().clear();
         let route_now = route.clone();
         if matches!(route, Route::Home) {
-            self.home_close();
-            self.home_open();
+            crate::timed("home close", || self.home_close_for(&route_now));
+            crate::timed("home open", || self.home_open());
         } else {
-            self.home_close();
+            self.home_close_for(&route_now);
         }
         v.head
             .setHidden(!(matches!(route, Route::Channel(_)) || self.page_head(&route)));
@@ -1613,9 +1621,9 @@ impl Delegate {
             .setHidden(matches!(route_now, Route::Home | Route::Settings));
         self.style_nav();
         self.refresh_subs_new();
-        self.relayout();
+        crate::timed("relayout", || self.relayout());
         match route {
-            Route::Home => self.load_home(),
+            Route::Home => crate::timed("load home", || self.load_home()),
             Route::Search(q) => {
                 self.remember_search(&q);
                 self.load_search(q);
@@ -1631,7 +1639,7 @@ impl Delegate {
             }
             Route::Page(i) => self.show_page(i),
             Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
-            Route::Settings => crate::settings::enter(self),
+            Route::Settings => crate::timed("settings enter", || crate::settings::enter(self)),
         }
         if !refreshing {
             if !matches!(route_now, Route::Home) {
@@ -1660,6 +1668,9 @@ impl Delegate {
         self.ivars().more_topics.borrow_mut().clear();
         self.prune_history();
         let generation = self.ivars().generation.get();
+        if self.home_restore_kept() {
+            return;
+        }
         self.show_status("Loading videos…", false);
         self.show_stored_page("home", generation);
         self.home_load_store_lists();

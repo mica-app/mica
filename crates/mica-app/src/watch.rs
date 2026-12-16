@@ -89,8 +89,10 @@ impl Delegate {
         player.setAccessibilityElement(true);
         player.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
         let next = page.related.first().map(|r| r.id.clone());
-        let host = crate::playback::adopt(&page.id)
-            .unwrap_or_else(|| crate::playback::start(mtm, &page.id, next));
+        let host = crate::timed("player start", || {
+            crate::playback::adopt(&page.id)
+                .unwrap_or_else(|| crate::playback::start(mtm, &page.id, next))
+        });
         player.addSubview(&host);
         crate::system::set_meta(&page.id, &page.title, &page.channel);
 
@@ -165,14 +167,18 @@ impl Delegate {
         let more = pill_button(mtm, "Show more comments", t, sel!(moreComments:), false);
         more.setHidden(true);
 
-        let rows: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+        let rows: Vec<_> = crate::timed("up next rows", || {
+            page.related.iter().map(|r| self.up_next_row(r)).collect()
+        });
         let chapters: Vec<_> = page
             .chapters
             .iter()
             .map(|c| (c.start, c.title.clone()))
             .collect();
         crate::playback::set_chapters(chapters.clone());
-        crate::watchside::build(mtm, rows, &chapters);
+        crate::timed("watchside build", || {
+            crate::watchside::build(mtm, rows, &chapters)
+        });
 
         for c in [
             &*player as &NSView,
@@ -199,7 +205,9 @@ impl Delegate {
                 bottom: 0.0,
                 right: 0.0,
             });
-        v.watch_scroll.setDocumentView(Some(&doc));
+        crate::timed("set document", || {
+            v.watch_scroll.setDocumentView(Some(&doc))
+        });
         v.watch_scroll
             .contentView()
             .scrollToPoint(NSPoint::new(0.0, 0.0));
@@ -227,7 +235,7 @@ impl Delegate {
             comments_token: None,
             page,
         });
-        self.layout_watch();
+        crate::timed("layout watch", || self.layout_watch());
         if let Some(token) = token {
             self.fetch_comments(token);
         } else {
@@ -553,27 +561,41 @@ impl Delegate {
         };
         // At most 50 rows per page: text fields are not reused, so layout cost grows with
         // every row (security review).
-        let rows: Vec<_> = page
-            .comments
-            .iter()
-            .take(50)
-            .map(|c| self.comment_row(c))
-            .collect();
+        let mut comments = page.comments;
+        comments.truncate(50);
+        if let Some(count) = &page.count
+            && let Some(w) = self.ivars().watch.borrow().as_ref()
+        {
+            w.comments_head.setStringValue(&NSString::from_str(count));
+        }
+        self.add_comment_rows(generation, comments, page.continuation);
+    }
+
+    /// Five rows per turn of the main loop, so no turn runs past a frame; the token and
+    /// the "more" button follow the last ones.
+    fn add_comment_rows(&self, generation: u64, mut rest: Vec<Comment>, token: Option<String>) {
+        if generation != self.ivars().generation.get() {
+            return;
+        }
+        let later = rest.split_off(rest.len().min(5));
+        let rows: Vec<_> = rest.iter().map(|c| self.comment_row(c)).collect();
         {
             let mut guard = self.ivars().watch.borrow_mut();
             let Some(w) = guard.as_mut() else { return };
-            if let Some(count) = &page.count {
-                w.comments_head.setStringValue(&NSString::from_str(count));
-            }
             for r in &rows {
                 w.doc.addSubview(r);
             }
             w.comments.extend(rows);
-            w.comments_token = page.continuation.clone();
-            w.more.setHidden(w.comments_token.is_none());
-            w.more.setEnabled(true);
+            if later.is_empty() {
+                w.more.setHidden(token.is_none());
+                w.more.setEnabled(true);
+                w.comments_token = token.clone();
+            }
         }
-        self.layout_watch();
+        crate::timed("comments layout", || self.layout_watch());
+        if !later.is_empty() {
+            crate::on_main(move |d| d.add_comment_rows(generation, later, token));
+        }
     }
 
     pub(crate) fn load_more_comments(&self) {
