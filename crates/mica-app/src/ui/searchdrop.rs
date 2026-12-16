@@ -524,6 +524,33 @@ fn close_panel() {
     });
 }
 
+/// A press anywhere outside the bar and its list leaves the search; the press still counts.
+pub(crate) fn pressed(e: &NSEvent) {
+    let Some((field, anchor, panel)) = ST.with_borrow(|s| {
+        let f = s.field.clone().filter(|f| f.currentEditor().is_some())?;
+        Some((f, s.anchor.clone(), s.panel.clone()))
+    }) else {
+        return;
+    };
+    let Some(w) = field
+        .window()
+        .filter(|w| w.windowNumber() == e.windowNumber())
+    else {
+        return;
+    };
+    let Some(hit) = w
+        .contentView()
+        .and_then(|c| c.hitTest(e.locationInWindow()))
+    else {
+        return;
+    };
+    let inside = anchor.is_some_and(|a| hit.isDescendantOf(&a))
+        || panel.is_some_and(|p| hit.isDescendantOf(&p));
+    if !inside {
+        w.makeFirstResponder(None);
+    }
+}
+
 /// Close the list (not the field): Escape, a search, losing focus.
 pub(crate) fn close() {
     ST.with_borrow_mut(|s| {

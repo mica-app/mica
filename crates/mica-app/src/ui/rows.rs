@@ -145,6 +145,11 @@ define_class!(
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, e: &NSEvent) {
             guard(|| {
+                // The page is the same kind of view; it scrolls up and down itself.
+                if self.hasVerticalScroller() {
+                    // SAFETY: the superclass implements this method with this signature.
+                    return unsafe { msg_send![super(self), scrollWheel: e] };
+                }
                 let begins = e.phase().intersects(NSEventPhase::Began | NSEventPhase::MayBegin)
                     || (e.phase().is_empty() && e.momentumPhase().is_empty());
                 let way = sideways(

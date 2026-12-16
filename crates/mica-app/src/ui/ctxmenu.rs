@@ -171,6 +171,7 @@ pub(crate) fn install() {
         let right = ev.r#type() == NSEventType::RightMouseDown
             || (ev.r#type() == NSEventType::LeftMouseDown
                 && ev.modifierFlags().contains(NSEventModifierFlags::Control));
+        crate::guard(|| super::searchdrop::pressed(ev));
         if right && crate::guard(|| crate::with_app_ref(|d| d.context_menu(ev)).unwrap_or(false)) {
             return std::ptr::null_mut();
         }

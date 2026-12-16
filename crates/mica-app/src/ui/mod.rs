@@ -1629,6 +1629,9 @@ impl Delegate {
             hit.as_ref().map(|v| v.class().name())
         );
         if let Some(b) = hit.as_ref().and_then(|v| v.downcast_ref::<NSButton>()) {
+            if let Some(e) = event(NSEventType::LeftMouseDown) {
+                searchdrop::pressed(&e);
+            }
             // SAFETY: the button's own action on its own target.
             let sent = unsafe { b.sendAction_to(b.action(), b.target().as_deref()) };
             eprintln!("test: button sent {sent}");
