@@ -59,8 +59,18 @@ Memory is checked after each part lands, not at the end. A part that goes over i
 - The large picture replaces about four small ones on screen. Start at 960 x 540 (2 MB); go to 1280 x 720 (3.6 MB) only if the measured budget allows. One at a time; the previous one is released when the fade ends.
 
 ### Watching
-- The video takes the window width. Chapters, Up next (a row) and comments are below and load when scrolled near.
-- Leaving a playing video keeps it in a small corner player; leaving a paused one frees the player.
+Changed by the owner on 2026-12-16 after trying the page: the video was too big, the bar covered part of it, and Up next was out of sight while reading comments.
+- The video sits right of the bar, never under it, sized so its title and the first comments show below it. Full screen is for those who want it large. The bar stays; only the controls over the video fade.
+- A column on the right holds Up next, with Chapters as its second tab. It stays in view while the page scrolls and scrolls by itself. When the video has scrolled out of view, a small live version sits on top of the column (the same player moved, never a second one); a click goes back up.
+- Title in full, then channel, Subscribe, Watch later and Copy link. No Download button until downloads work.
+- Leaving a playing video keeps it in the corner player; leaving a paused one frees the player.
+
+### Lock in
+Asked for by the owner on 2026-12-16: lock chosen features, or the whole app, as they prefer.
+- First card in Settings, and a "Lock in" command in the search bar. Choose any of: Shorts, Suggestions on Home, Up next and autoplay, Comments, the whole app. Choose how long: 25 minutes, 1 hour, 3 hours, until tomorrow, until I unlock it. Choose how to unlock early: wait a minute, or Touch ID or the Mac password (LocalAuthentication; Mica never sees either).
+- What is locked is not loaded, not only hidden, so a lock also saves memory and data. It covers every way in: bar, search bar, shortcuts, links and menus. Locking the whole app stops playback.
+- It holds after quitting and reopening, and ends by itself at the set time even if the clock is changed backwards. If Touch ID and password are both unavailable, waiting always works, so nobody is locked out for good.
+- It is for focus, not secrecy: it does not encrypt anything, and the text must not suggest it does.
 
 ### Motion
 - Only `opacity` and `transform` animate, on Core Animation's own thread. No animated blur, shadow, mask, gradient or layout.
@@ -180,6 +190,12 @@ Tried before and not to be repeated: longer buffers, 16-bit pictures, decoding H
 - The large Home picture and the stone against a 50 MB idle limit that today's app already misses. Room has to come from the list below: the Shorts row (about 5 MB) and the font (about 3 MB) first. B measures it alone, before D builds on it. Fallback: 960 x 540.
 - `ui/mod.rs` is 2,643 lines and everything passes through it. D replaces the shell instead of adding to it, and leaves it smaller.
 - Cached pages can show a removed video. Refresh in place and drop it quietly.
+
+## Smoothness is measured, not assumed
+
+- Frame times come from a display-link counter in test builds while scripted input scrolls Home down, scrolls a row sideways, opens and leaves a video, and changes place 20 times. Pass: no frame over 16.7 ms at 60 Hz in 99 % of frames, none over 50 ms, reported with the slowest action named.
+- Run it on battery and on power, with an empty and a full picture store, and once while a video plays.
+- A part that stutters is fixed before its build goes to the owner. Until this has run, nobody says "smooth".
 
 ## What we learn goes here
 
