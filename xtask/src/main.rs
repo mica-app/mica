@@ -273,6 +273,11 @@ fn info_plist(icon: bool) -> String {
 	<string>{version}</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.entertainment</string>
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocSpaceEfficient</key>
+		<string>1</string>
+	</dict>
 	<key>LSMinimumSystemVersion</key>
 	<string>{MIN_MACOS}</string>
 	<key>NSHighResolutionCapable</key>
@@ -296,6 +301,7 @@ mod tests {
             for k in [
                 "CFBundleIdentifier</key>\n\t<string>app.mica.Mica",
                 "LSMinimumSystemVersion</key>\n\t<string>14.0",
+                "MallocSpaceEfficient</key>\n\t\t<string>1",
                 "NSPrincipalClass</key>\n\t<string>NSApplication",
                 "NSHighResolutionCapable</key>\n\t<true/>",
                 "CFBundleExecutable</key>\n\t<string>mica",
