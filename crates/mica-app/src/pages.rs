@@ -447,6 +447,7 @@ impl Delegate {
             let r = crate::data::search(&q).await;
             crate::on_main(move |d| match r {
                 Ok(f) => {
+                    crate::ui::set_paging(generation, true, f.continuation.clone());
                     d.set_search_channels(generation, f.channels);
                     d.on_videos(generation, Ok(f.videos));
                 }

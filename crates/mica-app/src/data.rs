@@ -63,6 +63,19 @@ pub async fn search_with(q: &str, params: Option<&str>) -> Result<Feed, YtError>
     client()?.yt.web_feed(Endpoint::Search, body).await
 }
 
+/// The next page of a search or topic list from its continuation token.
+pub async fn more(search: bool, token: &str) -> Result<Feed, YtError> {
+    let endpoint = if search {
+        Endpoint::Search
+    } else {
+        Endpoint::Browse
+    };
+    client()?
+        .yt
+        .web_feed(endpoint, json!({ "continuation": token }))
+        .await
+}
+
 pub async fn channel(id: &str) -> Result<ChannelPage, YtError> {
     let yt = &client()?.yt;
     let v = yt
