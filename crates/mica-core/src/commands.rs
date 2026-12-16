@@ -291,14 +291,14 @@ pub const COMMANDS: &[Command] = &[
         "playback.prev_chapter",
         "Previous chapter",
         ["Playback", "Previous chapter"],
-        ["shift+p"],
+        ["alt+left"],
         playing
     ),
     c!(
         "playback.next_chapter",
         "Next chapter",
         ["Playback", "Next chapter"],
-        ["n"],
+        ["alt+right"],
         playing
     ),
     c!(

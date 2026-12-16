@@ -382,10 +382,22 @@ impl Player {
         f64::from(unsafe { self.player.defaultRate() })
     }
 
-    /// One frame back or forward (only while paused).
-    pub fn step(&self, frames: isize) {
-        // SAFETY: plain call.
-        unsafe { self.item.stepByCount(frames) };
+    /// One frame back or forward (only while paused). A stream that cannot step gets a
+    /// 1/30 s seek instead.
+    pub fn step_frame(&self, dir: i32) {
+        // SAFETY: property reads and a plain call.
+        unsafe {
+            let can = if dir < 0 {
+                self.item.canStepBackward()
+            } else {
+                self.item.canStepForward()
+            };
+            if can {
+                self.item.stepByCount(dir.signum() as isize);
+                return;
+            }
+        }
+        self.seek_by(f64::from(dir.signum()) / 30.0);
     }
 
     pub fn set_volume(&self, v: f32) {

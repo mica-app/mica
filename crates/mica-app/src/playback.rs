@@ -665,6 +665,25 @@ fn on_key(ev: &NSEvent) -> bool {
         .as_ref()
         .is_some_and(|r| r.isKindOfClass(NSButton::class()));
     if KEYBOARD_NAV.get() && on_button && matches!(ev.keyCode(), 49 | 36) {
+        // Space on a button reached with the keyboard presses that button.
+        if let Some(b) = responder
+            .as_ref()
+            .and_then(|r| r.downcast_ref::<NSButton>())
+        {
+            // Send its action directly: performClick runs a highlight loop that can stall
+            // in a window that is not key.
+            // SAFETY: the button's own target and action, on the main thread.
+            unsafe {
+                if let Some(a) = b.action() {
+                    NSApplication::sharedApplication(mtm).sendAction_to_from(
+                        a,
+                        b.target().as_deref(),
+                        Some(b),
+                    );
+                }
+            }
+            return true;
+        }
         return false;
     }
     let Some(name) = key_name(ev) else {
@@ -769,7 +788,7 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         }
         Act::Frame(d) => with(|s| {
             let p = s.player.as_ref().filter(|p| !p.is_playing())?;
-            p.step(d as isize);
+            p.step_frame(d);
             Some(
                 if d < 0 {
                     "Back one frame"
@@ -1496,12 +1515,7 @@ pub(crate) fn relayout() {
             // Docked at the top of the right column the strip keeps only play, next,
             // time and the timeline.
             let compact = w < 600.0;
-            for v in [
-                &c.play as &NSView,
-                &c.next,
-                &c.time,
-                &c.chapter,
-            ] {
+            for v in [&c.play as &NSView, &c.next, &c.time, &c.chapter] {
                 v.setHidden(mini);
             }
             for v in [
@@ -1516,7 +1530,8 @@ pub(crate) fn relayout() {
                 v.setHidden(compact || mini);
             }
             if mini {
-                c.seek.setFrame(rect(8.0, y, (w - 16.0).max(40.0), SEEK_LINE));
+                c.seek
+                    .setFrame(rect(8.0, y, (w - 16.0).max(40.0), SEEK_LINE));
             } else {
                 // The timeline has a line of its own across the strip; the buttons sit
                 // under it.
@@ -1534,8 +1549,12 @@ pub(crate) fn relayout() {
             }
             c.time.setFrame(rect(x, row + 9.0, 110.0, 18.0));
             let right = if compact { w - 8.0 } else { w - 348.0 };
-            c.chapter
-                .setFrame(rect(x + 114.0, row + 9.0, (right - x - 122.0).max(0.0), 18.0));
+            c.chapter.setFrame(rect(
+                x + 114.0,
+                row + 9.0,
+                (right - x - 122.0).max(0.0),
+                18.0,
+            ));
             c.chapter.setHidden(mini || compact);
             c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
             c.pip.setFrame(rect(w - 84.0, row, 36.0, 36.0));
@@ -1645,6 +1664,15 @@ fn test_hooks() {
     }
     if std::env::var_os("MICA_SYS_TEST").is_some() {
         sys_test(n);
+    }
+    // MICA_TEST_REAL="focus:page;space;focus:button;space;...": real NSEvents through
+    // NSApplication.sendEvent, one step per tick from tick 24 (see `real_step`).
+    if let Ok(spec) = std::env::var("MICA_TEST_REAL")
+        && n >= 24
+        && let Some(step) = spec.split(';').nth((n - 24) as usize)
+        && let Some(mtm) = MainThreadMarker::new()
+    {
+        real_step(mtm, step);
     }
     // MICA_TEST_KEYS="space,j,shift+.,9": one key per tick from tick 24, through the
     // same table and actions as a real key press (not the NSEvent decoding).
@@ -1771,6 +1799,21 @@ fn sys_test(n: u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_chapter_name_follows_the_position_and_gaps_skip_the_ends() {
+        let ch = vec![
+            (0, "Intro".to_owned()),
+            (60, "Verse".to_owned()),
+            (150, "End".to_owned()),
+        ];
+        assert_eq!(super::chapter_at(&ch, 0.0), Some("Intro"));
+        assert_eq!(super::chapter_at(&ch, 59.9), Some("Intro"));
+        assert_eq!(super::chapter_at(&ch, 60.0), Some("Verse"));
+        assert_eq!(super::chapter_at(&ch, 500.0), Some("End"));
+        assert_eq!(super::gap_fractions(&ch, 200.0), vec![0.3, 0.75]);
+        assert!(super::gap_fractions(&ch, 0.0).is_empty());
+    }
+
     use super::*;
 
     #[test]
@@ -1794,4 +1837,155 @@ mod tests {
 #[cfg(feature = "test-hooks")]
 fn p_as_calayer(l: &objc2_av_foundation::AVPlayerLayer) -> &objc2_quartz_core::CALayer {
     l
+}
+
+/// ANSI key codes for the keys the player answers to.
+#[cfg(feature = "test-hooks")]
+fn key_code(name: &str) -> Option<u16> {
+    Some(match name {
+        "a" => 0,
+        "c" => 8,
+        "f" => 3,
+        "i" => 34,
+        "j" => 38,
+        "k" => 40,
+        "l" => 37,
+        "m" => 46,
+        "n" => 45,
+        "p" => 35,
+        "t" => 17,
+        "0" => 29,
+        "1" => 18,
+        "5" => 23,
+        "9" => 25,
+        "," => 43,
+        "." => 47,
+        "/" => 44,
+        "space" => 49,
+        "tab" => 48,
+        "left" => 123,
+        "right" => 124,
+        "down" => 125,
+        "up" => 126,
+        "home" => 115,
+        "end" => 119,
+        "esc" => 53,
+        _ => return None,
+    })
+}
+
+/// One step of a real-event run: `focus:page`, `focus:play`, `focus:speed`, `focus:field`,
+/// `click:speed` (focus plus a mouse click, so keyboard navigation is off), `tab`, or a key
+/// (`space`, `shift+n`). Keys are built as NSEvents and sent through the application, so
+/// the local monitor and AppKit's own key handling both run.
+#[cfg(feature = "test-hooks")]
+fn real_step(mtm: MainThreadMarker, step: &str) {
+    let Some(host) = with(|s| s.host.clone()) else {
+        eprintln!("real {step}: no player");
+        return;
+    };
+    let Some(win) = host.window() else { return };
+    let button = |s: &Session, which: &str| {
+        s.controls.as_ref().map(|c| match which {
+            "play" => c.play.clone(),
+            "speed" => c.speed.clone(),
+            _ => c.next.clone(),
+        })
+    };
+    if let Some(what) = step.strip_prefix("focus:") {
+        match what {
+            "page" => {
+                if let Some(cv) = win.contentView() {
+                    let r: &NSResponder = &cv;
+                    win.makeFirstResponder(Some(r));
+                }
+            }
+            "field" => {
+                let f = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
+                if let Some(cv) = win.contentView() {
+                    cv.addSubview(&f);
+                }
+                let r: &NSResponder = &f;
+                win.makeFirstResponder(Some(r));
+                eprintln!("real focus:field editing={}", f.currentEditor().is_some());
+            }
+            b => {
+                if let Some(b) = with(|s| button(s, b)).flatten() {
+                    let r: &NSResponder = &b;
+                    win.makeFirstResponder(Some(r));
+                }
+            }
+        }
+        eprintln!("real {step} ok");
+        return;
+    }
+    if let Some(which) = step.strip_prefix("click:") {
+        if let Some(b) = with(|s| button(s, which)).flatten() {
+            let r: &NSResponder = &b;
+            win.makeFirstResponder(Some(r));
+        }
+        KEYBOARD_NAV.set(false);
+        eprintln!("real {step} ok (mouse click state)");
+        return;
+    }
+    let (shift, name) = step
+        .strip_prefix("shift+")
+        .map_or((false, step), |r| (true, r));
+    let Some(code) = key_code(name) else {
+        eprintln!("real {step}: unknown key");
+        return;
+    };
+    let chars = match name {
+        "space" => " ".to_owned(),
+        "tab" => "\t".to_owned(),
+        "left" | "right" | "up" | "down" | "home" | "end" | "esc" => String::new(),
+        c if shift => match c {
+            "," => "<".into(),
+            "." => ">".into(),
+            "/" => "?".into(),
+            other => other.to_uppercase(),
+        },
+        c => c.to_owned(),
+    };
+    let flags = if shift {
+        NSEventModifierFlags::Shift
+    } else {
+        NSEventModifierFlags::empty()
+    };
+    let ev = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        NSPoint::new(0.0, 0.0),
+        flags,
+        0.0,
+        win.windowNumber(),
+        None,
+        &NSString::from_str(&chars),
+        &NSString::from_str(&chars.to_lowercase()),
+        false,
+        code,
+    );
+    if let Some(ev) = ev {
+        NSApplication::sharedApplication(mtm).sendEvent(&ev);
+    }
+    let st = with(|s| {
+        s.player.as_ref().map(|p| {
+            format!(
+                "pos={:.1} vol={:.2} muted={} speed={} playing={} fs={} help={} corner={}",
+                p.position(),
+                p.volume(),
+                p.muted(),
+                p.speed(),
+                p.is_playing(),
+                s.host.isInFullScreenMode(),
+                crate::keyhud::help_open(),
+                crate::corner::active().is_some()
+            )
+        })
+    })
+    .flatten();
+    let resp = win
+        .firstResponder()
+        .map(|r| r.class().name().to_string_lossy().into_owned())
+        .unwrap_or_default();
+    eprintln!("real {step} -> {} responder={resp}", st.unwrap_or_default());
 }

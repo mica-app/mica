@@ -54,7 +54,9 @@ fn moved(ev: &NSEvent) {
         let p = sv.convertPoint_fromView(ev.locationInWindow(), None);
         let b = sv.bounds().size;
         if near_right_edge(p.x, p.y, b.width, b.height)
-            && LAST_FLASH.get().is_none_or(|t| t.elapsed() > Duration::from_millis(900))
+            && LAST_FLASH
+                .get()
+                .is_none_or(|t| t.elapsed() > Duration::from_millis(900))
         {
             LAST_FLASH.set(Some(Instant::now()));
             sv.flashScrollers();

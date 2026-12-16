@@ -374,7 +374,8 @@ fn layout_content() {
         next.setFrame(rect(w / 2.0 + 36.0, cy, 36.0, 36.0));
         c.time.setFrame(rect(12.0, pic_h - 28.0, w - 24.0, 18.0));
         c.title.setFrame(rect(12.0, host_h + 6.0, w - 24.0, 20.0));
-        c.channel.setFrame(rect(12.0, host_h + 26.0, w - 24.0, 17.0));
+        c.channel
+            .setFrame(rect(12.0, host_h + 26.0, w - 24.0, 17.0));
         c.view.setFrameSize(NSSize::new(w, host_h + TEXT_H));
     });
 }
@@ -391,7 +392,12 @@ pub(crate) fn relayout() {
     };
     let b = sup.bounds().size;
     let s = view.frame().size;
-    let (x, y) = origin_for(at, (b.width, b.height), (s.width, s.height), crate::ui::content_x());
+    let (x, y) = origin_for(
+        at,
+        (b.width, b.height),
+        (s.width, s.height),
+        crate::ui::content_x(),
+    );
     view.setFrameOrigin(NSPoint::new(x, y));
 }
 
@@ -410,7 +416,11 @@ pub(crate) fn tick(playing: bool, time: &str) {
             crate::playicons::set_icon(
                 m,
                 &c.play,
-                if playing { crate::playicons::PAUSE } else { crate::playicons::PLAY },
+                if playing {
+                    crate::playicons::PAUSE
+                } else {
+                    crate::playicons::PLAY
+                },
                 BADGE_INK,
             );
         }
