@@ -176,9 +176,10 @@ impl Delegate {
     }
 
     pub(crate) fn open_shelf_short(&self, i: usize) {
-        let id = self.shelf_items().get(i).map(|v| v.id.clone());
-        if let Some(id) = id {
-            self.navigate(Route::Watch(id));
+        let items = self.shelf_items();
+        if let Some(id) = items.get(i).map(|v| v.id.clone()) {
+            crate::shorts::set_feed(items);
+            self.navigate(Route::Shorts(id));
         }
     }
 }

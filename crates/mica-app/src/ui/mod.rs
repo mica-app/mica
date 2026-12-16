@@ -172,6 +172,8 @@ pub(crate) enum Route {
     Search(String),
     Channel(String),
     Watch(String),
+    /// The Shorts player, starting at this video (the feed is in `shorts`).
+    Shorts(String),
     /// A local playlist (Watch later is a sidebar page).
     Playlist(String),
 }
@@ -819,6 +821,7 @@ fn test_route(s: &str) -> Option<Route> {
     let (kind, arg) = s.split_once(':')?;
     Some(match kind {
         "watch" if data::valid_video_id(arg) => Route::Watch(arg.into()),
+        "shorts" if data::valid_video_id(arg) => Route::Shorts(arg.into()),
         "channel" if data::valid_channel_id(arg) => Route::Channel(arg.into()),
         "search" => Route::Search(arg.into()),
         "page" => Route::Page(side_index(arg)?),
@@ -875,6 +878,7 @@ impl Delegate {
             Route::Search(_) => Screen::Search,
             Route::Channel(_) => Screen::Channel,
             Route::Watch(_) => Screen::Watch,
+            Route::Shorts(_) => Screen::Shorts,
             Route::Playlist(_) => Screen::Playlist,
             Route::Page(i) => match SIDE[*i] {
                 Side::Item("Shorts", ..) => Screen::Shorts,
@@ -1681,7 +1685,11 @@ impl Delegate {
         self.size_cache(cw, ch);
         v.watch_scroll.setFrame(rect(sw, TOP_BAR, cw, h - TOP_BAR));
         if !v.watch_scroll.isHidden() {
-            self.layout_watch();
+            if crate::shorts::active() {
+                crate::shorts::relayout(v.watch_scroll.contentSize());
+            } else {
+                self.layout_watch();
+            }
             self.layout_history();
         }
         v.status.setFrame(rect(
@@ -1874,6 +1882,12 @@ impl Delegate {
         self.ivars().playlist_ids.borrow_mut().clear();
         self.set_empty_line("No videos here.");
         v.grid.reloadData();
+        if crate::shorts::active() {
+            v.watch_scroll.setHasVerticalScroller(true);
+            v.watch_scroll
+                .setVerticalScrollElasticity(NSScrollElasticity::Automatic);
+        }
+        crate::shorts::stop();
         self.close_watch();
         v.browser.setHidden(true);
         v.another.setHidden(true);
@@ -1911,6 +1925,10 @@ impl Delegate {
             Route::Watch(id) => {
                 v.scroll.setHidden(true);
                 self.load_watch(id);
+            }
+            Route::Shorts(id) => {
+                v.scroll.setHidden(true);
+                crate::shorts::open(self, &id);
             }
             Route::Page(i) => self.show_page(i),
             Route::Playlist(id) => self.load_playlist(id, "This playlist is empty."),
@@ -2192,9 +2210,23 @@ impl Delegate {
         if self.open_playlist_card(i) {
             return;
         }
-        let id = self.ivars().items.borrow().get(i).map(|v| v.id.clone());
-        if let Some(id) = id {
-            self.navigate(Route::Watch(id));
+        let item = self.ivars().items.borrow().get(i).cloned();
+        if let Some(v) = item {
+            let all = self.ivars().grid_kind.get() == crate::pages::GridKind::Shorts;
+            if v.short || all {
+                let feed: Vec<_> = self
+                    .ivars()
+                    .items
+                    .borrow()
+                    .iter()
+                    .filter(|x| all || x.short)
+                    .cloned()
+                    .collect();
+                crate::shorts::set_feed(feed);
+                self.navigate(Route::Shorts(v.id));
+                return;
+            }
+            self.navigate(Route::Watch(v.id));
         }
     }
 
@@ -2455,6 +2487,7 @@ fn route_kind(r: &Route) -> &'static str {
         Route::Search(_) => "search",
         Route::Channel(_) => "channel",
         Route::Watch(_) => "watch",
+        Route::Shorts(_) => "shorts",
         Route::Playlist(_) => "playlist",
     }
 }
@@ -2463,6 +2496,7 @@ fn route_kind(r: &Route) -> &'static str {
 fn web_url(r: &Route) -> String {
     match r {
         Route::Watch(id) => format!("https://www.youtube.com/watch?v={id}"),
+        Route::Shorts(id) => format!("https://www.youtube.com/shorts/{id}"),
         Route::Channel(id) => format!("https://www.youtube.com/channel/{id}"),
         Route::Search(q) => format!(
             "https://www.youtube.com/results?search_query={}",

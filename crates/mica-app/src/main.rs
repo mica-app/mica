@@ -22,6 +22,7 @@ mod palette_logic;
 mod playback;
 mod player;
 mod settings;
+mod shorts;
 #[allow(dead_code)] // the in-memory stub is for tests and examples
 mod sink;
 mod sponsor;
