@@ -425,6 +425,29 @@ define_class!(
             })
         }
 
+        #[unsafe(method(homeCatRefresh:))]
+        fn home_cat_refresh_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(n) = sender.and_then(|b| b.identifier()) {
+                    self.home_cat_refresh(&n.to_string());
+                }
+            })
+        }
+
+        #[unsafe(method(homeCatRemove:))]
+        fn home_cat_remove_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(n) = sender.and_then(|b| b.identifier()) {
+                    self.home_cat_remove(&n.to_string());
+                }
+            })
+        }
+
+        #[unsafe(method(homeCatUndo:))]
+        fn home_cat_undo_clicked(&self, _sender: Option<&AnyObject>) {
+            guard(|| self.home_cat_undo())
+        }
+
         #[unsafe(method(libraryTab:))]
         fn library_tab_clicked(&self, sender: Option<&NSButton>) {
             guard(|| {

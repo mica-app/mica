@@ -1678,7 +1678,9 @@ mod tests {
         "look_colour",
         "look_strength",
         "picture_text",
+        "home_follows",
         "lock_in",
+        "lock_auth",
     ];
 
     #[test]

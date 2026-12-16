@@ -490,7 +490,12 @@ settings! {
     LookColour: String = "look_colour", "none".to_owned();
     LookStrength: u8 = "look_strength", 0, 0..=90;
     /// Lock in (see `lock`); "" for none.
+    /// Home shows rows worked out from the local watch history ("New from ...").
+    HomeFollows: bool = "home_follows", true;
     LockIn: String = "lock_in", String::new();
+    /// The lock above asks for Touch ID or the Mac password to end early (waiting a minute
+    /// always works too).
+    LockAuth: bool = "lock_auth", false;
     PictureText: String = "picture_text", "light".to_owned();
     BackgroundDim: u8 = "background_dim", 30, 0..=80;
     BackgroundBlurAmount: BackgroundBlur = "background_blur", BackgroundBlur::Off;

@@ -641,6 +641,14 @@ impl Store {
         })
     }
 
+    pub fn remove_search(&self, query: &str) -> Result<()> {
+        let q = query.to_owned();
+        self.write(move |c| {
+            c.execute("DELETE FROM search_history WHERE query = ?1", [q])?;
+            Ok(())
+        })
+    }
+
     pub fn clear_searches(&self) -> Result<()> {
         self.write(|c| {
             c.execute("DELETE FROM search_history", [])?;
