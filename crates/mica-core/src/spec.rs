@@ -769,8 +769,8 @@ pub const SPECS: &[SettingSpec] = &[
     row!(
         "stable_volume",
         Playback,
-        "Stable volume",
-        "Even out loud and quiet videos.",
+        "Even out the volume between videos",
+        "Turns loud videos down to a common level. Quiet ones stay as they are.",
         &["loudness", "normalise"],
         Toggle,
         Some("stable_volume"),

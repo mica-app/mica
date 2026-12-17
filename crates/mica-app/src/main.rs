@@ -11,6 +11,7 @@ mod dearrow;
 mod feedsync;
 mod fonts;
 mod gallery;
+mod hires;
 mod history;
 mod home;
 mod hover;
