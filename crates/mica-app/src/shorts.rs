@@ -431,7 +431,7 @@ fn master_arrived(mtm: MainThreadMarker, idx: usize, id: &str, r: Result<String,
             .slots
             .iter_mut()
             .find(|x| x.idx == idx && x.item.id == id)?;
-        let master = match r.and_then(|raw| player::prepare(&raw, Height::Fixed(720))) {
+        let master = match r.and_then(|raw| player::prepare(&raw, Height::Fixed(720), true)) {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("mica: Short can't play: {}", data::err_kind(&e));

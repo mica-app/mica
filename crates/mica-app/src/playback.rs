@@ -356,6 +356,8 @@ struct Session {
     /// A live stream: no resume position, the timeline is the part that can be rewound.
     live: bool,
     height: Height,
+    /// The network proved too slow for Auto without its lowest sizes.
+    low_ok: bool,
     timer: Option<Retained<NSTimer>>,
     rate: f64,
     ticks: u32,
@@ -442,6 +444,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             raw_master: None,
             live: false,
             height: height_setting(),
+            low_ok: false,
             timer: None,
             rate: 0.5,
             ticks: 0,
@@ -545,7 +548,8 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         }
     });
     let raw = raw.ok_or(YtError::NoPlayableFormat)?;
-    let master = crate::timed("prepare master", || player::prepare(&raw, height))?;
+    let low_ok = with(|s| s.low_ok).unwrap_or(false);
+    let master = crate::timed("prepare master", || player::prepare(&raw, height, low_ok))?;
     let returned = RESUME_AT
         .with_borrow_mut(Option::take)
         .filter(|(rid, _)| *rid == id)
@@ -1964,6 +1968,23 @@ fn tick() {
             autoplay = CHAIN.with_borrow(|c| pick_autoplay(s.next.as_deref(), c));
         }
     });
+    let too_slow = with(|s| {
+        let slow = s.height == Height::Auto
+            && !s.low_ok
+            && s.player
+                .as_ref()
+                .is_some_and(|p| p.stalls() >= player::STALLS_FOR_LOW);
+        s.low_ok |= slow;
+        slow
+    });
+    if too_slow == Some(true) {
+        eprintln!("mica: slow network, the lowest picture sizes are allowed for this video");
+        // Auto again, at the same place, with every size.
+        if let Some(i) = QUALITIES.iter().position(|q| q.1 == Height::Auto) {
+            set_quality(i);
+        }
+        return;
+    }
     if ended && crate::cinema::lights_up() {
         autoplay = None;
     }
@@ -2774,6 +2795,26 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
             });
             eprintln!("real volume:{v} icon={icon:?}");
         }
+        return;
+    }
+    // `dip:0.3` as if the network gave 0.3 Mbit/s; `dip:0` ends it. `hide`, `show`: the window.
+    if let Some(v) = step
+        .strip_prefix("dip:")
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        with(|s| s.player.as_ref().map(|p| p.test_dip(v * 1e6)));
+        eprintln!("real {step}");
+        return;
+    }
+    // `slow`: the connection stalled as often as it takes for the lowest sizes.
+    if step == "slow" {
+        with(|s| s.player.as_ref().map(Player::test_stalls));
+        eprintln!("real {step}");
+        return;
+    }
+    if step == "hide" || step == "show" {
+        window_hidden(step == "hide");
+        eprintln!("real {step}");
         return;
     }
     if step == "click:picture" {

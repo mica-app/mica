@@ -26,9 +26,15 @@ use objc2_foundation::{
     NSRect, NSURL, ns_string,
 };
 
-/// Forward buffer (seconds): 2 at the start, +1 after each stall, never above 5 (plan §7).
+/// Forward buffer (seconds): 2 at the start, so the first picture comes fast, then enough
+/// to ride out a short dip of the network, +1 after each stall.
 const BUFFER_START: f64 = 2.0;
-const BUFFER_MAX: f64 = 5.0;
+const BUFFER_STEADY: f64 = 6.0;
+const BUFFER_MAX: f64 = 10.0;
+/// Auto never shows fewer lines than this unless the network is too slow for it.
+const AUTO_FLOOR: u32 = 480;
+/// Stalls after which Auto may use the lowest sizes.
+pub const STALLS_FOR_LOW: u32 = 3;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -118,8 +124,37 @@ pub fn best_first(master: &str, only_best: bool) -> String {
     out
 }
 
-/// The master AVPlayer gets for `height`.
-pub fn prepare(raw_master: &str, height: Height) -> Result<String, YtError> {
+fn lines_of(stream_inf: &str) -> Option<u32> {
+    let size = stream_inf.split("RESOLUTION=").nth(1)?.split(',').next()?;
+    size.split_once('x')?.1.parse().ok()
+}
+
+/// Leave out the variants under `floor` lines, when there are others: one short dip of the
+/// network sent the player straight to 144 lines, and the way back took 15 seconds.
+fn without_low(master: &str, floor: u32) -> String {
+    let low =
+        |l: &str| l.starts_with("#EXT-X-STREAM-INF:") && lines_of(l).is_some_and(|n| n < floor);
+    let good =
+        |l: &str| l.starts_with("#EXT-X-STREAM-INF:") && lines_of(l).is_some_and(|n| n >= floor);
+    if !master.lines().any(good) {
+        return master.to_owned();
+    }
+    let mut out = String::with_capacity(master.len());
+    let mut lines = master.lines();
+    while let Some(l) = lines.next() {
+        if low(l) {
+            lines.next();
+        } else {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The master AVPlayer gets for `height`. `low_ok`: the network is slow, so Auto may go
+/// below [`AUTO_FLOOR`].
+pub fn prepare(raw_master: &str, height: Height, low_ok: bool) -> Result<String, YtError> {
     let (lines, fixed) = match height {
         Height::Auto => (1080, false),
         Height::Fixed(h) => (h, true),
@@ -128,7 +163,12 @@ pub fn prepare(raw_master: &str, height: Height) -> Result<String, YtError> {
     cap.keep_subtitles = true;
     cap.vp9_above_1080 = lines > 1080 && crate::hires::available();
     let f = hls::filter(raw_master, cap)?;
-    Ok(best_first(&f.text, fixed))
+    let text = best_first(&f.text, fixed);
+    Ok(if fixed || low_ok {
+        text
+    } else {
+        without_low(&text, AUTO_FLOOR)
+    })
 }
 
 pub struct Player {
@@ -138,7 +178,6 @@ pub struct Player {
     // Kept alive: AVFoundation holds its delegate weakly.
     _loader: Retained<HlsLoader>,
     stall_obs: Retained<ProtocolObject<dyn NSObjectProtocol>>,
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     stalls: Rc<Cell<u32>>,
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     buffer: Rc<Cell<f64>>,
@@ -149,6 +188,8 @@ pub struct Player {
     live: Cell<bool>,
     /// Even-volume multiplier for this video; the person's own volume is untouched.
     gain: f32,
+    /// Where playback began, to know when it has run steadily for a while.
+    began: f64,
     #[cfg(feature = "test-hooks")]
     probe: Retained<objc2_av_foundation::AVPlayerItemVideoOutput>,
 }
@@ -277,6 +318,7 @@ impl Player {
                 lines: Cell::new(max_lines),
                 live: Cell::new(false),
                 gain,
+                began: start,
                 #[cfg(feature = "test-hooks")]
                 probe,
             }
@@ -625,7 +667,6 @@ impl Player {
         }
     }
 
-    #[cfg(feature = "test-hooks")]
     pub fn stalls(&self) -> u32 {
         self.stalls.get()
     }
@@ -663,6 +704,11 @@ impl Player {
         if std::env::var_os("MICA_TEST_QUALITY").is_some() {
             self.log_quality(pos);
         }
+        if self.buffer.get() < BUFFER_STEADY && pos > self.began + 8.0 && !self.is_live() {
+            self.buffer.set(BUFFER_STEADY);
+            // SAFETY: plain property write on the main thread.
+            unsafe { self.item.setPreferredForwardBufferDuration(BUFFER_STEADY) };
+        }
         // SAFETY: property read and plain call.
         unsafe {
             let waiting = self.player.timeControlStatus()
@@ -686,6 +732,15 @@ impl Player {
 
 #[cfg(feature = "test-hooks")]
 impl Player {
+    pub fn test_stalls(&self) {
+        self.stalls.set(STALLS_FOR_LOW);
+    }
+
+    pub fn test_dip(&self, bits: f64) {
+        // SAFETY: plain property write on the main thread.
+        unsafe { self.item.setPreferredPeakBitRate(bits) };
+    }
+
     /// `MICA_TEST_QUALITY=1`: what is on screen and what the player thinks of the network.
     fn log_quality(&self, pos: f64) {
         thread_local!(static LAST: Cell<(f64, u32)> = const { Cell::new((-9.0, 0)) });
@@ -739,6 +794,16 @@ mod tests {
     use super::*;
 
     const M: &str = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=256x144\nhttps://a/low\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhttps://a/hi\n";
+
+    #[test]
+    fn auto_leaves_the_lowest_sizes_out_only_when_there_are_others() {
+        let s = without_low(M, 480);
+        assert!(s.contains("a/hi") && !s.contains("a/low") && s.starts_with("#EXTM3U"));
+        let only_low = M.replace("1920x1080", "640x360");
+        assert_eq!(without_low(&only_low, 480), only_low);
+        let no_size = M.replace(",RESOLUTION=256x144", "");
+        assert!(without_low(&no_size, 480).contains("a/low"));
+    }
 
     #[test]
     fn best_variant_comes_first() {
