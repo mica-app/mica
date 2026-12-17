@@ -292,6 +292,11 @@ impl Delegate {
             .setFrame(rect(BAR_X, y + bar_h + BACK_GAP, BAR_W, BACK_H));
         b.refresh.setHidden(hidden || !route.can_refresh());
         b.close.setFrame(b.refresh.frame());
+        // The memory reading sits under Refresh, or goes when a low window has no room for it.
+        let my = y + bar_h + BACK_GAP + BACK_H + 12.0;
+        v.meter.setFrame(rect(BAR_X, my, BAR_W, 16.0));
+        v.meter
+            .setAlphaValue(if my + 20.0 <= h { 1.0 } else { 0.0 });
         b.close
             .setHidden(hidden || !matches!(route, Route::Watch(_)));
     }

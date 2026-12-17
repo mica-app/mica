@@ -1855,9 +1855,6 @@ impl Delegate {
         }
         v.status
             .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
-        let bar_end = ((h - 425.0) / 2.0).max(0.0) + 425.0;
-        v.meter
-            .setFrame(rect(12.0, (bar_end + 66.0).min(h - 24.0), 104.0, 16.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
         // visible ones centred.
         let row: Vec<&NSButton> = [&v.another, &v.retry, &v.browser, &v.show_log]
