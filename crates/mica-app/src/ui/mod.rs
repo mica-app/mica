@@ -39,6 +39,8 @@ pub(crate) mod searchbar;
 pub(crate) mod searchdrop;
 mod shelf;
 pub(crate) mod skeleton;
+#[cfg(feature = "test-hooks")]
+mod spacing;
 mod thumbs;
 mod views;
 mod widgets;
@@ -975,6 +977,8 @@ fn test_route(s: &str) -> Option<Route> {
         "shorts" if data::valid_video_id(arg) => Route::Shorts(arg.into()),
         "channel" if data::valid_channel_id(arg) => Route::Channel(arg.into()),
         "search" => Route::Search(arg.into()),
+        "page" if arg == "Home" => Route::Home,
+        "page" if arg == "Settings" => Route::Settings,
         "page" => Route::Page(side_index(arg)?),
         _ => return None,
     })
@@ -1214,7 +1218,11 @@ impl Delegate {
             "font" | "contrast_boost" | "window_background" | "background"
             | "background_builtin" | "background_picture" | "background_dim"
             | "background_blur" | "*" => self.rebuild(),
+            "sidebar_show_shorts" => self.relayout(),
             "shorts_on_home" => {
+                if *self.ivars().route.borrow() == Route::Home {
+                    self.home_shorts_changed();
+                }
                 self.load_shelf();
                 if *self.ivars().route.borrow() == Route::Home {
                     self.views().grid.reloadData();
@@ -1434,6 +1442,11 @@ impl Delegate {
                         }
                         "refresh" => d.refresh(),
                         "audit" => d.test_audit(),
+                        "spacing" => d.test_spacing(),
+                        other if other.starts_with("settings:") => {
+                            crate::settings::test_section(d.mtm(), &other[9..])
+                        }
+                        other if other.starts_with("mark:") => d.test_mark(other),
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.
                         other if other.starts_with("wheel:") => d.test_wheel(other),
                         "switches" => d.test_switches(),

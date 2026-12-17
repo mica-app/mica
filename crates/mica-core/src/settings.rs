@@ -453,6 +453,12 @@ settings! {
     HomeCategories: String = "home_categories", crate::categories::DEFAULT.to_owned();
     /// Categories of Home that are turned off but kept (see `categories`).
     HomeCategoriesOff: String = "home_categories_off", String::new();
+    /// Categories marked as favourite: first on Home, with more videos (see `categories`).
+    HomeCategoriesFav: String = "home_categories_fav", String::new();
+    /// Categories that stay on Home even when nothing loads for them.
+    HomeCategoriesKeep: String = "home_categories_keep", String::new();
+    /// Categories never shown or suggested again, until brought back in Settings.
+    HomeCategoriesNever: String = "home_categories_never", String::new();
     ChipsBar: bool = "chips_bar", true;
     // Sidebar.
     SidebarBadges: bool = "sidebar_badges", true;

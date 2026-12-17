@@ -85,6 +85,52 @@ pub fn set_off(list: &[String], off: &mut Vec<String>, name: &str, is_off: bool)
     }
 }
 
+/// Whether `name` is in `list`, ignoring case.
+pub fn has(list: &[String], name: &str) -> bool {
+    list.iter().any(|o| o.eq_ignore_ascii_case(name))
+}
+
+/// Add `name` to a mark list (favourite, keep, never) or take it out; true when it is now in.
+pub fn toggle(marks: &mut Vec<String>, name: &str) -> bool {
+    if has(marks, name) {
+        marks.retain(|o| !o.eq_ignore_ascii_case(name));
+        false
+    } else {
+        marks.push(name.to_owned());
+        true
+    }
+}
+
+/// Mark `name` as favourite and move it to the top of `list`, or unmark it (it stays
+/// where it is). True when it is now a favourite.
+pub fn toggle_favourite(list: &mut Vec<String>, fav: &mut Vec<String>, name: &str) -> bool {
+    let now = toggle(fav, name);
+    if now && let Some(i) = list.iter().position(|o| o == name) {
+        let n = list.remove(i);
+        list.insert(0, n);
+    }
+    now
+}
+
+/// Never show `name` again: out of the list and every mark, into `never`. Returns where it
+/// was in the list, for Undo.
+pub fn never(
+    list: &mut Vec<String>,
+    marks: [&mut Vec<String>; 3],
+    never: &mut Vec<String>,
+    name: &str,
+) -> Option<usize> {
+    for m in marks {
+        m.retain(|o| !o.eq_ignore_ascii_case(name));
+    }
+    let at = list.iter().position(|o| o.eq_ignore_ascii_case(name));
+    list.retain(|o| !o.eq_ignore_ascii_case(name));
+    if !has(never, name) {
+        never.push(name.to_owned());
+    }
+    at
+}
+
 /// Take `name` out; returns where it was, for Undo.
 pub fn remove(list: &mut Vec<String>, name: &str) -> Option<usize> {
     let i = list.iter().position(|o| o == name)?;
@@ -144,6 +190,25 @@ mod tests {
         assert_eq!(l, ["B", "A", "C"]);
         move_by(&mut l, "nope", 1);
         assert_eq!(l, ["B", "A", "C"]);
+    }
+
+    #[test]
+    fn favourites_go_first_and_never_wins_over_every_mark() {
+        let mut l = parse("A,B,C");
+        let mut fav = Vec::new();
+        assert!(toggle_favourite(&mut l, &mut fav, "C"));
+        assert_eq!(l, ["C", "A", "B"]);
+        assert!(!toggle_favourite(&mut l, &mut fav, "C"));
+        assert_eq!(l, ["C", "A", "B"], "unmarking leaves the place");
+        let (mut off, mut keep, mut nv) = (vec!["B".to_owned()], vec!["B".to_owned()], Vec::new());
+        assert!(toggle_favourite(&mut l, &mut fav, "B"));
+        let at = never(&mut l, [&mut fav, &mut off, &mut keep], &mut nv, "b");
+        assert_eq!(at, Some(0));
+        assert_eq!(l, ["C", "A"]);
+        assert!(fav.is_empty() && off.is_empty() && keep.is_empty());
+        assert_eq!(nv, ["b"]);
+        assert!(has(&nv, "B"));
+        assert!(!toggle(&mut nv, "B") && nv.is_empty());
     }
 
     #[test]

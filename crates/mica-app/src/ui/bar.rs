@@ -29,7 +29,15 @@ pub(crate) const DESTS: [(&str, &str); 6] = [
     ("Settings", icons::SETTINGS),
 ];
 
-const BAR_H: f64 = 2.0 * BAR_PAD + 6.0 * ITEM_H + RULE_H;
+/// Height of the bar with `n` destinations.
+fn bar_h(n: usize) -> f64 {
+    2.0 * BAR_PAD + n as f64 * ITEM_H + RULE_H
+}
+
+/// Settings > Home can take Shorts out of the bar.
+fn dest_shown(name: &str) -> bool {
+    name != "Shorts" || state::get::<mica_core::settings::SidebarShowShorts>()
+}
 
 pub(crate) struct BarItem {
     host: Retained<FlipView>,
@@ -215,10 +223,15 @@ impl Delegate {
         let b = &v.bar;
         let hidden = self.ivars().bar_hidden.get();
         b.root.setHidden(hidden);
-        let y = ((h - BAR_H) / 2.0).max(0.0);
-        b.root.setFrame(rect(BAR_X, y, BAR_W, BAR_H));
+        let bar_h = bar_h(DESTS.iter().filter(|d| dest_shown(d.0)).count());
+        let y = ((h - bar_h) / 2.0).max(0.0);
+        b.root.setFrame(rect(BAR_X, y, BAR_W, bar_h));
         let mut iy = BAR_PAD;
         for (i, it) in b.items.iter().enumerate() {
+            it.host.setHidden(!dest_shown(DESTS[i].0));
+            if !dest_shown(DESTS[i].0) {
+                continue;
+            }
             if i == DESTS.len() - 1 {
                 b.rule
                     .setFrame(rect(BAR_PAD + 14.0, iy + 6.0, ITEM_W - 28.0, 1.0));
@@ -245,7 +258,7 @@ impl Delegate {
         let _ = w;
         // The Refresh button docks under the bar on every page that can ask again.
         b.refresh
-            .setFrame(rect(BAR_X, y + BAR_H + BACK_GAP, BAR_W, BACK_H));
+            .setFrame(rect(BAR_X, y + bar_h + BACK_GAP, BAR_W, BACK_H));
         b.refresh.setHidden(hidden || !route.can_refresh());
         b.close.setFrame(b.refresh.frame());
         b.close

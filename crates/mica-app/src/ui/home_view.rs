@@ -523,6 +523,7 @@ impl Delegate {
                 continue;
             }
             let v = flip(mtm, None, 0.0);
+            v.setIdentifier(Some(&NSString::from_str(&format!("topic:{n}"))));
             // Buttons ICON_W wide: the two pictures (about 10 pt of ink each) sit SPACE apart.
             let mut x = 0.0;
             for (sym, tip, act) in [
@@ -758,6 +759,12 @@ impl Delegate {
                 }
                 ui.feeds.push(items);
             }
+            // Hide is applied by `home::plan`, so turning it off brings the Shorts back.
+            let mode = if mode == mica_core::settings::ShortsMode::Hide {
+                mica_core::settings::ShortsMode::Show
+            } else {
+                mode
+            };
             ui.input.mix = shorts_filtered(data::interleave(ui.feeds.clone()), mode);
             ui.input.mix.clone()
         };
@@ -828,6 +835,38 @@ impl Delegate {
         }
     }
 
+    async fn fetch_shorts() -> Result<Vec<VideoItem>, YtError> {
+        data::search("#shorts").await.map(|f| {
+            f.shorts
+                .into_iter()
+                .chain(f.videos.into_iter().filter(|v| v.short))
+                .take(12)
+                .collect::<Vec<_>>()
+        })
+    }
+
+    /// The Shorts switch changed: rows lose or regain their Shorts at once; the Shorts row
+    /// is fetched if it was never loaded because Shorts were off at launch.
+    pub(crate) fn home_shorts_changed(&self) {
+        let hide = state::get::<mica_core::settings::ShortsOnHome>()
+            == mica_core::settings::ShortsMode::Hide;
+        let need = self
+            .ivars()
+            .home
+            .borrow()
+            .as_ref()
+            .is_some_and(|u| u.input.shorts.is_empty());
+        if hide || !need {
+            self.home_apply();
+            return;
+        }
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            let r = Self::fetch_shorts().await;
+            crate::on_main(move |d| d.home_shorts(generation, r));
+        });
+    }
+
     pub(crate) fn home_shorts(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {
         if generation != self.ivars().generation.get() {
             return;
@@ -860,7 +899,11 @@ impl Delegate {
         Self::size_chips(ui);
         // Home keeps its depth: with fewer categories, the ones left get a second line.
         let names: Vec<String> = ui.input.topics.iter().map(|t| t.0.clone()).collect();
-        ui.input.more = home::extra_lines(&names)
+        let lists = home::Lists::load();
+        ui.input.hide_shorts = state::get::<mica_core::settings::ShortsOnHome>()
+            == mica_core::settings::ShortsMode::Hide;
+        ui.input.keep = lists.keep;
+        ui.input.more = home::extra_lines(&names, &lists.fav)
             .into_iter()
             .filter_map(|(n, k)| {
                 let items = ui.pools.get(&n)?.slice(home::ROW_N, home::ROW_N * k);
@@ -1041,13 +1084,7 @@ impl Delegate {
                 crate::on_main(move |d| d.home_source(generation, Some(name), true, r));
             }
             if shorts_on {
-                let r = data::search("#shorts").await.map(|f| {
-                    f.shorts
-                        .into_iter()
-                        .chain(f.videos.into_iter().filter(|v| v.short))
-                        .take(12)
-                        .collect::<Vec<_>>()
-                });
+                let r = Self::fetch_shorts().await;
                 crate::on_main(move |d| d.home_shorts(generation, r));
             }
             crate::on_main(|d| d.home_check_visible());
@@ -1109,7 +1146,13 @@ impl Delegate {
                 eprintln!("mica: Home category: {}", data::err_kind(&e));
                 // The row goes quietly; refresh tries it again.
                 if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
-                    ui.input.topics.retain(|t| t.0 != name);
+                    if mica_core::categories::has(&ui.input.keep, &name) {
+                        if let Some(t) = ui.input.topics.iter_mut().find(|t| t.0 == name) {
+                            t.1.clear();
+                        }
+                    } else {
+                        ui.input.topics.retain(|t| t.0 != name);
+                    }
                 }
                 self.home_apply();
             }
@@ -1298,6 +1341,26 @@ impl Delegate {
             }
         }
         self.home_apply();
+    }
+
+    /// Always keep, favourite or never show a category (right-click menu). Never can be undone.
+    pub(crate) fn home_cat_mark(&self, name: &str, mark: home::Mark) {
+        let before = home::Lists::load();
+        let mut now = before.clone();
+        let text = now.apply(name, mark);
+        now.save();
+        self.home_categories_changed();
+        if mark == home::Mark::Never {
+            self.toast_undo(
+                &format!("{name} will not show again"),
+                Box::new(move || {
+                    before.save();
+                    crate::with_app(|d| d.home_categories_changed());
+                }),
+            );
+        } else {
+            self.toast(&text);
+        }
     }
 
     /// Remove a category the person made; Undo brings it back where it was.

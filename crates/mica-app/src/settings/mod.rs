@@ -114,6 +114,7 @@ fn shown(s: &SettingSpec) -> bool {
         "home_continue",
         "show_progress",
         "transparency",
+        "shorts_on_home",
     ];
     s.availability == Availability::Now
         && s.control != Control::Themes
@@ -391,6 +392,47 @@ pub fn show(_mtm: MainThreadMarker, pane: Option<Pane>, row: Option<&'static str
 pub(crate) fn show_section(mtm: MainThreadMarker, sec: Section) {
     PENDING_SECTION.with(|p| p.set(Some(sec)));
     show(mtm, None, None);
+}
+
+/// `settings:Privacy` test step: open Settings on a section by its name.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn test_section(mtm: MainThreadMarker, name: &str) {
+    if let Some((sec, _)) = SECTIONS.iter().find(|(_, n)| *n == name) {
+        show_section(mtm, *sec);
+    }
+}
+
+/// Right-click on a category row of Settings > Home.
+pub(crate) fn home_menu(name: &str, act: Option<crate::home::Mark>) {
+    match act {
+        None => home_card::remove_named(name),
+        Some(mark) => {
+            let mut l = crate::home::Lists::load();
+            l.apply(name, mark);
+            l.save();
+            rerender_home();
+        }
+    }
+}
+
+/// The Home section is built again after a change made outside the card, keeping its scroll.
+pub(crate) fn rerender_home() {
+    let Some(c) = CURRENT.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    if !matches!(&*c.ivars().view.borrow(), View::Section(Section::Home)) {
+        return;
+    }
+    let y = c
+        .ivars()
+        .scroll
+        .get()
+        .map(|s| s.contentView().bounds().origin.y);
+    c.render();
+    if let (Some(y), Some(s)) = (y, c.ivars().scroll.get()) {
+        s.contentView().scrollToPoint(NSPoint::new(0.0, y));
+        s.reflectScrolledClipView(&s.contentView());
+    }
 }
 
 /// A lock began or ended: the Lock in section shows the other card.

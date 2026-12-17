@@ -33,6 +33,8 @@ struct Slot {
     down: Retained<NSButton>,
     del: Retained<NSButton>,
     text: Retained<NSTextField>,
+    /// "Favourite" or "Always kept", beside the name.
+    tag: Retained<NSTextField>,
     grip: Retained<NSView>,
 }
 
@@ -55,6 +57,10 @@ pub struct Ivars {
     add: RefCell<Option<Retained<NSButton>>>,
     quick: RefCell<Vec<(String, Retained<NSButton>)>>,
     follows: RefCell<Vec<Retained<NSView>>>,
+    /// Title, line and switch for each of the two Shorts switches.
+    shorts: RefCell<Vec<Retained<NSView>>>,
+    never_head: RefCell<Option<Retained<NSTextField>>>,
+    never: RefCell<Vec<(String, Retained<NSButton>)>>,
     note: RefCell<Option<Retained<NSTextField>>>,
     undo: RefCell<Option<Retained<NSButton>>>,
     desc: RefCell<Option<Retained<NSTextField>>>,
@@ -168,7 +174,14 @@ define_class!(
         fn toggled(&self, s: Option<&NSSwitch>) {
             guard(|| {
                 let Some(s) = s else { return };
-                let Some(name) = s.identifier().map(|i| i.to_string()) else {
+                let Some(name) = self
+                    .ivars()
+                    .slots
+                    .borrow()
+                    .iter()
+                    .find(|k| std::ptr::eq(&*k.on, s))
+                    .map(|k| k.name.clone())
+                else {
                     return;
                 };
                 let list = self.names();
@@ -214,12 +227,62 @@ define_class!(
             })
         }
 
+        #[unsafe(method(shortsToggled:))]
+        fn shorts_toggled(&self, s: Option<&NSSwitch>) {
+            guard(|| {
+                if let Some(s) = s {
+                    use mica_core::settings::{ShortsMode, ShortsOnHome};
+                    let hide = s.state() == NSControlStateValueOn;
+                    state::settings().set::<ShortsOnHome>(if hide {
+                        ShortsMode::Hide
+                    } else {
+                        ShortsMode::Show
+                    });
+                }
+            })
+        }
+
+        #[unsafe(method(barShortsToggled:))]
+        fn bar_shorts_toggled(&self, s: Option<&NSSwitch>) {
+            guard(|| {
+                if let Some(s) = s {
+                    state::settings().set::<mica_core::settings::SidebarShowShorts>(
+                        s.state() != NSControlStateValueOn,
+                    );
+                }
+            })
+        }
+
+        #[unsafe(method(bringBack:))]
+        fn bring_back(&self, b: Option<&NSButton>) {
+            guard(|| {
+                if let Some(name) = b.and_then(|b| b.identifier()).map(|i| i.to_string()) {
+                    let mut l = crate::home::Lists::load();
+                    mica_core::categories::toggle(&mut l.never, &name);
+                    l.save();
+                    super::rerender_home();
+                }
+            })
+        }
+
         #[unsafe(method(undoClicked:))]
         fn undo_clicked(&self, _s: Option<&AnyObject>) {
             guard(|| self.undo())
         }
     }
 );
+
+thread_local! {
+    /// The card on screen, so a right-click menu can reach it.
+    static LIVE: RefCell<Option<Retained<Card>>> = const { RefCell::new(None) };
+}
+
+/// Remove a category through the card on screen (with its Undo line).
+pub(super) fn remove_named(name: &str) {
+    if let Some(c) = LIVE.with_borrow(Clone::clone) {
+        c.remove(name);
+    }
+}
 
 fn symbol(name: &str, tip: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(
@@ -259,6 +322,9 @@ impl Card {
             add: RefCell::default(),
             quick: RefCell::default(),
             follows: RefCell::default(),
+            shorts: RefCell::default(),
+            never_head: RefCell::default(),
+            never: RefCell::default(),
             note: RefCell::default(),
             undo: RefCell::default(),
             desc: RefCell::default(),
@@ -267,6 +333,7 @@ impl Card {
         // SAFETY: `init` on a freshly allocated object of this class.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         crate::ui::searchbar::glass_layer(&this, 22.0);
+        LIVE.with_borrow_mut(|c| *c = Some(this.clone()));
         this.fill(mtm);
         let h = this.relayout();
         (this, h)
@@ -391,6 +458,7 @@ impl Card {
         } else {
             NSControlStateValueOff
         });
+        fs.setIdentifier(Some(ns_string!("home_follows")));
         fs.setAccessibilityLabel(Some(ns_string!("Home follows what you watch")));
         super::contrast_switch(&fs);
         // SAFETY: the card owns the switch and outlives it.
@@ -406,7 +474,73 @@ impl Card {
             Retained::into_super(Retained::into_super(fd)),
             Retained::into_super(Retained::into_super(fs)),
         ];
+        let mut shorts = Vec::new();
+        for (title, line, key, on, act) in [
+            (
+                "Hide Shorts on Home",
+                "Takes Shorts out of every row on Home, including suggestions and categories. Turn it off to bring them back.",
+                "shorts_on_home",
+                state::get::<mica_core::settings::ShortsOnHome>()
+                    == mica_core::settings::ShortsMode::Hide,
+                sel!(shortsToggled:),
+            ),
+            (
+                "Hide Shorts in the side bar",
+                "Takes Shorts out of the bar on the left. Turn it off to bring it back.",
+                "sidebar_show_shorts",
+                !state::get::<mica_core::settings::SidebarShowShorts>(),
+                sel!(barShortsToggled:),
+            ),
+        ] {
+            let t = label(mtm, title, 15.0, true, p.ink);
+            let d = wrapping(mtm, line, 12.0, false, p.mute, 0);
+            let sw = NSSwitch::new(mtm);
+            sw.setState(if on {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            });
+            sw.setIdentifier(Some(&NSString::from_str(key)));
+            sw.setAccessibilityLabel(Some(&NSString::from_str(title)));
+            super::contrast_switch(&sw);
+            // SAFETY: the card owns the switch and outlives it.
+            unsafe {
+                sw.setTarget(Some(me));
+                sw.setAction(Some(act));
+            }
+            for v in [t.as_ref() as &NSView, &d, sw.as_ref()] {
+                self.addSubview(v);
+            }
+            shorts.push(Retained::into_super(Retained::into_super(t)));
+            shorts.push(Retained::into_super(Retained::into_super(d)));
+            shorts.push(Retained::into_super(Retained::into_super(sw)));
+        }
+        *self.ivars().shorts.borrow_mut() = shorts;
         let list = categories::parse(&state::get::<HomeCategories>());
+        let never = categories::parse(&state::get::<mica_core::settings::HomeCategoriesNever>());
+        if !never.is_empty() {
+            let h = label(mtm, "Never shown on Home", 15.0, true, p.ink);
+            self.addSubview(&h);
+            *self.ivars().never_head.borrow_mut() = Some(h);
+            for n in &never {
+                let b = crate::ui::pill_button(mtm, n, Some(me), sel!(bringBack:), false);
+                b.setAttributedTitle(&attributed(
+                    &format!("{n}  ·  Bring back"),
+                    14.0,
+                    false,
+                    p.ink,
+                ));
+                b.setIdentifier(Some(&NSString::from_str(n)));
+                b.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                    "Bring {n} back to Home"
+                ))));
+                if let Some(l) = b.layer() {
+                    l.setCornerRadius(PILL_H / 2.0);
+                }
+                self.addSubview(&b);
+                self.ivars().never.borrow_mut().push((n.clone(), b));
+            }
+        }
         *self.ivars().off.borrow_mut() = categories::parse(&state::get::<HomeCategoriesOff>());
         for n in &list {
             self.push_slot(mtm, n, list.len());
@@ -422,11 +556,13 @@ impl Card {
             unsafe { msg_send![super(v), init] }
         };
         view.setWantsLayer(true);
+        view.setIdentifier(Some(&NSString::from_str(&format!("topic:{name}"))));
         let grip = NSImageView::new(mtm);
         grip.setImage(symbol("line.3.horizontal", "Drag to reorder").as_deref());
         grip.setContentTintColor(Some(&color_a(p.ink, 0.55)));
         grip.setAccessibilityElement(false);
         let text = label(mtm, name, 15.0, true, p.ink);
+        let tag = label(mtm, "", 12.0, false, p.mute);
         let on = NSSwitch::new(mtm);
         let is_off = self
             .ivars()
@@ -439,7 +575,7 @@ impl Card {
         } else {
             NSControlStateValueOn
         });
-        on.setIdentifier(Some(&NSString::from_str(name)));
+        on.setIdentifier(Some(ns_string!("home_categories_off")));
         on.setAccessibilityLabel(Some(&NSString::from_str(&format!("Show {name} on Home"))));
         super::contrast_switch(&on);
         // SAFETY: the card owns the row and outlives it.
@@ -474,6 +610,7 @@ impl Card {
         for v in [
             grip.as_ref() as &NSView,
             &text,
+            &tag,
             &up,
             &down,
             &del,
@@ -490,6 +627,7 @@ impl Card {
             down,
             del,
             text,
+            tag,
             grip: Retained::into_super(Retained::into_super(grip)),
         });
     }
@@ -526,9 +664,11 @@ impl Card {
         y += FIELD_H + 14.0;
         // Quick picks that are not on Home yet, wrapping at the card's width.
         let have = self.names();
+        let never = categories::parse(&state::get::<mica_core::settings::HomeCategoriesNever>());
         let (mut x, mut any) = (PADX, false);
         for (name, b) in iv.quick.borrow().iter() {
-            let taken = have.iter().any(|h| h.eq_ignore_ascii_case(name));
+            let taken =
+                have.iter().any(|h| h.eq_ignore_ascii_case(name)) || categories::has(&never, name);
             b.setHidden(taken);
             if taken {
                 continue;
@@ -564,6 +704,32 @@ impl Card {
             sw.setFrame(rect(PADX + inner - 38.0, y + 4.0, 38.0, 22.0));
             y += 24.0 + dh + 14.0;
         }
+        for g in iv.shorts.borrow().chunks(3) {
+            let [t, d, sw] = g else { continue };
+            let tw = inner - 70.0;
+            t.setFrame(rect(PADX, y, tw, 20.0));
+            let dh = d
+                .downcast_ref::<NSTextField>()
+                .map_or(16.0, |d| crate::ui::text_height(d, tw).ceil());
+            d.setFrame(rect(PADX, y + 24.0, tw, dh));
+            sw.setFrame(rect(PADX + inner - 38.0, y + 4.0, 38.0, 22.0));
+            y += 24.0 + dh + 14.0;
+        }
+        if let Some(h) = iv.never_head.borrow().as_ref() {
+            h.setFrame(rect(PADX, y, inner, 20.0));
+            y += 28.0;
+            let mut x = PADX;
+            for (_, b) in iv.never.borrow().iter() {
+                let bw = b.attributedTitle().size().width.ceil() + 32.0;
+                if x + bw > PADX + inner && x > PADX {
+                    x = PADX;
+                    y += PILL_H + 8.0;
+                }
+                b.setFrame(rect(x, y, bw, PILL_H));
+                x += bw + 8.0;
+            }
+            y += PILL_H + 14.0;
+        }
         if let (Some(n), Some(u)) = (iv.note.borrow().as_ref(), iv.undo.borrow().as_ref()) {
             let uw = 70.0;
             n.setFrame(rect(PADX, y + 10.0, inner - uw - 10.0, 20.0));
@@ -580,10 +746,26 @@ impl Card {
         s.view.setFrame(rect(8.0, self.slot_y(i), w - 16.0, ROW_H));
         let rw = w - 16.0;
         s.grip.setFrame(rect(12.0, 17.0, 20.0, 20.0));
-        s.text.setFrame(rect(48.0, 17.0, rw - 48.0 - 190.0, 20.0));
-        s.up.setFrame(rect(rw - 190.0, 11.0, 32.0, 32.0));
-        s.down.setFrame(rect(rw - 158.0, 11.0, 32.0, 32.0));
-        s.del.setFrame(rect(rw - 126.0, 11.0, 32.0, 32.0));
+        let nw = attributed(&s.name, 15.0, true, pal().ink)
+            .size()
+            .width
+            .ceil();
+        s.text
+            .setFrame(rect(48.0, 17.0, (rw - 48.0 - 169.0).min(nw + 4.0), 20.0));
+        let l = crate::home::Lists::load();
+        let tag = if categories::has(&l.fav, &s.name) {
+            "Favourite"
+        } else if categories::has(&l.keep, &s.name) {
+            "Always kept"
+        } else {
+            ""
+        };
+        s.tag.setStringValue(&NSString::from_str(tag));
+        s.tag.setFrame(rect(48.0 + nw + 14.0, 19.0, 120.0, 16.0));
+        // The three 10 pt pictures and the switch are 22 pt apart.
+        s.up.setFrame(rect(rw - 169.0, 11.0, 32.0, 32.0));
+        s.down.setFrame(rect(rw - 137.0, 11.0, 32.0, 32.0));
+        s.del.setFrame(rect(rw - 105.0, 11.0, 32.0, 32.0));
         s.on.setFrame(rect(rw - 62.0, 16.0, 38.0, 22.0));
     }
 

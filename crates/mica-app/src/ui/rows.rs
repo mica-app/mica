@@ -618,6 +618,7 @@ impl Rows {
         head.setAttributedTitle(&attributed(&sec.title, 20.0, true, pal().ink));
         head.setTag(i as NSInteger);
         head.setAlignment(NSTextAlignment::Left);
+        head.setIdentifier(Some(&NSString::from_str(&sec.id)));
         head.setAccessibilityLabel(Some(&NSString::from_str(&sec.title)));
         let mk = |glyph: &str, tag: usize, name: &str| {
             let b = text_button(mtm, glyph, Some(target), sel!(scrollRow:));

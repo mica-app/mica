@@ -190,6 +190,8 @@ pub(crate) fn install() {
 enum Hit {
     Video(VideoItem),
     Playlist(String),
+    /// A category of Home: its row heading, or its row in Settings > Home.
+    Category(String),
 }
 
 /// Where a video was found, which decides the removal line.
@@ -224,6 +226,10 @@ impl Delegate {
             }
             if let Some(id) = v.identifier() {
                 let id = id.to_string();
+                if let Some(name) = id.strip_prefix("topic:") {
+                    let name = name.strip_suffix("#2").unwrap_or(name);
+                    return Some(Hit::Category(name.to_owned()));
+                }
                 let id = id.rsplit('\t').next().unwrap_or("").to_owned();
                 let found = SEEN
                     .with_borrow(|s| s.get(&id).cloned())
@@ -379,6 +385,72 @@ impl Delegate {
         ]
     }
 
+    /// Keep, favourite, never show, remove: on Home's row heading or in Settings > Home.
+    fn category_menu(&self, name: &str) -> Vec<Entry> {
+        let lists = crate::home::Lists::load();
+        let mark = |title: &str, on: bool, m: crate::home::Mark| {
+            let name = name.to_owned();
+            Entry::item(title.into(), on, move || {
+                let name = name.clone();
+                crate::with_app(move |d| d.category_mark(&name, m))
+            })
+        };
+        let remove = {
+            let name = name.to_owned();
+            Entry::item("Remove category".into(), false, move || {
+                let name = name.clone();
+                crate::with_app(move |d| d.category_remove(&name))
+            })
+        };
+        vec![
+            mark(
+                "Always keep on Home",
+                mica_core::categories::has(&lists.keep, name),
+                crate::home::Mark::Keep,
+            ),
+            mark(
+                "Mark as favourite",
+                mica_core::categories::has(&lists.fav, name),
+                crate::home::Mark::Favourite,
+            ),
+            mark("Never show", false, crate::home::Mark::Never),
+            Entry::Sep,
+            remove,
+        ]
+    }
+
+    /// The same action for the menu and the `mark` test step.
+    pub(crate) fn category_mark(&self, name: &str, m: crate::home::Mark) {
+        if *self.ivars().route.borrow() == Route::Settings {
+            crate::settings::home_menu(name, Some(m));
+        } else {
+            self.home_cat_mark(name, m);
+        }
+    }
+
+    pub(crate) fn category_remove(&self, name: &str) {
+        if *self.ivars().route.borrow() == Route::Settings {
+            crate::settings::home_menu(name, None);
+        } else {
+            self.home_cat_remove(name);
+        }
+    }
+
+    /// `mark:Music:keep|fav|never|remove` test step: what choosing a menu line does.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn test_mark(&self, spec: &str) {
+        let p: Vec<&str> = spec.split(':').collect();
+        let [_, name, what] = p[..] else { return };
+        match what {
+            "keep" => self.category_mark(name, crate::home::Mark::Keep),
+            "fav" => self.category_mark(name, crate::home::Mark::Favourite),
+            "never" => self.category_mark(name, crate::home::Mark::Never),
+            "remove" => self.category_remove(name),
+            _ => {}
+        }
+        eprintln!("mark: {name} {what} -> {:?}", crate::home::Lists::load());
+    }
+
     /// Show the menu for what is under the pointer; false when there is nothing there.
     pub(crate) fn context_menu(&self, ev: &NSEvent) -> bool {
         let Some(hit) = self.hit_at(ev) else {
@@ -389,6 +461,7 @@ impl Delegate {
                 let ctx = self.ctx();
                 self.video_entries(&v, &ctx)
             }
+            Hit::Category(name) => self.category_menu(&name),
             Hit::Playlist(id) if id != WATCH_LATER => self.playlist_menu(&id),
             Hit::Playlist(id) => vec![Entry::item("Open".into(), false, move || {
                 let id = id.clone();
