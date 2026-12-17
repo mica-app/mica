@@ -1,6 +1,8 @@
 //! Subscription importers: pure functions from untrusted file bytes to an [`ImportPlan`].
 //! Apply a plan with `Store::subscribe_all(&plan.channels, plan.source)`.
 
+use std::io::Read;
+
 use crate::{ChannelRow, Result, StoreError};
 use std::collections::HashSet;
 
@@ -344,13 +346,20 @@ pub fn opml(bytes: &[u8]) -> Result<ImportPlan> {
 /// the plan's counts, then write with `Store::subscribe_all(&plan.channels, plan.source)`.
 pub fn import_subscriptions(path: &std::path::Path) -> Result<ImportPlan> {
     let io = |e: std::io::Error| StoreError::Import(format!("the file could not be read ({e})"));
-    let len = std::fs::metadata(path).map_err(io)?.len();
-    if len > MAX_FILE_BYTES as u64 {
+    let meta = std::fs::metadata(path).map_err(io)?;
+    if !meta.is_file() {
+        return Err(StoreError::Import("that is not a file".into()));
+    }
+    // The size is judged by what is read: a file can grow or lie about its length.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(io)?;
+    if bytes.len() > MAX_FILE_BYTES {
         return Err(StoreError::Import(
             "the file is too large for a subscription list".into(),
         ));
     }
-    let bytes = std::fs::read(path).map_err(io)?;
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
     if head.contains("<opml") || head.trim_start().starts_with("<?xml") {
         opml(&bytes)
@@ -369,6 +378,16 @@ mod tests {
             .join("../../fixtures/import")
             .join(name);
         std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    #[test]
+    fn an_endless_file_behind_a_link_is_refused() {
+        let link = std::env::temp_dir().join(format!("mica-endless-{}.csv", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/dev/zero", &link).unwrap();
+        let r = import_subscriptions(&link);
+        std::fs::remove_file(&link).unwrap();
+        assert!(matches!(r, Err(StoreError::Import(_))));
     }
 
     fn ids(p: &ImportPlan) -> Vec<&str> {
