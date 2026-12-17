@@ -50,6 +50,29 @@ fn is_full_screen() -> bool {
     FULL_FROM.with_borrow(Option::is_some)
 }
 
+/// `hit` is one of the controls (or inside one) while full screen has hidden them.
+fn faded_control(host: &NSView, hit: &NSView) -> bool {
+    SESSION.with(|c| {
+        let Ok(s) = c.try_borrow() else { return false };
+        let Some(s) = s.as_ref() else { return false };
+        let Some(c) = s.controls.as_ref().filter(|_| s.fs && !s.shown) else {
+            return false;
+        };
+        let mut v = Some(objc2::Message::retain(hit));
+        while let Some(x) = v {
+            if std::ptr::eq(&*x, host) {
+                return false;
+            }
+            if c.views().iter().any(|k| std::ptr::eq(*k, &*x)) {
+                return true;
+            }
+            // SAFETY: property read on the main thread.
+            v = unsafe { x.superview() };
+        }
+        false
+    })
+}
+
 fn strip_height(_host: &NSView) -> f64 {
     if is_full_screen() {
         0.0
@@ -94,6 +117,20 @@ define_class!(
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _e: Option<&NSEvent>) -> bool {
             std::env::var_os("MICA_TEST_WINDOW").is_some()
+        }
+
+        /// Controls that have faded out in full screen give their clicks to the picture.
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, p: NSPoint) -> *mut NSView {
+            // SAFETY: calling the superclass implementation.
+            let hit: *mut NSView = unsafe { msg_send![super(self), hitTest: p] };
+            // SAFETY: AppKit gives a live view or nil.
+            match unsafe { hit.as_ref() } {
+                Some(v) if !std::ptr::eq(v, &**self) && faded_control(self, v) => {
+                    (&**self as *const NSView).cast_mut()
+                }
+                _ => hit,
+            }
         }
 
         /// A click on the picture plays or pauses; the second click of a double click undoes
@@ -1614,6 +1651,16 @@ fn toggle_full_screen() {
     relayout();
 }
 
+/// Anything that needs the whole window (the Cmd-K bar, dialogs) takes the video out of
+/// full screen first.
+pub(crate) fn leave_full_screen() {
+    if is_full_screen()
+        && let Some(host) = with(|s| s.host.clone())
+    {
+        leave_full(&host, true);
+    }
+}
+
 /// A hidden test window never takes the screen.
 fn switch_window(win: &NSWindow) {
     if std::env::var_os("MICA_TEST_WINDOW").is_none() {
@@ -2051,11 +2098,16 @@ pub(crate) fn relayout() {
         s.pic.setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
         objc2_quartz_core::CATransaction::commit();
         if let Some(p) = &s.player {
-            if s.height == Height::Auto && state::get::<SmartQuality>() && !full {
-                let backing = s.host.window().map_or(2.0, |w| w.backingScaleFactor());
-                p.fit_lines(((pic.size.height * backing).ceil() as u32).clamp(360, 1080));
-            } else if full && s.height == Height::Auto {
-                p.fit_lines(1080);
+            if s.height == Height::Auto {
+                // Full screen and Smart quality off ask for the most; the limit of the
+                // picture applies again as soon as it is neither.
+                let lines = if full || !state::get::<SmartQuality>() {
+                    1080
+                } else {
+                    let backing = s.host.window().map_or(2.0, |w| w.backingScaleFactor());
+                    ((pic.size.height * backing).ceil() as u32).clamp(360, 1080)
+                };
+                p.fit_lines(lines);
             }
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
@@ -2091,7 +2143,13 @@ pub(crate) fn relayout() {
             let y = h - if mini { SEEK_LINE } else { STRIP_H };
             // Docked at the top of the right column the strip keeps only play, next,
             // time and the timeline.
-            let compact = w < 600.0;
+            let time_x = if s.next.is_none() { 46.0 } else { 84.0 };
+            let time_w = if s.live { 172.0 } else { 110.0 };
+            // The time must end before the speed button begins: the volume slider goes
+            // first, then everything but the basics.
+            let speed_x = w - 348.0 - if full { 0.0 } else { 40.0 };
+            let slim = time_x + 130.0 + time_w + 8.0 > speed_x;
+            let compact = w < 600.0 || time_x + 40.0 + time_w + 8.0 > speed_x;
             for v in [&c.play as &NSView, &c.time, &c.chapter] {
                 v.setHidden(mini);
             }
@@ -2132,11 +2190,12 @@ pub(crate) fn relayout() {
             c.play.setFrame(rect(8.0, row, 36.0, 36.0));
             c.next.setFrame(rect(46.0, row, 36.0, 36.0));
             // Without a Next button the time moves left to close the gap.
-            let mut x = if s.next.is_none() { 46.0 } else { 84.0 };
+            let mut x = time_x;
             if !compact {
                 c.mute.setFrame(rect(x, row, 36.0, 36.0));
                 c.volume.setFrame(rect(x + 38.0, row + 8.0, 84.0, 20.0));
-                x += 130.0;
+                c.volume.setHidden(slim || mini);
+                x += if slim { 40.0 } else { 130.0 };
             }
             let tw = if s.live { 172.0 } else { 110.0 };
             c.time.setFrame(rect(x, row + 9.0, tw, 18.0));

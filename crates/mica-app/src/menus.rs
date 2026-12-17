@@ -90,7 +90,8 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
             }
         }
         "view.full_screen" => {
-            if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {
+            // Mica's own window, even with the Cmd-K bar or a dialog in front.
+            if let Some(w) = crate::with_app_ref(|d| d.views().root.window()).flatten() {
                 w.toggleFullScreen(none);
             }
         }

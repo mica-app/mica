@@ -498,6 +498,8 @@ fn with_palette(f: impl FnOnce(&Palette)) {
 
 /// ⌘K: open the bar; inside the bar it opens and closes the actions list.
 pub fn toggle(mtm: MainThreadMarker) {
+    // A video in full screen is left first, so the bar never opens out of sight.
+    crate::playback::leave_full_screen();
     let p = CURRENT.with(|c| {
         c.borrow_mut()
             .get_or_insert_with(|| Palette::new(mtm))
