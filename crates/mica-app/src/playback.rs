@@ -2135,6 +2135,7 @@ pub(crate) fn relayout() {
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
             p.layer().setFrame(pic);
+            crate::cinema::fit(p.layer(), pic, p.shape());
             p.layer()
                 .setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
             p.layer().setMasksToBounds(true);

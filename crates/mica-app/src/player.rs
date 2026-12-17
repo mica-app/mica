@@ -269,6 +269,10 @@ impl Player {
         }
     }
 
+    pub fn item(&self) -> &Retained<AVPlayerItem> {
+        &self.item
+    }
+
     pub fn layer(&self) -> &AVPlayerLayer {
         &self.layer
     }
