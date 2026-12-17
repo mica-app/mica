@@ -6,6 +6,9 @@
 //! Nothing here exists until `Soundtrack::start`; dropping it stops the thread and frees
 //! the queue, the renderer and the timer.
 
+// objc2-core-media 0.3 marks its plain C functions deprecated for the same calls as methods.
+#![allow(deprecated)]
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -36,8 +39,9 @@ use objc2_core_media::{
 use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string};
 
 const RATE: u32 = 48_000;
-/// Seconds of sound kept ready ahead of the picture.
-const AHEAD: f64 = 6.0;
+/// A new segment is fetched when less than this is queued: with segments of 4 to 7 s,
+/// about 6 s are ready on average.
+const AHEAD: f64 = 2.5;
 /// Frames per sample buffer given to the renderer.
 const CHUNK: usize = 4096;
 /// A larger gap than this between the clocks is corrected (seconds).
@@ -211,7 +215,7 @@ fn work(shared: &Shared, job: &Job) -> Result<(), String> {
                     Resampler::new(seg.rate, RATE, 2, off)
                 });
             }
-            let mut pcm = Vec::new();
+            let mut pcm = Vec::with_capacity(seg.frames.len() * 1024 * usize::from(seg.channels));
             dec.as_mut()
                 .ok_or("no decoder")?
                 .decode(&bytes, &seg, &mut pcm)
@@ -722,12 +726,6 @@ impl Soundtrack {
             m.goal = 0.0;
         }
     }
-
-    /// Ours is audible (mix > 0) or on its way.
-    pub fn engaged(&self) -> bool {
-        let m = self.inner.borrow();
-        !m.done && (m.mix > 0.0 || m.goal > 0.0)
-    }
 }
 
 impl Drop for Soundtrack {
@@ -843,7 +841,7 @@ impl Main {
             unsafe { self.renderer.flush() };
         }
         self.feed();
-        if self.ticks % 50 == 0 && !self.fixed {
+        if self.ticks.is_multiple_of(50) && !self.fixed {
             let now = output_now();
             let changed = {
                 let mut q = self.shared.lock();
@@ -890,7 +888,7 @@ impl Main {
             self.goal = 0.0;
         }
         self.ticks += 1;
-        if self.log && self.ticks % 25 == 0 {
+        if self.log && self.ticks.is_multiple_of(25) {
             let q = self.shared.lock();
             eprintln!(
                 "mica: soundtrack item={item_now:.3} sync={:.3} diff_ms={:.1} rate={rate:.2} ahead={:.1}s queued={:.1}s resyncs={} worst_ms={:.1} loop_gap_ms={:.1}",
@@ -908,6 +906,10 @@ impl Main {
 
     fn fade_step(&mut self) {
         if (self.mix - self.goal).abs() > f32::EPSILON {
+            #[cfg(feature = "test-hooks")]
+            if self.mix == 0.0 || self.mix == 1.0 {
+                eprintln!("mica: soundtrack crossfade starts, goal {}", self.goal);
+            }
             let step = (0.020 / FADE) as f32;
             self.mix = if self.goal > self.mix {
                 (self.mix + step).min(self.goal)
@@ -915,6 +917,10 @@ impl Main {
                 (self.mix - step).max(self.goal)
             };
             self.apply_volumes();
+            #[cfg(feature = "test-hooks")]
+            if self.mix == self.goal {
+                eprintln!("mica: soundtrack crossfade done, mix {}", self.mix);
+            }
         }
     }
 
@@ -949,7 +955,6 @@ impl Main {
         let bytes = c.pcm.len() * 4;
         let mut bb: *mut CMBlockBuffer = null_mut();
         // SAFETY: a block of our own allocation, copied in below; out pointer on the stack.
-        #[allow(deprecated)]
         let bb = unsafe {
             let st = CMBlockBufferCreateWithMemoryBlock(
                 None,
@@ -966,7 +971,6 @@ impl Main {
             CFRetained::from_raw(bb)
         };
         // SAFETY: copies `bytes` bytes from the chunk into the block's own memory.
-        #[allow(deprecated)]
         let st = unsafe {
             objc2_core_media::CMBlockBufferReplaceDataBytes(
                 NonNull::new(c.pcm.as_ptr() as *mut c_void)?,
@@ -980,7 +984,6 @@ impl Main {
         }
         let mut sb: *mut CMSampleBuffer = null_mut();
         // SAFETY: valid block and format; out pointer on the stack.
-        #[allow(deprecated)]
         let sb = unsafe {
             let st = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
                 None,
@@ -988,7 +991,7 @@ impl Main {
                 &self.format,
                 (c.pcm.len() / 2) as isize,
                 // SAFETY: plain value construction.
-                unsafe { CMTime::new(c.pts, RATE as i32) },
+                CMTime::new(c.pts, RATE as i32),
                 std::ptr::null::<AudioStreamPacketDescription>(),
                 NonNull::from(&mut sb),
             );
