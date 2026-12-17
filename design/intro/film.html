@@ -55,7 +55,6 @@ button:focus-visible{outline:2px solid #fff;outline-offset:5px}
 #say i{display:inline-block;font-style:normal;will-change:transform}
 #num{position:fixed;left:0;right:0;top:50%;text-align:center;font-weight:600;font-size:clamp(110px,27vw,400px);line-height:.8;letter-spacing:-.07em;margin-top:-.52em;opacity:0;pointer-events:none;font-variant-numeric:tabular-nums}
 #num small{font-size:.26em;letter-spacing:-.04em;margin-left:.14em}
-@media(max-width:1100px){#kit{gap:14px;padding:0 12px}.dots{gap:6px}.dots button{width:28px;height:28px}.ex{font-size:13px;gap:7px}#subs{font-size:13px;height:36px;padding:0 14px}#start{height:46px;padding:0 26px;font-size:16px}}
 #stage{cursor:grab}#stage:active{cursor:grabbing}
 </style></head><body>
 <canvas id="world"></canvas><div id="view">
@@ -197,7 +196,7 @@ const warm=document.createElement('div');warm.style.cssText='position:fixed;inse
 async function begin(){if(!had.mute&&!reduced){try{AC=new (window.AudioContext||webkitAudioContext)();out_=AC.createGain();out_.connect(AC.destination);await Promise.race([AC.resume(),new Promise(r=>setTimeout(r,700))]);loud=await heard&&AC.state=='running'}catch{loud=false}}
   $('#snd').style.display=loud?'':'none';restart();if(reduced)choose()}
 /* straight to the last scene, where the look is chosen */
-function choose(){hush(.6);t0=performance.now()-END*1e3;at(END-.001);at(END);ready()}
+function choose(){hush(.6);t0=performance.now()-END*1e3;at(END);ready()}
 $('#snd').onclick=()=>{quiet=!quiet;out_.gain.linearRampToValueAtTime(quiet?0:1,AC.currentTime+.15);$('#snd').textContent=quiet?'Sound on':'Sound off'};
 let left=0;document.addEventListener('visibilitychange',()=>{if(document.hidden){left=performance.now();AC?.suspend()}else if(left){t0+=performance.now()-left;left=0;AC?.resume()}});
 $('#subs').onclick=()=>{$('#note').textContent='Choose subscriptions.csv from Google Takeout, or an OPML file.';post({type:'pickFile'})};

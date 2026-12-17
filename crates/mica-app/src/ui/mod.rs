@@ -1440,6 +1440,9 @@ impl Delegate {
                         // `intro:<script>` runs in the first-run film's page.
                         a if a.starts_with("intro:") => crate::intro::run_script(&a[6..]),
                         "replay" => crate::startup::replay_intro(d.mtm()),
+                        other if other.starts_with("profile-") => {
+                            crate::settings::profiles_card::test_step(d, other)
+                        }
                         // `click:600:300`, `rclick:600:300`: real mouse events, from the top left.
                         other if other.contains("click:") => d.test_click(other),
                         other => {
@@ -1519,8 +1522,6 @@ impl Delegate {
             v.scrollWheel(&e);
         }
         let name = hit.map(|v| v.class().name());
-        // The scroll monitor does not see this event: ask for the next rows as it would.
-        crate::on_main(|d| d.home_check_visible());
         eprintln!("wheel: over {name:?} page {before:?} -> {:?}", offset());
     }
 

@@ -36,6 +36,7 @@ mod player;
 mod playicons;
 mod playlists;
 mod preview;
+mod profiles;
 mod richtext;
 mod settings;
 mod shorts;
@@ -258,6 +259,7 @@ fn main() {
         fatal("not started on the main thread")
     };
     quiet_panics();
+    profiles::wait_for_parent();
     let app = autoreleasepool(|_| {
         fonts::register();
         let app = NSApplication::sharedApplication(mtm);

@@ -39,7 +39,18 @@ pub(crate) struct BarItem {
     badge: Retained<NSTextField>,
 }
 
+/// The profile button below Settings: the person's initial in a circle and the name.
+pub(crate) struct ProfileItem {
+    host: Retained<FlipView>,
+    icon: Retained<FlipView>,
+    label: Retained<NSTextField>,
+    hit: Retained<NSButton>,
+    /// Which profile the circle and name show now.
+    shown: RefCell<Option<crate::profiles::Profile>>,
+}
+
 pub(crate) struct NavBar {
+    pub(crate) profile: ProfileItem,
     pub(crate) root: Retained<FlipView>,
     items: Vec<BarItem>,
     rule: Retained<FlipView>,
@@ -105,6 +116,28 @@ pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar
         l.setOpacity(0.15);
     }
     root.addSubview(&rule);
+    let profile = {
+        let host = flip(mtm, None, 19.0);
+        let icon = flip(mtm, None, 0.0);
+        let label = label(mtm, "", 10.5, false, pal().mute);
+        label.setAlignment(NSTextAlignment::Center);
+        let switcher = crate::settings::profiles_card::target(mtm);
+        let hit = text_button(mtm, "", Some(&switcher), sel!(profileMenu:));
+        hit.setTransparent(true);
+        hit.setToolTip(Some(ns_string!("Switch profile")));
+        for v in [&*icon as &NSView, &label, &hit] {
+            host.addSubview(v);
+        }
+        host.setHidden(true);
+        root.addSubview(&host);
+        ProfileItem {
+            host,
+            icon,
+            label,
+            hit,
+            shown: RefCell::new(None),
+        }
+    };
 
     let back = text_button(mtm, "", target, sel!(goBack:));
     style_glass(&back, BACK_H / 2.0);
@@ -145,6 +178,7 @@ pub(super) fn build(mtm: MainThreadMarker, target: Option<&AnyObject>) -> NavBar
     close.setToolTip(Some(ns_string!("Close the video and go Home")));
     close.setHidden(true);
     NavBar {
+        profile,
         root,
         items,
         rule,
@@ -215,8 +249,10 @@ impl Delegate {
         let b = &v.bar;
         let hidden = self.ivars().bar_hidden.get();
         b.root.setHidden(hidden);
-        let y = ((h - BAR_H) / 2.0).max(0.0);
-        b.root.setFrame(rect(BAR_X, y, BAR_W, BAR_H));
+        let who = crate::settings::profiles_card::bar_profile();
+        let bar_h = BAR_H + if who.is_some() { ITEM_H } else { 0.0 };
+        let y = ((h - bar_h) / 2.0).max(0.0);
+        b.root.setFrame(rect(BAR_X, y, BAR_W, bar_h));
         let mut iy = BAR_PAD;
         for (i, it) in b.items.iter().enumerate() {
             if i == DESTS.len() - 1 {
@@ -233,6 +269,14 @@ impl Delegate {
                 .setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0, 18.0, 18.0));
             iy += ITEM_H;
         }
+        let pi = &b.profile;
+        pi.host.setHidden(who.is_none());
+        pi.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ITEM_H));
+        pi.icon
+            .setFrame(rect((ITEM_W - 26.0) / 2.0, 10.0, 26.0, 26.0));
+        pi.label.setFrame(rect(0.0, 40.0, ITEM_W, 16.0));
+        pi.hit.setFrame(rect(0.0, 0.0, ITEM_W, ITEM_H));
+        self.paint_profile(who);
         let route = self.ivars().route.borrow().clone();
         b.back.setHidden(!route.wants_back());
         // Above the bar when there is room, else beside its top.
@@ -245,11 +289,46 @@ impl Delegate {
         let _ = w;
         // The Refresh button docks under the bar on every page that can ask again.
         b.refresh
-            .setFrame(rect(BAR_X, y + BAR_H + BACK_GAP, BAR_W, BACK_H));
+            .setFrame(rect(BAR_X, y + bar_h + BACK_GAP, BAR_W, BACK_H));
         b.refresh.setHidden(hidden || !route.can_refresh());
         b.close.setFrame(b.refresh.frame());
         b.close
             .setHidden(hidden || !matches!(route, Route::Watch(_)));
+    }
+
+    /// The circle and name of the profile in use, redrawn only when they changed.
+    fn paint_profile(&self, who: Option<crate::profiles::Profile>) {
+        let pi = &self.views().bar.profile;
+        if *pi.shown.borrow() == who {
+            return;
+        }
+        let Some(p) = who else { return };
+        for old in pi.icon.subviews().iter() {
+            old.removeFromSuperview();
+        }
+        pi.icon.addSubview(&crate::settings::profiles_card::avatar(
+            self.mtm(),
+            &p,
+            26.0,
+        ));
+        pi.label.setStringValue(&NSString::from_str(&p.name));
+        pi.label.setTextColor(Some(&color(pal().mute)));
+        let said = format!("Profile: {}. Switch profile", p.name);
+        pi.hit
+            .setAccessibilityLabel(Some(&NSString::from_str(&said)));
+        *pi.shown.borrow_mut() = Some(p);
+    }
+
+    /// The list of profiles changed: show the right button and lay the bar out again.
+    pub(crate) fn refresh_profile_item(&self) {
+        *self.views().bar.profile.shown.borrow_mut() = None;
+        self.relayout();
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn profile_button(&self) -> Option<Retained<NSButton>> {
+        let b = &self.views().bar.profile;
+        (!b.host.isHidden()).then(|| b.hit.clone())
     }
 
     /// Selected item white with black text, the rest quiet; the count on Subscriptions.
@@ -303,6 +382,8 @@ impl Delegate {
             it.hit
                 .setAccessibilityLabel(Some(&NSString::from_str(&said)));
         }
+        *v.bar.profile.shown.borrow_mut() = None;
+        self.paint_profile(crate::settings::profiles_card::bar_profile());
         // Back's fill and edge follow the palette too.
         if let Some(l) = v.bar.back.layer() {
             l.setBackgroundColor(Some(&glass().CGColor()));

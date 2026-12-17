@@ -22,6 +22,7 @@ use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
 mod home_card;
 mod lock_card;
 mod look_card;
+pub(crate) mod profiles_card;
 
 const ROW_H: f64 = 64.0;
 const PAD: f64 = crate::theme::PAD;
@@ -37,6 +38,7 @@ pub(crate) enum Section {
     Home,
     Look,
     Lock,
+    Profiles,
     Playback,
     Downloads,
     Privacy,
@@ -44,10 +46,11 @@ pub(crate) enum Section {
     More,
 }
 
-const SECTIONS: [(Section, &str); 8] = [
+const SECTIONS: [(Section, &str); 9] = [
     (Section::Home, "Home"),
     (Section::Look, "Look"),
     (Section::Lock, "Lock in"),
+    (Section::Profiles, "Profiles"),
     (Section::Playback, "Playback"),
     (Section::Downloads, "Downloads"),
     (Section::Privacy, "Privacy"),
@@ -59,7 +62,7 @@ impl Section {
     /// The panes whose rows the section shows, in order.
     fn panes(self) -> &'static [Pane] {
         match self {
-            Section::Home | Section::Lock => &[],
+            Section::Home | Section::Lock | Section::Profiles => &[],
             Section::Look => &[Pane::Appearance],
             Section::Playback => &[Pane::Playback],
             Section::Downloads => &[Pane::Downloads],
@@ -73,7 +76,7 @@ impl Section {
     fn has_rows(self) -> bool {
         matches!(
             self,
-            Section::Home | Section::Look | Section::Lock | Section::Shortcuts
+            Section::Home | Section::Look | Section::Lock | Section::Profiles | Section::Shortcuts
         ) || self.panes().iter().any(|p| spec::in_pane(*p).any(shown))
     }
 
@@ -399,6 +402,16 @@ pub(crate) fn lock_changed() {
         return;
     };
     if matches!(&*c.ivars().view.borrow(), View::Section(Section::Lock)) {
+        c.render();
+    }
+}
+
+/// The list of profiles changed: the Profiles section shows it again.
+pub(crate) fn profiles_changed() {
+    let Some(c) = CURRENT.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    if matches!(&*c.ivars().view.borrow(), View::Section(Section::Profiles)) {
         c.render();
     }
 }
@@ -852,6 +865,13 @@ impl Controller {
         if sec == Section::Lock {
             let w = cw.min(720.0);
             let (card, h) = lock_card::Card::build(mtm, w);
+            card.setFrame(rect(x0, y, w, h));
+            doc.addSubview(&card);
+            return y + h + 28.0;
+        }
+        if sec == Section::Profiles {
+            let w = cw.min(720.0);
+            let (card, h) = profiles_card::build(mtm, w);
             card.setFrame(rect(x0, y, w, h));
             doc.addSubview(&card);
             return y + h + 28.0;
