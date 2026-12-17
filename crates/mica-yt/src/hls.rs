@@ -22,6 +22,9 @@ pub struct Cap {
     pub keep_subtitles: bool,
     /// Produce a master whose only variant is the AAC audio rendition.
     pub audio_only: bool,
+    /// Also keep SDR VP9 variants taller than 1080 (YouTube has no H.264 above 1080). Only
+    /// for a Mac that decodes VP9 in hardware, and only when the person picked such a height.
+    pub vp9_above_1080: bool,
 }
 
 impl Cap {
@@ -32,6 +35,7 @@ impl Cap {
             max_fps: None,
             keep_subtitles: false,
             audio_only: false,
+            vp9_above_1080: false,
         }
     }
 }
@@ -54,6 +58,8 @@ pub struct Variant {
     pub height: u32,
     pub fps: Option<f32>,
     pub audio_group: Option<String>,
+    /// `VIDEO-RANGE`: SDR, PQ or HLG.
+    pub video_range: Option<String>,
 }
 
 type Attrs<'a> = Vec<(&'a str, &'a str)>;
@@ -124,6 +130,7 @@ fn variant_of(a: &[(&str, &str)]) -> Option<Variant> {
         height: h.parse().ok()?,
         fps: get(a, "FRAME-RATE").and_then(|f| f.parse().ok()),
         audio_group: get(a, "AUDIO").map(Into::into),
+        video_range: get(a, "VIDEO-RANGE").map(Into::into),
     })
 }
 
@@ -145,7 +152,29 @@ fn keep(v: &Variant, cap: Cap) -> bool {
         && cap
             .max_fps
             .is_none_or(|m| v.fps.is_none_or(|f| f <= m as f32 + 0.01))
-        && v.codecs.split(',').any(|c| c.trim().starts_with("avc1"))
+        && (is_avc(v) || (cap.vp9_above_1080 && is_tall_sdr_vp9(v)))
+}
+
+fn is_avc(v: &Variant) -> bool {
+    v.codecs.split(',').any(|c| c.trim().starts_with("avc1"))
+}
+
+fn is_tall_sdr_vp9(v: &Variant) -> bool {
+    v.width.min(v.height) > 1080
+        && v.codecs.split(',').any(|c| c.trim().starts_with("vp09"))
+        && v.video_range.as_deref().is_none_or(|r| r == "SDR")
+}
+
+/// Heights above 1080 the master offers as SDR VP9 (the only way YouTube sends them).
+pub fn tall_vp9_heights(master: &str) -> Vec<u32> {
+    let mut h: Vec<u32> = variants(master)
+        .iter()
+        .filter(|v| is_tall_sdr_vp9(v))
+        .map(|v| v.width.min(v.height))
+        .collect();
+    h.sort_unstable();
+    h.dedup();
+    h
 }
 
 /// A URI attribute (if any) must be a trusted media URL.

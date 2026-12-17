@@ -83,13 +83,25 @@ fn strip_height(_host: &NSView) -> f64 {
     }
 }
 const SAVE_EVERY_S: f64 = 5.0;
-const QUALITIES: [(&str, Height); 5] = [
+const QUALITIES: [(&str, Height); 7] = [
     ("Auto", Height::Auto),
+    ("2160p", Height::Fixed(2160)),
+    ("1440p", Height::Fixed(1440)),
     ("1080p", Height::Fixed(1080)),
     ("720p", Height::Fixed(720)),
     ("480p", Height::Fixed(480)),
     ("360p", Height::Fixed(360)),
 ];
+
+/// The quality-menu entries above 1080, in menu order (see `hires.rs`).
+pub(crate) const TALL_HEIGHTS: [u32; 2] = [2160, 1440];
+
+/// Heights above 1080 the current video's master carries.
+pub(crate) fn tall_heights() -> Vec<u32> {
+    with(|s| s.raw_master.as_deref().map(mica_yt::hls::tall_vp9_heights))
+        .flatten()
+        .unwrap_or_default()
+}
 
 define_class!(
     /// The video area: flipped, and it re-lays-out its controls whenever its size changes
@@ -637,6 +649,7 @@ fn build_controls(mtm: MainThreadMarker) {
         quality.addItemWithTitle(&NSString::from_str(name));
     }
     quality.setAccessibilityLabel(Some(&NSString::from_str("Quality")));
+    crate::hires::watch(mtm, &quality, "Uses more memory");
     // SAFETY: as above.
     unsafe {
         quality.setTarget(Some(t));

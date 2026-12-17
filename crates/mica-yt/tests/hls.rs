@@ -252,3 +252,40 @@ fn audio_only_master_has_one_aac_variant() {
     assert!(uri.contains("/itag/234/"), "{uri}");
     assert!(!f.contains("EXT-X-MEDIA") && !f.contains("avc1"));
 }
+
+fn tall() -> String {
+    let inf = |codec: &str, res: &str, range: &str| {
+        format!(
+            "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"{codec},mp4a.40.2\",RESOLUTION={res},FRAME-RATE=30,VIDEO-RANGE={range},AUDIO=\"a\"\n{V}\n"
+        )
+    };
+    format!(
+        "#EXTM3U\n#EXT-X-MEDIA:URI=\"{A}\",TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"x\",DEFAULT=YES\n{}{}{}{}",
+        inf("avc1.640028", "1920x1080", "SDR"),
+        inf("vp09.00.50.08", "2560x1440", "SDR"),
+        inf("vp09.00.51.08", "3840x2160", "SDR"),
+        inf("vp09.02.51.10", "3840x2160", "PQ"),
+    )
+}
+
+#[test]
+fn vp9_above_1080_only_when_asked_sdr_only() {
+    let m = tall();
+    assert_eq!(hls::tall_vp9_heights(&m), vec![1440, 2160]);
+    let plain = filter(&m, Cap::new(2160)).unwrap();
+    assert_eq!(hls::variants(&plain).len(), 1, "H.264 only by default");
+    let on = Cap {
+        vp9_above_1080: true,
+        ..Cap::new(1440)
+    };
+    let vs = hls::variants(&filter(&m, on).unwrap());
+    let hs: Vec<u32> = vs.iter().map(|v| v.height).collect();
+    assert_eq!(hs, vec![1080, 1440]);
+    let on = Cap {
+        vp9_above_1080: true,
+        ..Cap::new(2160)
+    };
+    let vs = hls::variants(&filter(&m, on).unwrap());
+    assert!(vs.iter().all(|v| v.video_range.as_deref() == Some("SDR")));
+    assert_eq!(vs.len(), 3);
+}

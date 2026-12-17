@@ -126,6 +126,7 @@ pub fn prepare(raw_master: &str, height: Height) -> Result<String, YtError> {
     };
     let mut cap = Cap::new(lines);
     cap.keep_subtitles = true;
+    cap.vp9_above_1080 = lines > 1080 && crate::hires::available();
     let f = hls::filter(raw_master, cap)?;
     Ok(best_first(&f.text, fixed))
 }
@@ -146,6 +147,8 @@ pub struct Player {
     lines: Cell<u32>,
     /// A live stream: no length, the timeline is the part that can still be rewound.
     live: Cell<bool>,
+    /// Even-volume multiplier for this video; the person's own volume is untouched.
+    gain: f32,
     #[cfg(feature = "test-hooks")]
     probe: Retained<objc2_av_foundation::AVPlayerItemVideoOutput>,
 }
@@ -196,6 +199,11 @@ fn remember(
 impl Player {
     /// Start playing `master` (already prepared) from `start` seconds.
     pub fn new(mtm: MainThreadMarker, master: String, start: f64, max_lines: u32) -> Player {
+        let gain = if crate::state::get::<mica_core::settings::StableVolume>() {
+            mica_core::loudness::gain(mica_core::loudness::master_lufs(&master))
+        } else {
+            1.0
+        };
         let loader = HlsLoader::new(master);
         let stalls = Rc::new(Cell::new(0));
         let buffer = Rc::new(Cell::new(BUFFER_START));
@@ -215,8 +223,13 @@ impl Player {
             let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
             player.setAllowsExternalPlayback(true);
             let kept = prefs();
-            player.setVolume(kept.volume);
+            player.setVolume(kept.volume * gain);
             player.setMuted(kept.muted);
+            #[cfg(feature = "test-hooks")]
+            eprintln!(
+                "mica: even volume gain={gain:.3} player_volume={:.3}",
+                player.volume()
+            );
             player.setDefaultRate(kept.speed);
             // Test windows are always silent (owner, 2026-12-09).
             if std::env::var_os("MICA_TEST_WINDOW").is_some()
@@ -263,6 +276,7 @@ impl Player {
                 stuck: Cell::new((0.0, 0)),
                 lines: Cell::new(max_lines),
                 live: Cell::new(false),
+                gain,
                 #[cfg(feature = "test-hooks")]
                 probe,
             }
@@ -505,8 +519,7 @@ impl Player {
     }
 
     pub fn volume(&self) -> f32 {
-        // SAFETY: property read.
-        unsafe { self.player.volume() }
+        prefs().volume
     }
 
     pub fn muted(&self) -> bool {
@@ -563,7 +576,7 @@ impl Player {
 
     pub fn set_volume(&self, v: f32) {
         // SAFETY: plain call.
-        unsafe { self.player.setVolume(v.clamp(0.0, 1.0)) };
+        unsafe { self.player.setVolume(v.clamp(0.0, 1.0) * self.gain) };
         remember(
             |p| p.volume = v.clamp(0.0, 1.0),
             "player_volume",
