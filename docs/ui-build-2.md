@@ -275,7 +275,7 @@ Open after that build:
 - Launch still blocks 70 to 190 ms. Splitting it in turns (d305099) stopped the search from opening and was reverted; find out why before trying again. Clicking a card blocks 21 to 35 ms, Home lists 14 to 25 ms.
 - Captions are probably missing in Picture in Picture. HDR is not offered (it needs its own display path).
 - 2160p holds about 530 MB while it plays; the menu says it uses more memory.
-- Cinema sound: the owner found version 1 and 2 crackling and too alike; version 3 waits for a verdict. Not in the app.
+- Cinema sound: version 3 approved by the owner on 17 December ("Yes, build it"). Mica fetches the film's separate AAC rendition a few seconds ahead, applies the effect before it is due, and plays it with AVSampleBufferAudioRenderer on the picture's clock while AVPlayer is muted. Only in Cinema; any failure falls back to the ordinary sound. Versions 1 and 2 were rejected: crackle, and too little difference.
 - The search bar on Home scrolls away with the page; YouTube's stays. Ask the owner.
 - To be tried by the owner: real full screen and Cinema, three-finger swipe, scrolling over a row, Touch ID, dragging captions, the quality menu.
 
