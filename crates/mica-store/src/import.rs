@@ -24,7 +24,7 @@ pub struct ImportPlan {
 }
 
 /// `UC` and 22 more characters of YouTube's id alphabet.
-fn channel_id_ok(id: &str) -> bool {
+pub(crate) fn channel_id_ok(id: &str) -> bool {
     id.len() == 24
         && id.starts_with("UC")
         && id
@@ -33,13 +33,13 @@ fn channel_id_ok(id: &str) -> bool {
 }
 
 /// Invisible characters that can reorder or hide text (bidi controls, zero-width marks).
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// One line of plain text: whitespace and control characters become single spaces,
 /// invisible formatting characters are dropped, then the length is capped.
-fn clean_title(t: &str, id: &str) -> String {
+pub(crate) fn clean_title(t: &str, id: &str) -> String {
     let words: Vec<String> = t
         .split(|c: char| c.is_whitespace() || c.is_control())
         .map(|w| w.chars().filter(|c| !invisible(*c)).collect::<String>())
@@ -49,7 +49,7 @@ fn clean_title(t: &str, id: &str) -> String {
     if t.is_empty() { id.to_owned() } else { t }
 }
 
-fn text(bytes: &[u8]) -> Result<&str> {
+pub(crate) fn text(bytes: &[u8]) -> Result<&str> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(StoreError::Import(
             "the file is too large for a subscription list".into(),
@@ -116,7 +116,7 @@ impl Builder {
 /// One CSV record (RFC 4180: a field that starts with `"` is quoted, `""` inside it is a
 /// quote). `\n`, `\r\n` and a lone `\r` end a record. Returns the fields, whether a quote
 /// was left open at the end of the input, and the rest of the input.
-fn csv_record(s: &str) -> (Vec<String>, bool, &str) {
+pub(crate) fn csv_record(s: &str) -> (Vec<String>, bool, &str) {
     let mut fields = vec![];
     let mut field = String::new();
     let (mut quoted, mut at_start) = (false, true);
@@ -190,7 +190,7 @@ pub fn takeout_csv(bytes: &[u8]) -> Result<ImportPlan> {
 
 /// XML entities. Entities are at most 10 bytes long, so an unknown `&` costs a bounded
 /// look-ahead (an attribute of a million `&` stays linear).
-fn unescape_xml(s: &str) -> String {
+pub(crate) fn unescape_xml(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {

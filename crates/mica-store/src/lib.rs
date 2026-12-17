@@ -8,6 +8,7 @@
 mod data;
 pub mod export;
 pub mod import;
+pub mod takeout;
 mod pages;
 
 pub use data::{
@@ -85,6 +86,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_pages", include_str!("../migrations/0002_pages.sql")),
     ("0003_spaces", include_str!("../migrations/0003_spaces.sql")),
+    ("0004_taste", include_str!("../migrations/0004_taste.sql")),
 ];
 
 /// The schema version this build writes.
@@ -453,7 +455,7 @@ mod tests {
         let t = TempDb::new("m1");
         let s = Store::open(&t.path()).unwrap();
         s.read(|c| {
-            assert_eq!(user_version(c)?, 3);
+            assert_eq!(user_version(c)?, 4);
             let names = tables(c);
             for want in [
                 "setting",
@@ -475,6 +477,9 @@ mod tests {
                 "error_log",
                 "page_store",
                 "space_state",
+                "music_watch",
+                "import_search",
+                "taste",
             ] {
                 assert!(names.iter().any(|n| n == want), "missing {want}");
             }
@@ -551,7 +556,7 @@ mod tests {
             Store::open(&t.path()),
             Err(StoreError::NewerVersion {
                 found: 99,
-                known: 3
+                known: 4
             })
         ));
         assert_eq!(std::fs::read(t.path()).unwrap(), before);

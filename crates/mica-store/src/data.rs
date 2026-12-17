@@ -401,6 +401,8 @@ impl Store {
                  WHERE deleted = 0 AND watched_at < ?2",
                 params![now_ms(), cutoff_ms],
             )?;
+            c.execute("DELETE FROM music_watch WHERE watched_at < ?1", [cutoff_ms])?;
+            c.execute("DELETE FROM import_search WHERE at < ?1", [cutoff_ms])?;
             Ok(())
         })
     }
@@ -419,6 +421,10 @@ impl Store {
                 // Clearing all history also clears what was stored about it.
                 c.execute("DELETE FROM page_store", [])?;
                 c.execute("DELETE FROM space_state", [])?;
+                // What Home learned from the history goes with it.
+                c.execute("DELETE FROM music_watch", [])?;
+                c.execute("DELETE FROM import_search", [])?;
+                c.execute("DELETE FROM taste", [])?;
             }
             Ok(())
         })
