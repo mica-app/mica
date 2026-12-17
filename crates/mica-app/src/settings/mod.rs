@@ -933,13 +933,6 @@ impl Controller {
             self.ivars().rows.borrow_mut().insert("themes", g);
             y += 444.0;
         }
-        if sec == Section::Playback {
-            let w = cw.min(720.0);
-            let ex = crate::captions::example(mtm, w, (w * 9.0 / 16.0 * 0.62).round());
-            ex.setFrame(rect(x0, y, w, ex.frame().size.height));
-            doc.addSubview(&ex);
-            y += ex.frame().size.height + 24.0;
-        }
         let cols = if cw >= 960.0 { 2 } else { 1 };
         let colw = (cw - COL_GAP * (cols as f64 - 1.0)) / cols as f64;
         // One pane with plenty of rows fills both columns: its rows are split in two panels.
@@ -950,7 +943,7 @@ impl Controller {
                 let half = rows.len().div_ceil(2);
                 let a = self.card(mtm, doc, &rows[..half], x0, y + 34.0, colw);
                 let b = self.card(mtm, doc, &rows[half..], x0 + colw + COL_GAP, y + 34.0, colw);
-                return a.max(b);
+                return self.caption_example(mtm, doc, sec, x0, a.max(b), cw);
             }
         }
         let mut ys = vec![y; cols];
@@ -962,7 +955,29 @@ impl Controller {
             let x = x0 + c as f64 * (colw + COL_GAP);
             ys[c] += self.pane_panel(mtm, doc, *pane, x, ys[c], colw);
         }
-        ys.into_iter().fold(y, f64::max)
+        let end = ys.into_iter().fold(y, f64::max);
+        self.caption_example(mtm, doc, sec, x0, end, cw)
+    }
+
+    /// Settings > Playback shows what the caption choices look like; returns the new end.
+    fn caption_example(
+        &self,
+        mtm: MainThreadMarker,
+        doc: &FlipView,
+        sec: Section,
+        x: f64,
+        y: f64,
+        cw: f64,
+    ) -> f64 {
+        if sec != Section::Playback {
+            return y;
+        }
+        let w = cw.min(720.0);
+        let ex = crate::captions::example(mtm, w, (w * 9.0 / 16.0 * 0.62).round());
+        let h = ex.frame().size.height;
+        ex.setFrame(rect(x, y + 24.0, w, h));
+        doc.addSubview(&ex);
+        y + 24.0 + h
     }
 
     fn pane_heading(&self, mtm: MainThreadMarker, doc: &FlipView, pane: Pane, x: f64, y: f64) {

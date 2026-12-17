@@ -803,7 +803,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["loudness", "normalise"],
         Toggle,
         Some("stable_volume"),
-        Pb
+        Now
     ),
     row!(
         "hold_space_2x",
