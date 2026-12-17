@@ -682,8 +682,12 @@ impl Card {
             b.setFrame(rect(x, y, bw, PILL_H));
             x += bw + 8.0;
         }
+        // Rows start so the gap from the last block to a name is the same 18 pt as between
+        // the blocks below (a row's name sits 17 pt below its top).
         if any {
-            y += PILL_H + 16.0;
+            y += PILL_H + 1.0;
+        } else {
+            y -= 13.0;
         }
         iv.top.set(y);
         let hidden_for_drag = iv.drag.borrow().is_some();
@@ -693,7 +697,7 @@ impl Card {
             }
             self.place(s, i, w);
         }
-        y += iv.slots.borrow().len() as f64 * ROW_H + 10.0;
+        y += iv.slots.borrow().len() as f64 * ROW_H - 3.0;
         if let [t, d, sw] = &iv.follows.borrow()[..] {
             let tw = inner - 70.0;
             t.setFrame(rect(PADX, y, tw, 20.0));
@@ -745,13 +749,13 @@ impl Card {
     fn place(&self, s: &Slot, i: usize, w: f64) {
         s.view.setFrame(rect(8.0, self.slot_y(i), w - 16.0, ROW_H));
         let rw = w - 16.0;
-        s.grip.setFrame(rect(12.0, 17.0, 20.0, 20.0));
+        s.grip.setFrame(rect(15.0, 17.0, 20.0, 20.0));
         let nw = attributed(&s.name, 15.0, true, pal().ink)
             .size()
             .width
             .ceil();
         s.text
-            .setFrame(rect(48.0, 17.0, (rw - 48.0 - 169.0).min(nw + 4.0), 20.0));
+            .setFrame(rect(48.0, 17.0, (rw - 48.0 - 161.0).min(nw + 4.0), 20.0));
         let l = crate::home::Lists::load();
         let tag = if categories::has(&l.fav, &s.name) {
             "Favourite"
@@ -762,11 +766,12 @@ impl Card {
         };
         s.tag.setStringValue(&NSString::from_str(tag));
         s.tag.setFrame(rect(48.0 + nw + 14.0, 19.0, 120.0, 16.0));
-        // The three 10 pt pictures and the switch are 22 pt apart.
-        s.up.setFrame(rect(rw - 169.0, 11.0, 32.0, 32.0));
-        s.down.setFrame(rect(rw - 137.0, 11.0, 32.0, 32.0));
-        s.del.setFrame(rect(rw - 105.0, 11.0, 32.0, 32.0));
-        s.on.setFrame(rect(rw - 62.0, 16.0, 38.0, 22.0));
+        // The row sits 8 pt inside the card, so the switch ends where the switches below
+        // end (PADX from the card's edge); the three 10 pt pictures are 22 pt apart.
+        s.up.setFrame(rect(rw - 161.0, 11.0, 32.0, 32.0));
+        s.down.setFrame(rect(rw - 129.0, 11.0, 32.0, 32.0));
+        s.del.setFrame(rect(rw - 97.0, 11.0, 32.0, 32.0));
+        s.on.setFrame(rect(rw - 54.0, 16.0, 38.0, 22.0));
     }
 
     /// Everything that depends on the order: edge buttons off, labels, position of each row.
