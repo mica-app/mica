@@ -420,6 +420,20 @@ pub(crate) fn set_rows(rows: Vec<Retained<FlipView>>) {
     });
 }
 
+/// More Up next rows after the first ones (built a few per turn of the main loop).
+pub(crate) fn append_rows(rows: Vec<Retained<FlipView>>) {
+    SIDE.with_borrow_mut(|s| {
+        let Some(s) = s else { return };
+        for r in &rows {
+            s.doc.addSubview(r);
+            r.setHidden(s.tab != 0);
+            s.hover.push(hover_layer(r));
+        }
+        s.rows.extend(rows);
+        layout_rows(s);
+    });
+}
+
 /// The rounded highlight behind an Up next row, under its views.
 fn hover_layer(row: &Retained<FlipView>) -> Retained<objc2_quartz_core::CALayer> {
     row.setWantsLayer(true);

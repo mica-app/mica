@@ -25,6 +25,8 @@ thread_local! {
     /// Bumped when a video page is built or closed: a teardown put off to the next turn
     /// runs only if nothing happened to the page since.
     static WATCH_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Bumped when the Up next list is replaced, so rows still coming for the old list stop.
+    static UP_NEXT_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The page is in two columns, so the scroll view is narrower than the content area.
     static COLUMN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -122,6 +124,9 @@ struct Replies {
 /// reused, so layout cost grows with every row).
 const REPLIES_PAGE: usize = 20;
 const COMMENTS_PAGE: usize = 50;
+/// Rows built per turn of the main loop, so no turn runs past a frame.
+const COMMENT_CHUNK: usize = 2;
+const UP_NEXT_CHUNK: usize = 2;
 /// Ask for more comments when this close (in points) to the end of the page.
 const MORE_AHEAD: f64 = 900.0;
 const REPLY_INDENT: f64 = 44.0;
@@ -249,6 +254,8 @@ impl Delegate {
 
     fn build_watch(&self, page: WatchPage, loading: bool) {
         WATCH_EPOCH.set(WATCH_EPOCH.get() + 1);
+        COMMENT_H.with_borrow_mut(|m| m.clear());
+        UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
         let mtm = self.mtm();
         let t = self.target();
         let v = self.views();
@@ -259,11 +266,15 @@ impl Delegate {
         player.setAccessibilityLabel(Some(&NSString::from_str(&page.title)));
         let next = page.related.first().map(|r| r.id.clone());
         let adopted = crate::playback::adopt(&page.id);
-        let poster = adopted.is_none().then(|| self.poster(&page.id));
+        let poster = crate::timed("poster", || {
+            adopted.is_none().then(|| self.poster(&page.id))
+        });
         if let Some(p) = &poster {
             player.addSubview(p);
         }
-        let host = adopted.unwrap_or_else(|| crate::playback::start(mtm, &page.id, next));
+        let host = crate::timed("playback start", || {
+            adopted.unwrap_or_else(|| crate::playback::start(mtm, &page.id, next))
+        });
         if poster.is_some() {
             crate::playback::clear_backdrop();
         }
@@ -336,7 +347,9 @@ impl Delegate {
             true,
             pal().ink,
         );
-        let desc = crate::richtext::view(mtm, &page.description, 14.0, pal().mute, 2);
+        let desc = crate::timed("desc view", || {
+            crate::richtext::view(mtm, &page.description, 14.0, pal().mute, 2)
+        });
         let desc_toggle = pill_button(mtm, "Show more", t, sel!(toggleDescription:), false);
         desc_toggle.setHidden(true);
 
@@ -351,11 +364,14 @@ impl Delegate {
         });
         style_sort(&sort_btns, 0);
 
-        let mut rows: Vec<_> = crate::timed("up next rows", || {
-            page.related.iter().map(|r| self.up_next_row(r)).collect()
-        });
+        // The rows come a few per turn of the main loop, so no turn runs past a frame.
+        UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
+        let mut rows = Vec::new();
         if crate::lockin::covers(mica_core::lock::What::Next) {
-            rows = vec![self.notice_row(mica_core::lock::What::Next)];
+            rows.push(self.notice_row(mica_core::lock::What::Next));
+        } else if !page.related.is_empty() {
+            let (epoch, rest) = (UP_NEXT_GEN.get(), page.related.clone());
+            crate::on_main(move |d| d.add_up_next_rows(epoch, rest));
         }
         let chapters: Vec<_> = page
             .chapters
@@ -365,7 +381,7 @@ impl Delegate {
         crate::playback::set_chapters(chapters.clone());
         crate::watchside::build(mtm, rows, &chapters);
         if loading {
-            crate::watchside::set_loading();
+            crate::timed("side loading", crate::watchside::set_loading);
         }
 
         for c in [
@@ -408,7 +424,9 @@ impl Delegate {
         self.watch_scroll_observer();
         crate::mousemon::install();
 
-        let skel = loading.then(|| Self::watch_skel(mtm, &doc, &page));
+        let skel = crate::timed("skeleton", || {
+            loading.then(|| Self::watch_skel(mtm, &doc, &page))
+        });
         let token = page.comments_token.clone();
         *self.ivars().watch.borrow_mut() = Some(WatchViews {
             doc,
@@ -441,7 +459,7 @@ impl Delegate {
             poster,
             skel,
         });
-        self.layout_watch();
+        crate::timed("shell layout", || self.layout_watch());
         if loading {
             return;
         }
@@ -533,9 +551,14 @@ impl Delegate {
         let mtm = self.mtm();
         let t = self.target();
         crate::dearrow::want(&page.id);
-        let mut rows: Vec<_> = page.related.iter().map(|r| self.up_next_row(r)).collect();
+        // The rows come a few per turn of the main loop, so no turn runs past a frame.
+        UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
+        let mut rows = Vec::new();
         if crate::lockin::covers(mica_core::lock::What::Next) {
-            rows = vec![self.notice_row(mica_core::lock::What::Next)];
+            rows.push(self.notice_row(mica_core::lock::What::Next));
+        } else if !page.related.is_empty() {
+            let (epoch, rest) = (UP_NEXT_GEN.get(), page.related.clone());
+            crate::on_main(move |d| d.add_up_next_rows(epoch, rest));
         }
         let chapters: Vec<_> = page
             .chapters
@@ -583,7 +606,9 @@ impl Delegate {
                 [page.views.as_deref(), page.published.as_deref()],
                 " · ",
             )));
-            crate::richtext::set_text(&w.desc, &page.description, 14.0, pal().mute);
+            crate::timed("description text", || {
+                crate::richtext::set_text(&w.desc, &page.description, 14.0, pal().mute);
+            });
             w.loading = false;
             w.comments_token = None;
             w.page = page.clone();
@@ -594,13 +619,15 @@ impl Delegate {
         let next = crate::playlists::next_after(&page.id)
             .unwrap_or_else(|| page.related.first().map(|r| r.id.clone()));
         crate::playback::set_next(&page.id, next);
-        crate::watchside::fill(rows, &chapters);
+        crate::timed("side fill", || crate::watchside::fill(rows, &chapters));
         if let Some(s) = skel {
             crate::ui::remove_after_fade(s.outer);
         }
-        self.layout_watch();
+        crate::timed("layout watch", || self.layout_watch());
         self.sync_save_pill(&page.id);
-        self.start_comments(page.comments_token);
+        crate::timed("start comments", || {
+            self.start_comments(page.comments_token)
+        });
     }
 
     /// Watch the page's scroll position: the player docks to the column when the picture
@@ -754,6 +781,7 @@ impl Delegate {
         }
         match r {
             Ok(items) if !items.is_empty() => {
+                UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
                 let rows = items.iter().map(|r| self.up_next_row(r)).collect();
                 crate::watchside::set_rows(rows);
                 self.layout_watch();
@@ -771,7 +799,7 @@ impl Delegate {
     }
 
     pub(crate) fn up_next_row(&self, r: &VideoItem) -> Retained<FlipView> {
-        crate::ui::note_item(r);
+        crate::timed("row note", || crate::ui::note_item(r));
         let mtm = self.mtm();
         let row = flip(mtm, None, 0.0);
         let (tw, th) = UP_NEXT_THUMB;
@@ -792,9 +820,13 @@ impl Delegate {
         let px = tw * self.backing_scale();
         let urls = crate::images::card_sources(&r.id, false, px, None);
         if !urls.is_empty() {
-            self.image_into_any(&thumb, &r.id, urls, px.ceil() as i32);
+            crate::timed("row image", || {
+                self.image_into_any(&thumb, &r.id, urls, px.ceil() as i32)
+            });
         }
-        let title = wrapping(mtm, &r.title, 14.0, true, pal().ink, 2);
+        let title = crate::timed("row title", || {
+            wrapping(mtm, &r.title, 14.0, true, pal().ink, 2)
+        });
         title.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         let channel = label(mtm, &r.channel, 12.5, false, pal().mute);
         let meta = label(
@@ -840,6 +872,8 @@ impl Delegate {
     /// Also clears any other page shown in the same scroll view (Help).
     pub(crate) fn close_watch(&self) {
         WATCH_EPOCH.set(WATCH_EPOCH.get() + 1);
+        COMMENT_H.with_borrow_mut(|m| m.clear());
+        UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
         let (title, channel) = self
             .ivars()
             .watch
@@ -1145,7 +1179,19 @@ impl Delegate {
         self.add_comment_rows(generation, epoch, comments, page.continuation);
     }
 
-    /// Five rows per turn of the main loop, so no turn runs past a frame; the token
+    fn add_up_next_rows(&self, epoch: u64, mut rest: Vec<VideoItem>) {
+        if epoch != UP_NEXT_GEN.get() {
+            return;
+        }
+        let later = rest.split_off(rest.len().min(UP_NEXT_CHUNK));
+        let rows = rest.iter().map(|r| self.up_next_row(r)).collect();
+        crate::watchside::append_rows(rows);
+        if !later.is_empty() {
+            crate::on_main(move |d| d.add_up_next_rows(epoch, later));
+        }
+    }
+
+    /// A few rows per turn of the main loop, so no turn runs past a frame; the token
     /// follows the last ones.
     fn add_comment_rows(
         &self,
@@ -1157,7 +1203,7 @@ impl Delegate {
         if generation != self.ivars().generation.get() {
             return;
         }
-        let later = rest.split_off(rest.len().min(5));
+        let later = rest.split_off(rest.len().min(COMMENT_CHUNK));
         let rows: Vec<_> = rest.iter().map(|c| self.comment_row(c)).collect();
         {
             let mut guard = self.ivars().watch.borrow_mut();
@@ -1580,7 +1626,45 @@ pub(crate) fn layout_up_next_row(row: &NSView, w: f64) -> f64 {
     th
 }
 
+/// A comment row held with the width, open state, font scale and height it was laid out at.
+type Measured = (Retained<NSView>, f64, bool, f64, f64);
+
+thread_local! {
+    /// Heights of laid-out comments by row (the row is held so its address is not reused):
+    /// each pass of `layout_watch` measures only rows that are new or changed.
+    static COMMENT_H: std::cell::RefCell<std::collections::HashMap<usize, Measured>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 fn layout_comment(row: &NSView, w: f64) -> f64 {
+    let open = row.identifier().is_some_and(|i| i.to_string() == "open");
+    let key = std::ptr::from_ref(row) as usize;
+    if let Some(h) = COMMENT_H.with_borrow(|m| {
+        m.get(&key)
+            .filter(|(_, cw, co, _, sc)| {
+                (*cw - w).abs() < 0.01 && *co == open && (*sc - crate::fonts::scale()).abs() < 1e-6
+            })
+            .map(|e| e.3)
+    }) {
+        return h;
+    }
+    let h = layout_comment_now(row, w);
+    COMMENT_H.with_borrow_mut(|m| {
+        m.insert(
+            key,
+            (
+                objc2::Message::retain(row),
+                w,
+                open,
+                h,
+                crate::fonts::scale(),
+            ),
+        )
+    });
+    h
+}
+
+fn layout_comment_now(row: &NSView, w: f64) -> f64 {
     let subs = row.subviews();
     if subs.len() == 1 {
         subs.objectAtIndex(0)
