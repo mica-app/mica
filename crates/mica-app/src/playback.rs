@@ -2209,7 +2209,8 @@ pub(crate) fn relayout() {
             let time_w = if s.live { 172.0 } else { 110.0 };
             // The time must end before the speed button begins: the volume slider goes
             // first, then everything but the basics.
-            let speed_x = w - 348.0 - if full { 0.0 } else { 40.0 };
+            let left = if full { 40.0 } else { 80.0 };
+            let speed_x = w - 348.0 - left;
             let slim = time_x + 130.0 + time_w + 8.0 > speed_x;
             let compact = w < 600.0 || time_x + 40.0 + time_w + 8.0 > speed_x;
             for v in [&c.play as &NSView, &c.time, &c.chapter] {
@@ -2261,17 +2262,17 @@ pub(crate) fn relayout() {
             }
             let tw = if s.live { 172.0 } else { 110.0 };
             c.time.setFrame(rect(x, row + 9.0, tw, 18.0));
-            let right = if compact { w - 8.0 } else { w - 388.0 };
             c.chapter.setFrame(rect(
                 x + tw + 4.0,
                 row + 9.0,
-                (right - x - tw - 12.0).max(0.0),
+                (speed_x - x - tw - 12.0).max(0.0),
                 18.0,
             ));
-            c.chapter.setHidden(mini || compact || s.live);
+            // A few letters and dots say nothing: the name shows only where it has room.
+            c.chapter
+                .setHidden(mini || compact || s.live || speed_x - x - tw < 90.0);
             c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
             c.wide.setFrame(rect(w - 84.0, row, 36.0, 36.0));
-            let left = if full { 40.0 } else { 80.0 };
             crate::cinema::layout(w, row, left, compact || mini);
             c.pip.setFrame(rect(w - 84.0 - left, row, 36.0, 36.0));
             c.quality
