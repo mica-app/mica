@@ -84,7 +84,9 @@ pub(crate) fn rebuild(done: impl FnOnce(&crate::ui::Delegate) + Send + 'static) 
     crate::runtime().spawn(async move {
         let t = tokio::task::spawn_blocking(move || {
             let _w = WORK.lock().unwrap_or_else(|p| p.into_inner());
-            let t = build(&store).ok()?;
+            let t = build(&store)
+                .inspect_err(|e| eprintln!("mica: taste: {e}"))
+                .ok()?;
             store.taste_save(&t.to_json()).ok()?;
             Some(t)
         })
@@ -191,4 +193,9 @@ pub(crate) fn rank_with(s: &Scorer, items: Vec<VideoItem>) -> Vec<VideoItem> {
     let order = taste::rank(&c, s);
     let mut slots: Vec<Option<VideoItem>> = items.into_iter().map(Some).collect();
     order.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
+/// Category names for Settings > Home, from what the person watches.
+pub(crate) fn proposals(have: &[String], never: &[String]) -> Vec<String> {
+    current().map_or_else(Vec::new, |l| taste::propose(&l.taste, have, never))
 }

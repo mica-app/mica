@@ -214,6 +214,25 @@ fn import_writes_history_apart_from_music_and_a_second_import_adds_nothing() {
         date::localized("Nov 3, 2023, 8:00:00 AM IST"),
         "{times:?}"
     );
+    let (mut watches, mut music, mut searches) = (0, 0, 0);
+    st.taste_inputs(
+        100,
+        |w| {
+            if w.music {
+                music += 1
+            } else {
+                watches += 1
+            }
+            true
+        },
+        |_, _| searches += 1,
+    )
+    .unwrap();
+    assert_eq!(
+        (watches, music, searches),
+        (3, 1, 1),
+        "searches are counted once, not per table"
+    );
     let b = import(&st, &p, Parts::ALL, &AtomicBool::new(false), &mut |_| {}).unwrap();
     assert_eq!(b, Added::default());
     assert_eq!(count(&st, "SELECT count(*) FROM history"), 3);

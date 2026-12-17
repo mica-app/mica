@@ -365,9 +365,18 @@ impl Card {
         ic.setAccessibilityElement(false);
         let title = label(mtm, "Suggestions on Home", 20.0, true, p.ink);
         title.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+        let has_mine = !crate::taste::proposals(
+            &categories::parse(&state::get::<HomeCategories>()),
+            &categories::parse(&state::get::<mica_core::settings::HomeCategoriesNever>()),
+        )
+        .is_empty();
         let desc = wrapping(
             mtm,
-            "Each one is a row on Home. Add your own, turn rows off, and drag them into the order you like.",
+            if has_mine {
+                "Each one is a row on Home. Add your own, turn rows off, and drag them into the order you like. Bold names come from what you watch."
+            } else {
+                "Each one is a row on Home. Add your own, turn rows off, and drag them into the order you like."
+            },
             14.0,
             false,
             p.mute,
@@ -420,7 +429,16 @@ impl Card {
             self.addSubview(v);
         }
         // The suggestions, then the built-in rows, so a removed one can come back.
-        let mut picks: Vec<String> = QUICK.iter().map(|q| (*q).to_owned()).collect();
+        // From what the person watches first (in bold), one click to add.
+        let have = categories::parse(&state::get::<HomeCategories>());
+        let never = categories::parse(&state::get::<mica_core::settings::HomeCategoriesNever>());
+        let mine = crate::taste::proposals(&have, &never);
+        let mut picks: Vec<String> = mine.clone();
+        for q in QUICK {
+            if !picks.iter().any(|x| x.eq_ignore_ascii_case(q)) {
+                picks.push((*q).to_owned());
+            }
+        }
         for d in categories::parse(categories::DEFAULT) {
             if !picks.iter().any(|q| q.eq_ignore_ascii_case(&d)) {
                 picks.push(d);
@@ -429,8 +447,16 @@ impl Card {
         for (i, q) in picks.iter().enumerate() {
             let b = crate::ui::pill_button(mtm, q, Some(me), sel!(quickClicked:), false);
             b.setTag(i as isize);
-            b.setAttributedTitle(&attributed(q, 14.0, false, p.ink));
-            b.setAccessibilityLabel(Some(&NSString::from_str(&format!("Add {q} to Home"))));
+            let own = mine.contains(q);
+            b.setAttributedTitle(&attributed(q, 14.0, own, p.ink));
+            b.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                "Add {q} to Home{}",
+                if own {
+                    ", suggested from what you watch"
+                } else {
+                    ""
+                }
+            ))));
             if let Some(l) = b.layer() {
                 l.setCornerRadius(PILL_H / 2.0);
             }

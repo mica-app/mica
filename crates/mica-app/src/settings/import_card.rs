@@ -168,7 +168,7 @@ fn paint() {
         let Some(w) = w else { return };
         w.status.setStringValue(&NSString::from_str(&s.text));
         w.cancel.setHidden(!s.busy);
-        w.choose.setEnabled(!s.busy);
+        w.choose.setAlphaValue(if s.busy { 0.5 } else { 1.0 });
         w.track.setHidden(!s.busy || s.fraction.is_none());
         let f = s.fraction.unwrap_or(0.0).clamp(0.0, 1.0);
         w.fill.setFrame(rect(0.0, 0.0, (w.width * f).round(), 6.0));

@@ -11,7 +11,7 @@ CREATE TABLE music_watch (
     title TEXT NOT NULL,
     channel TEXT NOT NULL,
     PRIMARY KEY (video_id, watched_at)
-) WITHOUT ROWID;
+);
 
 -- Every imported search (the suggestion list keeps only the newest 200 of them).
 CREATE TABLE import_search (
