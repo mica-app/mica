@@ -1551,7 +1551,9 @@ impl Delegate {
         if test {
             // Test windows never pop up or take focus (AGENTS.md rule 2): sit below the
             // desktop, never activate, and print the id for `screencapture -l`.
-            window.setLevel(-2147483623 - 1); // kCGDesktopWindowLevel - 1
+            window.setLevel(crate::TEST_LEVEL);
+            window.setIgnoresMouseEvents(true);
+            crate::end_test_copy_in_time();
             // `MICA_TEST_SIZE=720x480` checks layouts at other sizes without a resize drag.
             if let Some((w, h)) = std::env::var("MICA_TEST_SIZE")
                 .ok()

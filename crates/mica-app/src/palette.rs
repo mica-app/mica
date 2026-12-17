@@ -789,7 +789,7 @@ impl Palette {
             panel.setFrame_display(scaled(full, 0.98), false);
         }
         if test {
-            panel.setLevel(-2147483623 - 1);
+            panel.setLevel(crate::TEST_LEVEL);
             panel.orderBack(None);
             println!("MICA_PALETTE_WINDOW_ID={}", panel.windowNumber());
         } else {

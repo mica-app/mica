@@ -61,7 +61,7 @@ pub(crate) fn open(mtm: MainThreadMarker, mode: &str) {
     let root = flip(mtm, Some(pal().bg), 0.0);
     root.setFrame(rect(0.0, 0.0, w, h));
     window.setContentView(Some(&root));
-    window.setLevel(-2147483623 - 1);
+    window.setLevel(crate::TEST_LEVEL);
     window.orderBack(None);
     println!("MICA_HOME_WINDOW_ID={}", window.windowNumber());
     root.setWantsLayer(true);

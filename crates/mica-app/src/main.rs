@@ -152,6 +152,24 @@ impl Drop for SlowCallback {
     }
 }
 
+/// Test windows sit under the wallpaper, which macOS 27 draws at the desktop level minus
+/// one, where they used to be: one of them showed on the owner's desktop.
+pub(crate) const TEST_LEVEL: isize = -2_147_483_640;
+
+/// A test copy nobody ends must not stay: it quits by itself after five minutes, or after
+/// `MICA_TEST_LIFE` seconds.
+pub(crate) fn end_test_copy_in_time() {
+    let secs = std::env::var("MICA_TEST_LIFE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        eprintln!("mica: test copy ended after {secs} s");
+        std::process::exit(0);
+    });
+}
+
 /// Test builds log a step that takes over 4 ms (to find what a slow callback spends it on).
 #[cfg(feature = "test-hooks")]
 pub fn timed<R>(what: &str, f: impl FnOnce() -> R) -> R {
