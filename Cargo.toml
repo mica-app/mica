@@ -17,6 +17,10 @@ opt-level = "z"
 panic = "unwind"
 strip = true
 
+# The cinema sound filters run on every audio frame: speed matters more than size there (about 3 % of a core at size optimisation, 1 % at opt-level 3).
+[profile.release.package.mica-media]
+opt-level = 3
+
 # Fast builds for memory measurement: release behaviour without fat LTO.
 [profile.measure]
 inherits = "release"
