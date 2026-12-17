@@ -1,5 +1,6 @@
 //! mica-media — see docs/technical-plan.md §2.
 
+pub mod cinema_sound;
 #[cfg(target_os = "macos")]
 pub mod mux;
 
