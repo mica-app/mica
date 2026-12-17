@@ -5,7 +5,7 @@
 //! intro again; only honoured together with `--data-dir`, so real data is never reset by
 //! accident), plus the flags of [`launch::Flags`].
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, OnceLock};
@@ -15,12 +15,11 @@ use mica_core::settings::MemoryBackend;
 use mica_store::{Store, StoreSettings};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSWindow;
+use objc2_foundation::NSRect;
 use serde_json::Value;
 
 use crate::sink::SettingsSink;
 use crate::{intro, launch};
-
-const KEY_IMPORT_PENDING: &str = "import_pending_path";
 
 /// `--data-dir=PATH` or `--data-dir PATH`; `Err` for the flag without a value.
 fn data_dir_flag(args: &[String]) -> Result<Option<&str>, ()> {
@@ -131,6 +130,18 @@ impl SettingsSink for CoreSink {
 
     /// Text first, then parsed JSON, so "true" reaches boolean settings and "teal" a choice.
     fn set(&self, key: &str, value: &str) {
+        // A look is several settings at once.
+        let look = match key {
+            "look_surface" => Some(mica_core::surface::apply_surface(&self.0, value)),
+            "look_colour" => Some(mica_core::surface::apply_colour(&self.0, value)),
+            _ => None,
+        };
+        if let Some(ok) = look {
+            if !ok {
+                eprintln!("mica: setting {key} rejected the value {value:?}");
+            }
+            return;
+        }
         let as_text = Value::String(value.to_owned());
         let stored = self.0.set_raw(key, as_text)
             || serde_json::from_str(value).is_ok_and(|v| self.0.set_raw(key, v));
@@ -179,7 +190,8 @@ pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
     }
     // If the intro cannot open it stays unfinished and retries next launch; the app starts
     // normally meanwhile (no animation, because the intro is not done).
-    if intro::is_first_launch(&*sink) && open_intro(mtm, sink.clone(), reduce) {
+    if intro::is_first_launch(&*sink) && open_intro(mtm, sink.clone(), reduce, Some(window.frame()))
+    {
         return;
     }
 
@@ -203,27 +215,63 @@ fn sink() -> Rc<dyn SettingsSink> {
 
 /// Help → Replay the intro (command `help.intro`).
 pub fn replay_intro(mtm: MainThreadMarker) {
-    open_intro(mtm, sink(), reduce_motion());
+    let frame = objc2_app_kit::NSApplication::sharedApplication(mtm)
+        .mainWindow()
+        .map(|w| w.frame());
+    open_intro(mtm, sink(), reduce_motion(), frame);
+}
+
+/// Add the channels in the file chosen in the intro and tell the page how many.
+fn import_from_intro(path: String) {
+    crate::runtime().spawn(async move {
+        let added = tokio::task::spawn_blocking(move || {
+            let plan = mica_store::import::import_subscriptions(Path::new(&path))?;
+            if plan.channels.is_empty() {
+                return Err(mica_store::StoreError::Import(
+                    "There are no channels in that file.".into(),
+                ));
+            }
+            match store() {
+                Some(s) => s.subscribe_all(&plan.channels, plan.source),
+                None => Err(mica_store::StoreError::Import(
+                    "Mica can't save subscriptions right now.".into(),
+                )),
+            }
+        })
+        .await;
+        crate::on_main(move |d| {
+            let reply = match &added {
+                Ok(Ok(n)) => Ok(*n),
+                Ok(Err(mica_store::StoreError::Import(why))) => Err(why.as_str()),
+                _ => Err("That file couldn't be imported. Try another one."),
+            };
+            intro::picked(reply);
+            if reply.is_ok() {
+                d.reload_page();
+            }
+        });
+    });
 }
 
 /// False (after logging) if the intro could not open.
-fn open_intro(mtm: MainThreadMarker, sink: Rc<dyn SettingsSink>, reduce_motion: bool) -> bool {
-    let pending = sink.clone();
-    // The Takeout importer is not in the store yet: keep the path for it and parse nothing.
-    let on_import = Rc::new(move |path: String| {
-        eprintln!("mica: an import file was chosen in the intro; kept until the importer exists");
-        pending.set(KEY_IMPORT_PENDING, &path);
-    });
+fn open_intro(
+    mtm: MainThreadMarker,
+    sink: Rc<dyn SettingsSink>,
+    reduce_motion: bool,
+    frame: Option<NSRect>,
+) -> bool {
     #[allow(unused_mut)]
     let mut options = intro::Options {
         reduce_motion,
+        frame,
         ..Default::default()
     };
     #[cfg(any(debug_assertions, feature = "test-hooks"))]
     {
         options.hidden_test_window = std::env::var_os("MICA_TEST_WINDOW").is_some();
+        options.mute = std::env::var_os("MICA_TEST_MUTE").is_some();
     }
-    intro::show(mtm, sink, on_import, options)
+    intro::show(mtm, sink, Rc::new(import_from_intro), options)
         .inspect_err(|e| eprintln!("mica: could not show the intro: {e}"))
         .is_ok()
 }
@@ -250,19 +298,19 @@ mod tests {
         s.set("accent", "teal");
         s.set("addon_dislikes", "true");
         s.set("theme", "neon");
-        s.set("import_pending_path", "/tmp/subscriptions.csv");
+        s.set("look_surface", "ice");
+        s.set("look_colour", "ocean");
+        s.set("look_surface", "lava");
         assert_eq!(s.get("accent").as_deref(), Some("teal"));
         assert_eq!(s.get("addon_dislikes").as_deref(), Some("true"));
         assert_eq!(s.get("theme").as_deref(), Some("cinema"));
-        assert_eq!(
-            s.get("import_pending_path").as_deref(),
-            Some("/tmp/subscriptions.csv")
-        );
+        assert_eq!(s.get("look_surface").as_deref(), Some("ice"));
+        assert_eq!(s.get("look_colour").as_deref(), Some("ocean"));
     }
 
     #[test]
     fn every_intro_setting_is_accepted_by_the_real_settings() {
-        let json = r#"{"type":"finish","preset":"lean","theme":"classic","mode":"auto","accent":"highlighter","icon":"reel-less","shorts":"fewer","dislikes":true,"dearrow":true,"memory_meter":false}"#;
+        let json = r#"{"type":"finish","surface":"dunes","colour":"gold","sponsorblock":true,"suggestions":false}"#;
         let Ok(intro::Message::Finish(pairs)) = intro::parse_message(json) else {
             panic!("not a finish message");
         };

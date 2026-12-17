@@ -1,5 +1,6 @@
-//! Launch animation (docs/ui-build-1.md "Launch animation"): the Mica mark assembles in the
-//! real window, holds until Home is ready (minimum hold), then dissolves.
+//! Launch animation. Quick, the default: the window stays dark until Home is ready, then one
+//! band of light crosses it and uncovers Home. Cinematic: the Mica mark assembles, holds and
+//! dissolves.
 //!
 //! Core Animation only: every animation is a transform or opacity animation on a layer, set up
 //! once, so nothing is allocated per frame and no live blur is used.
@@ -37,6 +38,7 @@ impl Mode {
         match (self, reduce_motion) {
             (Mode::Off, _) => 0.0,
             (Mode::Cinematic, false) => 2.0,
+            (Mode::Quick, false) => 0.0,
             _ => 0.6,
         }
     }
@@ -132,12 +134,13 @@ mod mac {
         kCAGradientLayerRadial, kCAMediaTimingFunctionEaseOut,
     };
 
-    /// Cinema blue-black and the Mica mark colours (DESIGN.md tokens, design/icons/mica-mark.svg).
-    const BG: (f64, f64, f64) = (0x11 as f64 / 255., 0x14 as f64 / 255., 0x17 as f64 / 255.);
+    /// The stone ground and the Mica mark colours (DESIGN.md tokens, design/icons/mica-mark.svg).
+    const BG: (f64, f64, f64) = (0x0B as f64 / 255., 0x0B as f64 / 255., 0x0B as f64 / 255.);
     const SHEET: (f64, f64, f64) = (0xE9 as f64 / 255., 0xEC as f64 / 255., 0xEE as f64 / 255.);
     const AMBER: (f64, f64, f64) = (0xE8 as f64 / 255., 0xA3 as f64 / 255., 0x3D as f64 / 255.);
     /// The mark is drawn in the SVG's 1024-unit space; this is its visible diameter in those units.
     const MARK_EXTENT: f64 = 700.0;
+    const SWEEP_SECS: f64 = 0.65;
     /// The mark's on-screen diameter in points.
     const MARK_POINTS: f64 = 170.0;
     /// Seconds after which the overlay dissolves even if Home never signals ready.
@@ -179,6 +182,7 @@ mod mac {
         gate: HoldGate,
         ready: Receiver<()>,
         dissolving: bool,
+        sweep: bool,
         dissolve_secs: f64,
         chime: Option<chime::Chime>,
     }
@@ -197,7 +201,8 @@ mod mac {
         }
         let cinematic = mode == Mode::Cinematic && !reduce_motion;
         let now = CACurrentMediaTime();
-        let Some(overlay) = build_overlay(mtm, content, cinematic, reduce_motion) else {
+        let mark = cinematic || reduce_motion;
+        let Some(overlay) = build_overlay(mtm, content, mark, cinematic, reduce_motion) else {
             eprintln!("mica: launch animation: the overlay has no backing layer; skipped");
             return false;
         };
@@ -211,6 +216,7 @@ mod mac {
             gate: HoldGate::new(now, mode.min_hold(reduce_motion), SAFETY_DEADLINE),
             ready,
             dissolving: false,
+            sweep: mode == Mode::Quick && !reduce_motion,
             dissolve_secs: if cinematic { 0.5 } else { 0.3 },
             chime: if cinematic && !chime::system_muted() {
                 chime::play()
@@ -269,15 +275,18 @@ mod mac {
     }
 
     fn begin_dissolve(state: &Rc<RefCell<State>>) {
-        let (secs, layer) = {
+        let (secs, layer, light) = {
             let mut s = state.borrow_mut();
             s.dissolving = true;
             if let Some(m) = s.monitor.take() {
                 unsafe { NSEvent::removeMonitor(&m) };
             }
-            (s.dissolve_secs, s.overlay.as_ref().and_then(|o| o.layer()))
+            let secs = if s.sweep { SWEEP_SECS } else { s.dissolve_secs };
+            (secs, s.overlay.as_ref().and_then(|o| o.layer()), s.sweep)
         };
-        if let Some(layer) = layer {
+        if let Some(layer) = layer.as_ref().filter(|_| light) {
+            sweep(layer);
+        } else if let Some(layer) = layer {
             layer.setOpacity(0.0);
             let a = animation("opacity", 1.0, 0.0, secs, 0.0);
             a.setFillMode(unsafe { kCAFillModeForwards });
@@ -291,6 +300,57 @@ mod mac {
         unsafe {
             NSTimer::scheduledTimerWithTimeInterval_repeats_block(secs + 0.05, false, &finish)
         };
+    }
+
+    /// Uncover the window from left to right behind one band of light.
+    fn sweep(layer: &CALayer) {
+        let size = layer.bounds().size;
+        let edge = size.width * 0.4;
+        let gradient = |width: f64, stops: &[(f64, f64)], white: f64| {
+            let g = CAGradientLayer::new();
+            g.setFrame(CGRect::new(
+                CGPoint::new(-edge, 0.0),
+                CGSize::new(width, size.height),
+            ));
+            let colours: Vec<Retained<AnyObject>> = stops
+                .iter()
+                .map(|(_, a)| {
+                    let c = cg((white, white, white), *a);
+                    // SAFETY: CGColor is toll-free usable as an object in a layer's colours.
+                    unsafe { Retained::retain(std::ptr::from_ref::<CGColor>(&c).cast_mut().cast()) }
+                        .expect("a colour is never null")
+                })
+                .collect();
+            let at: Vec<_> = stops.iter().map(|(l, _)| num(*l)).collect();
+            unsafe { g.setColors(Some(&NSArray::from_retained_slice(&colours))) };
+            g.setLocations(Some(&NSArray::from_retained_slice(&at)));
+            g.setStartPoint(CGPoint::new(0.0, 0.5));
+            g.setEndPoint(CGPoint::new(1.0, 0.5));
+            g
+        };
+        // The cover is clear behind the light and solid ahead of it.
+        let mask = gradient(
+            size.width + edge,
+            &[(0.0, 0.0), (edge / (size.width + edge), 1.0), (1.0, 1.0)],
+            0.0,
+        );
+        let band = gradient(edge, &[(0.0, 0.0), (0.55, 0.55), (1.0, 0.0)], 1.0);
+        layer.setOpaque(false);
+        layer.addSublayer(&band);
+        unsafe { layer.setMask(Some(&mask)) };
+        for l in [&mask, &band] {
+            let from = l.position().x;
+            let a = animation(
+                "position.x",
+                from,
+                from + size.width + edge,
+                SWEEP_SECS,
+                0.0,
+            );
+            a.setFillMode(unsafe { kCAFillModeForwards });
+            a.setRemovedOnCompletion(false);
+            l.addAnimation_forKey(&a, Some(&NSString::from_str("sweep")));
+        }
     }
 
     /// Drop every object the animation created so nothing stays resident.
@@ -331,6 +391,7 @@ mod mac {
     fn build_overlay(
         mtm: MainThreadMarker,
         content: &NSView,
+        mark: bool,
         cinematic: bool,
         reduce_motion: bool,
     ) -> Option<Retained<NSView>> {
@@ -345,6 +406,10 @@ mod mac {
         root.setBackgroundColor(Some(&cg(BG, 1.0)));
         // Opaque so the window's real content is not composited under it.
         root.setOpaque(true);
+        if !mark {
+            content.addSubview(&overlay);
+            return Some(overlay);
+        }
 
         // A fixed-size holder with auto margins stays centred through resizes.
         let side = MARK_POINTS * 1.4;
@@ -654,7 +719,7 @@ mod tests {
 
     #[test]
     fn hold_times_per_mode() {
-        assert_eq!(Mode::Quick.min_hold(false), 0.6);
+        assert_eq!(Mode::Quick.min_hold(false), 0.0);
         assert_eq!(Mode::Cinematic.min_hold(false), 2.0);
         assert_eq!(Mode::Cinematic.min_hold(true), 0.6);
     }

@@ -1,10 +1,10 @@
-//! First-run intro, interim: the bundled `welcome.html` in a `WKWebView` in its own window
-//! (docs/ui-build-1.md "First-run intro"). Only `file:` loads are allowed, the web data store
-//! is non-persistent, and everything is destroyed on close.
+//! First-run film: the bundled `welcome.html` (built from `design/intro`) in a `WKWebView` in
+//! its own window over Mica's. Only `file:` loads are allowed, the web data store is
+//! non-persistent, and everything, its processes included, is destroyed on close.
 //!
 //! The page posts one JSON message when it finishes; this module validates it and writes the
 //! choices through a [`SettingsSink`]. The Takeout/OPML file panel is native; the chosen path goes
-//! to a callback and is never parsed here.
+//! to a callback, which answers through [`picked`].
 use crate::sink::SettingsSink;
 
 pub const KEY_INTRO_DONE: &str = "intro_done";
@@ -26,6 +26,26 @@ pub enum Message {
     Finish(Vec<(&'static str, String)>),
 }
 
+/// The looks the film offers.
+const SURFACES: [&str; 6] = ["rock", "dunes", "ice", "moon", "chalk", "marble"];
+const COLOURS: [&str; 4] = ["none", "gold", "ocean", "teal"];
+
+/// What the page needs to know before it starts, as a script that only defines `__mica`.
+/// A first launch sends no look, so the page offers black rock.
+fn page_state(settings: &dyn SettingsSink, mute: bool) -> String {
+    let on = |k: &str| settings.get(k).map(|v| v == "true");
+    let surface = (!is_first_launch(settings))
+        .then(|| settings.get("look_surface"))
+        .flatten();
+    let state = serde_json::json!({
+        "surface": surface,
+        "sponsorblock": on("addon_sponsorblock"),
+        "suggestions": on("search_suggestions_online"),
+        "mute": mute,
+    });
+    format!("window.__mica={state};")
+}
+
 fn allowed<'a>(v: &'a serde_json::Value, key: &str, options: &[&str]) -> Option<&'a str> {
     v.get(key)?.as_str().filter(|s| options.contains(s))
 }
@@ -45,36 +65,22 @@ pub fn parse_message(json: &str) -> Result<Message, MessageError> {
 /// page can never write anything the settings do not understand.
 fn finish_settings(v: &serde_json::Value) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    let mut text = |key: &'static str, field: &str, options: &[&str]| {
-        if let Some(s) = allowed(v, field, options) {
-            // The page says "auto" and "reel-less"; the settings say "system" and "reel_less".
-            let s = if s == "auto" { "system" } else { s };
-            out.push((key, s.replace('-', "_")));
-        }
-    };
-    text("layout_preset", "preset", &["lean", "browse", "focus"]);
-    text("theme", "theme", &["cinema", "paper", "classic"]);
-    text("appearance", "mode", &["dark", "light", "auto"]);
-    text(
-        "accent",
-        "accent",
-        &["amber", "highlighter", "blue", "teal", "green", "yellow"],
-    );
-    text(
-        "app_icon",
-        "icon",
-        &["reel-less", "sheet", "frame", "flake", "paper", "mono"],
-    );
-    text("shorts_on_home", "shorts", &["show", "fewer", "hide"]);
-    // Opt-in features default to off unless the page sends exactly `true`.
-    for (key, field) in [
-        ("addon_dislikes", "dislikes"),
-        ("addon_dearrow", "dearrow"),
-        ("addon_sponsorblock", "sponsorblock"),
-        ("memory_meter", "memory_meter"),
+    for (key, field, options) in [
+        ("look_surface", "surface", &SURFACES[..]),
+        ("look_colour", "colour", &COLOURS[..]),
     ] {
-        let on = v.get(field).and_then(|b| b.as_bool()) == Some(true);
-        out.push((key, on.to_string()));
+        if let Some(s) = allowed(v, field, options) {
+            out.push((key, s.to_owned()));
+        }
+    }
+    // A field the page leaves out stays as it is, so a replay changes nothing by itself.
+    for (key, field) in [
+        ("addon_sponsorblock", "sponsorblock"),
+        ("search_suggestions_online", "suggestions"),
+    ] {
+        if let Some(on) = v.get(field).and_then(|b| b.as_bool()) {
+            out.push((key, on.to_string()));
+        }
     }
     out.push((KEY_INTRO_DONE, "true".to_owned()));
     out
@@ -89,7 +95,7 @@ pub fn is_first_launch(settings: &dyn SettingsSink) -> bool {
 const BLOCK_ALL_BUT_FILE: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}}]"#;
 
 #[cfg(target_os = "macos")]
-pub use mac::{IntroError, Options, is_open, show, teardown};
+pub use mac::{IntroError, Options, is_open, picked, show, teardown};
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 pub use mac::{run_script, snapshot_png};
 
@@ -106,8 +112,9 @@ mod mac {
     use objc2::runtime::ProtocolObject;
     use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
     use objc2_app_kit::{
-        NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSModalResponse,
-        NSOpenPanel, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+        NSAnimatablePropertyContainer, NSAnimationContext, NSBackingStoreType,
+        NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSModalResponse, NSOpenPanel, NSWindow,
+        NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
     };
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{
@@ -115,10 +122,10 @@ mod mac {
         NSTimer, NSURL,
     };
     use objc2_web_kit::{
-        WKContentRuleList, WKContentRuleListStore, WKNavigation, WKNavigationAction,
-        WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
-        WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-        WKWebViewConfiguration, WKWebsiteDataStore,
+        WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKNavigation,
+        WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage,
+        WKScriptMessageHandler, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
+        WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
     };
 
     #[derive(Debug, thiserror::Error)]
@@ -136,8 +143,10 @@ mod mac {
         /// Test mode: an invisible, click-through window that is never activated.
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         pub hidden_test_window: bool,
-        /// Content size in points; defaults to 1100 x 720.
-        pub size: Option<(f64, f64)>,
+        /// Where the window goes, in screen points: Mica's own frame, so the film ends on Home.
+        pub frame: Option<CGRect>,
+        /// Test mode: the film plays without sound.
+        pub mute: bool,
     }
 
     struct Ivars {
@@ -236,18 +245,31 @@ mod mac {
                     for (k, v) in &pairs {
                         self.ivars().settings.set(k, v);
                     }
-                    schedule_teardown();
+                    self.fade_to_home();
                 }
                 Err(e) => eprintln!("intro: ignoring a message: {e}"),
             }
         }
 
+        /// The film's last picture is Home; let the real one through, then close.
+        fn fade_to_home(&self) {
+            const SECS: f64 = 0.35;
+            if let Some(w) = self.ivars().window.borrow().as_ref() {
+                w.setIgnoresMouseEvents(true);
+                NSAnimationContext::beginGrouping();
+                NSAnimationContext::currentContext().setDuration(SECS);
+                w.animator().setAlphaValue(0.0);
+                NSAnimationContext::endGrouping();
+            }
+            let block = RcBlock::new(|_t: NonNull<NSTimer>| teardown());
+            unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_repeats_block(SECS + 0.05, false, &block)
+            };
+        }
+
         fn pick_file(&self) {
             let mtm = self.mtm();
-            let (Some(window), Some(web)) = (
-                self.ivars().window.borrow().clone(),
-                self.ivars().webview.borrow().clone(),
-            ) else {
+            let Some(window) = self.ivars().window.borrow().clone() else {
                 return;
             };
             let panel = NSOpenPanel::openPanel(mtm);
@@ -269,15 +291,7 @@ mod mac {
                 let Some(path) = keep.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
                     return;
                 };
-                let name = std::path::Path::new(&path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
                 on_import(path);
-                if let Ok(arg) = serde_json::to_string(&serde_json::json!({ "name": name })) {
-                    let js = NSString::from_str(&format!("window.micaPicked({arg})"));
-                    unsafe { web.evaluateJavaScript_completionHandler(&js, None) };
-                }
             });
             panel.beginSheetModalForWindow_completionHandler(&window, &block);
         }
@@ -301,6 +315,20 @@ mod mac {
 
     thread_local! {
         static LIVE: RefCell<Option<Window>> = const { RefCell::new(None) };
+    }
+
+    /// Tell the page what became of the chosen file: how many channels were added, or why not.
+    pub fn picked(result: Result<usize, &str>) {
+        let reply = match result {
+            Ok(n) => serde_json::json!({ "count": n }),
+            Err(why) => serde_json::json!({ "error": why }),
+        };
+        LIVE.with(|l| {
+            if let Some(w) = l.borrow().as_ref() {
+                let js = NSString::from_str(&format!("window.micaPicked({reply})"));
+                unsafe { w.web.evaluateJavaScript_completionHandler(&js, None) };
+            }
+        });
     }
 
     /// True while the intro window exists.
@@ -341,8 +369,9 @@ mod mac {
             return Ok(());
         }
         let dir = resource_dir()?;
-        let (w, h) = options.size.unwrap_or((1100.0, 720.0));
-        let frame = CGRect::new(CGPoint::ZERO, CGSize::new(w, h));
+        let frame = options
+            .frame
+            .unwrap_or(CGRect::new(CGPoint::ZERO, CGSize::new(1280.0, 800.0)));
 
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -351,31 +380,39 @@ mod mac {
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
                     | NSWindowStyleMask::Miniaturizable
-                    | NSWindowStyleMask::Resizable,
+                    | NSWindowStyleMask::Resizable
+                    | NSWindowStyleMask::FullSizeContentView,
                 NSBackingStoreType::Buffered,
                 false,
             )
         };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str("Welcome to Mica"));
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setContentMinSize(CGSize::new(900.0, 600.0));
         window.setBackgroundColor(Some(&NSColor::blackColor()));
 
         let config = unsafe { WKWebViewConfiguration::new(mtm) };
         unsafe {
             config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+            // The film starts by itself, with its music.
+            config.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::None);
         }
         let controller = unsafe { config.userContentController() };
+        let mut source = page_state(&*settings, options.mute);
         if options.reduce_motion {
-            let script = unsafe {
-                WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                    mtm.alloc(),
-                    &NSString::from_str("window.__micaReduce=true;"),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    true,
-                )
-            };
-            unsafe { controller.addUserScript(&script) };
+            source.push_str("window.__micaReduce=true;");
         }
+        let script = unsafe {
+            WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                mtm.alloc(),
+                &NSString::from_str(&source),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                true,
+            )
+        };
+        unsafe { controller.addUserScript(&script) };
 
         let this = mtm.alloc::<Delegate>().set_ivars(Ivars {
             settings,
@@ -415,7 +452,10 @@ mod mac {
             window.setIgnoresMouseEvents(true);
             window.orderBack(None);
         } else {
-            window.center();
+            match options.frame {
+                Some(f) => window.setFrame_display(f, false),
+                None => window.center(),
+            }
             window.makeKeyAndOrderFront(None);
         }
 
@@ -592,30 +632,36 @@ mod tests {
     #[test]
     fn maps_a_full_finish_message() {
         let p = finish(
-            r#"{"type":"finish","preset":"focus","theme":"paper","mode":"auto","accent":"teal","icon":"reel-less","source":"takeout","shorts":"hide","dislikes":true,"dearrow":false,"memory_meter":true}"#,
+            r#"{"type":"finish","surface":"ice","colour":"ocean","sponsorblock":true,"suggestions":false}"#,
         );
-        assert_eq!(get(&p, "layout_preset"), Some("focus"));
-        assert_eq!(get(&p, "theme"), Some("paper"));
-        assert_eq!(get(&p, "appearance"), Some("system"));
-        assert_eq!(get(&p, "accent"), Some("teal"));
-        assert_eq!(get(&p, "app_icon"), Some("reel_less"));
-        assert_eq!(get(&p, "shorts_on_home"), Some("hide"));
-        assert_eq!(get(&p, "addon_dislikes"), Some("true"));
-        assert_eq!(get(&p, "addon_dearrow"), Some("false"));
-        assert_eq!(get(&p, "memory_meter"), Some("true"));
+        assert_eq!(get(&p, "look_surface"), Some("ice"));
+        assert_eq!(get(&p, "look_colour"), Some("ocean"));
+        assert_eq!(get(&p, "addon_sponsorblock"), Some("true"));
+        assert_eq!(get(&p, "search_suggestions_online"), Some("false"));
         assert_eq!(get(&p, KEY_INTRO_DONE), Some("true"));
     }
 
     #[test]
-    fn dislikes_default_to_off_and_bad_values_are_dropped() {
-        let p = finish(r#"{"type":"finish","accent":"red","preset":"x","dislikes":"yes"}"#);
-        assert_eq!(get(&p, "addon_dislikes"), Some("false"));
-        assert_eq!(get(&p, "addon_dearrow"), Some("false"));
-        assert_eq!(get(&p, "addon_sponsorblock"), Some("false"));
-        assert_eq!(get(&p, "memory_meter"), Some("false"));
-        assert_eq!(get(&p, "accent"), None);
-        assert_eq!(get(&p, "layout_preset"), None);
-        assert_eq!(get(&p, KEY_INTRO_DONE), Some("true"));
+    fn missing_and_bad_values_change_nothing() {
+        let p = finish(r#"{"type":"finish","surface":"lava","colour":"red","sponsorblock":"yes"}"#);
+        assert_eq!(p, [(KEY_INTRO_DONE, "true".to_owned())]);
+    }
+
+    #[test]
+    fn the_page_hears_the_look_only_on_a_replay() {
+        let s = MemorySettings::default();
+        s.set("look_surface", "moon");
+        s.set("addon_sponsorblock", "true");
+        assert!(page_state(&s, false).contains(r#""surface":null"#));
+        s.set(KEY_INTRO_DONE, "true");
+        let state = page_state(&s, true);
+        for part in [
+            r#""surface":"moon""#,
+            r#""sponsorblock":true"#,
+            r#""mute":true"#,
+        ] {
+            assert!(state.contains(part), "{part} in {state}");
+        }
     }
 
     #[test]

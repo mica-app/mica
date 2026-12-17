@@ -1437,6 +1437,9 @@ impl Delegate {
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.
                         other if other.starts_with("wheel:") => d.test_wheel(other),
                         "switches" => d.test_switches(),
+                        // `intro:<script>` runs in the first-run film's page.
+                        a if a.starts_with("intro:") => crate::intro::run_script(&a[6..]),
+                        "replay" => crate::startup::replay_intro(d.mtm()),
                         // `click:600:300`, `rclick:600:300`: real mouse events, from the top left.
                         other if other.contains("click:") => d.test_click(other),
                         other => {
@@ -1873,6 +1876,12 @@ impl Delegate {
     }
 
     // ---- Router ----
+
+    /// Build the page that is open again, after its data changed elsewhere.
+    pub(crate) fn reload_page(&self) {
+        let route = self.ivars().route.borrow().clone();
+        self.show(route);
+    }
 
     /// Go to `route`, remembering where we were (back) and clearing forward.
     /// Navigate with the main window raised first (the caller may be Settings or the ⌘K bar).

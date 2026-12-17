@@ -1668,7 +1668,6 @@ mod tests {
         "intro_done",
         "stone_switched",
         "sponsorblock_migrated",
-        "import_pending_path",
         "background_picture",
         "shortcut_overrides",
         "sidebar_order",

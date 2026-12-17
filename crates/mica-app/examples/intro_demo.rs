@@ -44,7 +44,8 @@ fn main() {
     let options = intro::Options {
         reduce_motion: args.iter().any(|a| a == "--reduce-motion"),
         hidden_test_window: true,
-        size: Some((1280.0, 800.0)),
+        frame: None,
+        mute: true,
     };
     let imported = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
     let sink = imported.clone();
@@ -65,44 +66,26 @@ fn main() {
 
     spin(3.0);
     intro::run_script(
-        "[typeof show, typeof SC, typeof cur, typeof gl, document.fonts.check('600 20px Inter'), String(reduce)].join()",
+        "[mode, !!gl, document.fonts.check('600 20px Inter'), String(reduced)].join()",
     );
     spin(0.5);
     if let Some(dir) = arg(&args, "--shots=") {
-        intro::snapshot_png(format!("{dir}/scene-0-hello.png"));
-        spin(1.0);
-        for (i, name) in [
-            "presets",
-            "theme",
-            "import",
-            "noads",
-            "pip",
-            "downloads",
-            "done",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let n = i + 1;
-            intro::run_script(&format!("show({n})"));
-            spin(2.0);
-            intro::run_script(
-                "[document.hidden, cur, document.querySelector('.scene.on')?.dataset.name, document.visibilityState].join()",
-            );
-            spin(0.3);
-            intro::snapshot_png(format!("{dir}/scene-{n}-{name}.png"));
-            spin(1.0);
+        for secs in [2, 5, 7, 9, 11, 13, 15, 17, 19, 20, 21] {
+            intro::run_script(&format!("restart();t0=performance.now()-{secs}000;1"));
+            spin(0.2);
+            intro::snapshot_png(format!("{dir}/film-{secs:02}.png"));
+            spin(0.8);
         }
     }
     if args.iter().any(|a| a == "--probe") {
         intro::run_script(
             "window.__t=[];for(const u of ['https://example.com/','http://example.com/x.png']){fetch(u,{mode:'no-cors'}).then(()=>__t.push('LOADED '+u)).catch(e=>__t.push('blocked '+u))};\
              const i=new Image();i.onload=()=>__t.push('IMG LOADED');i.onerror=()=>__t.push('img blocked');i.src='https://example.com/a.png';\
-             micaPicked({name:'subscriptions.csv'});window.__f=0;const o=window.requestAnimationFrame;window.requestAnimationFrame=f=>{__f++;return o(f)};'started'",
+             micaPicked({count:3});window.__f=0;const o=window.requestAnimationFrame;window.requestAnimationFrame=f=>{__f++;return o(f)};'started'",
         );
         spin(2.0);
         intro::run_script(
-            "__t.join(' | ')+' | note: '+document.getElementById('importNote').textContent+' | rAF calls in 2.5s: '+__f+' | grain bg: '+getComputedStyle(document.querySelector('.grain')).backgroundImage.slice(0,30)",
+            "__t.join(' | ')+' | note: '+document.getElementById('note').textContent+' | rAF calls in 2.5s: '+__f",
         );
         spin(0.5);
     }
@@ -111,7 +94,7 @@ fn main() {
         .unwrap_or(0.0);
     spin(open);
     println!("open_done; finishing");
-    intro::run_script("finish()");
+    intro::run_script("choose();setTimeout(go,300);1");
     let t0 = Instant::now();
     while intro::is_open() && t0.elapsed() < Duration::from_secs(5) {
         spin(0.05);
@@ -123,15 +106,10 @@ fn main() {
     );
     for k in [
         "intro_done",
-        "layout_preset",
-        "theme",
-        "appearance",
-        "accent",
-        "app_icon",
-        "shorts_on_home",
-        "addon_dislikes",
-        "addon_dearrow",
-        "memory_meter",
+        "look_surface",
+        "look_colour",
+        "addon_sponsorblock",
+        "search_suggestions_online",
     ] {
         println!("{k}={:?}", settings.get(k));
     }

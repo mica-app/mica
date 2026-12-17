@@ -420,7 +420,6 @@ settings! {
     Layout: LayoutPreset = "layout_preset", LayoutPreset::Browse;
     AppIcon: AppIconName = "app_icon", AppIconName::ReelLess;
     /// A Takeout or OPML file chosen in the intro, waiting for the importer.
-    ImportPending: String = "import_pending_path", String::new();
     SponsorSkip: bool = "addon_sponsorblock", false;
     DislikeCounts: bool = "addon_dislikes", false;
     ClickbaitFilter: bool = "addon_dearrow", false;
