@@ -110,6 +110,10 @@ pub(crate) struct Input {
     pub minutes: Option<u32>,
     /// Each refresh moves the large picture on to the next video.
     pub hero_pick: usize,
+    /// Shorts are left out of every row and the large picture.
+    pub hide_shorts: bool,
+    /// Categories that stay on Home even when nothing loads for them.
+    pub keep: Vec<String>,
 }
 
 /// "1:02:15" or "4:33" as seconds; `None` for live, missing or odd text.
@@ -210,6 +214,21 @@ pub(crate) fn plan(i: &Input) -> Vec<Row> {
         }
     }
     dedupe(&mut rows);
+    if i.hide_shorts {
+        rows.retain(|r| r.id != "shorts");
+        for r in &mut rows {
+            r.items.retain(|v| !v.short);
+        }
+    }
+    for r in &mut rows {
+        if r.items.is_empty()
+            && r.id.starts_with("topic:")
+            && !r.id.ends_with("#2")
+            && mica_core::categories::has(&i.keep, &r.title)
+        {
+            r.empty = Some("Nothing to show right now. Try the refresh button.");
+        }
+    }
     // The length row stays while any video has a known length, so another length can be
     // picked; its cards give way to a line.
     let any_length = i
@@ -241,9 +260,15 @@ pub(crate) const TARGET_LINES: usize = 6;
 /// The categories that get a second (or third) line so Home keeps its depth after rows
 /// are removed: the first ones in the list (the most-watched come first when known),
 /// handed round in turn, at most three lines each.
-pub(crate) fn extra_lines(names: &[String]) -> Vec<(String, usize)> {
-    let mut out: Vec<(String, usize)> = names.iter().map(|n| (n.clone(), 0)).collect();
-    let mut want = TARGET_LINES.saturating_sub(names.len());
+pub(crate) fn extra_lines(names: &[String], fav: &[String]) -> Vec<(String, usize)> {
+    use mica_core::categories::has;
+    // A favourite always gets one more line than the others.
+    let mut out: Vec<(String, usize)> = names
+        .iter()
+        .map(|n| (n.clone(), usize::from(has(fav, n))))
+        .collect();
+    let favs = out.iter().filter(|(_, k)| *k > 0).count();
+    let mut want = TARGET_LINES.saturating_sub(names.len() + favs);
     while want > 0 && !out.is_empty() && out.iter().any(|(_, k)| *k < 2) {
         for (_, k) in out.iter_mut() {
             if want > 0 && *k < 2 {
@@ -259,25 +284,93 @@ pub(crate) fn extra_lines(names: &[String]) -> Vec<(String, usize)> {
 /// What the large picture shows: carry on first (the rest as small pictures), else the
 /// newest from subscriptions, else the first of the mix for a new user.
 pub(crate) fn hero(i: &Input) -> Option<Hero> {
-    if !i.carry_on.is_empty() {
-        let n = i.carry_on.len();
+    let ok = |v: &&VideoItem| !(i.hide_shorts && v.short);
+    let carry: Vec<&VideoItem> = i.carry_on.iter().filter(ok).collect();
+    if !carry.is_empty() {
+        let n = carry.len();
         let at = i.hero_pick % n;
         return Some(Hero {
-            item: i.carry_on[at].clone(),
+            item: carry[at].clone(),
             carrying: true,
             others: (1..n)
                 .take(5)
-                .map(|k| i.carry_on[(at + k) % n].clone())
+                .map(|k| carry[(at + k) % n].clone())
                 .collect(),
         });
     }
-    let pool: Vec<&VideoItem> = i.fresh.iter().chain(&i.mix).collect();
+    let pool: Vec<&VideoItem> = i.fresh.iter().chain(&i.mix).filter(ok).collect();
     let item = (*pool.get(i.hero_pick % pool.len().max(1))?).clone();
     Some(Hero {
         item,
         carrying: false,
         others: Vec::new(),
     })
+}
+
+/// What a right-click on a category can mark.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Mark {
+    Keep,
+    Favourite,
+    Never,
+}
+
+/// The stored lists of Home's categories, read and written together.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub(crate) struct Lists {
+    pub list: Vec<String>,
+    pub off: Vec<String>,
+    pub fav: Vec<String>,
+    pub keep: Vec<String>,
+    pub never: Vec<String>,
+}
+
+impl Lists {
+    pub(crate) fn load() -> Lists {
+        use crate::state::get;
+        use mica_core::{categories::parse, settings as s};
+        Lists {
+            list: parse(&get::<s::HomeCategories>()),
+            off: parse(&get::<s::HomeCategoriesOff>()),
+            fav: parse(&get::<s::HomeCategoriesFav>()),
+            keep: parse(&get::<s::HomeCategoriesKeep>()),
+            never: parse(&get::<s::HomeCategoriesNever>()),
+        }
+    }
+
+    pub(crate) fn save(&self) {
+        use mica_core::{categories::join, settings as s};
+        let st = crate::state::settings();
+        st.set::<s::HomeCategories>(join(&self.list));
+        st.set::<s::HomeCategoriesOff>(join(&self.off));
+        st.set::<s::HomeCategoriesFav>(join(&self.fav));
+        st.set::<s::HomeCategoriesKeep>(join(&self.keep));
+        st.set::<s::HomeCategoriesNever>(join(&self.never));
+    }
+
+    /// Apply `mark` to `name`; returns the line to tell the person.
+    pub(crate) fn apply(&mut self, name: &str, mark: Mark) -> String {
+        use mica_core::categories as c;
+        match mark {
+            Mark::Keep if c::toggle(&mut self.keep, name) => {
+                format!("{name} always stays on Home")
+            }
+            Mark::Keep => format!("{name} can leave Home again"),
+            Mark::Favourite if c::toggle_favourite(&mut self.list, &mut self.fav, name) => {
+                format!("{name} is a favourite: first on Home, with more videos")
+            }
+            Mark::Favourite => format!("{name} is no longer a favourite"),
+            Mark::Never => {
+                c::never(
+                    &mut self.list,
+                    [&mut self.fav, &mut self.off, &mut self.keep],
+                    &mut self.never,
+                    name,
+                );
+                format!("{name} will not show again. Bring it back in Settings > Home.")
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -287,13 +380,68 @@ mod tests {
     #[test]
     fn removed_rows_hand_their_depth_to_the_rest() {
         let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(extra_lines(&n(&["a", "b", "c", "d", "e", "f"])).is_empty());
+        assert!(extra_lines(&n(&["a", "b", "c", "d", "e", "f"]), &[]).is_empty());
         assert_eq!(
-            extra_lines(&n(&["a", "b", "c", "d"])),
+            extra_lines(&n(&["a", "b", "c", "d"]), &[]),
             [("a".into(), 1), ("b".into(), 1)]
         );
-        assert_eq!(extra_lines(&n(&["a"])), [("a".into(), 2)]);
-        assert!(extra_lines(&[]).is_empty());
+        assert_eq!(extra_lines(&n(&["a"]), &[]), [("a".into(), 2)]);
+        assert!(extra_lines(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_favourite_always_gets_more_videos() {
+        let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let six = n(&["a", "b", "c", "d", "e", "f"]);
+        assert_eq!(extra_lines(&six, &n(&["C"])), [("c".into(), 1)]);
+    }
+
+    #[test]
+    fn marks_change_the_lists_and_never_clears_the_others() {
+        let mut l = Lists {
+            list: vec!["A".into(), "B".into(), "C".into()],
+            ..Default::default()
+        };
+        assert!(l.apply("B", Mark::Keep).contains("always stays"));
+        assert!(l.apply("C", Mark::Favourite).contains("favourite"));
+        assert_eq!(l.list, ["C", "A", "B"]);
+        l.apply("C", Mark::Never);
+        assert_eq!(l.list, ["A", "B"]);
+        assert!(l.fav.is_empty() && l.never == ["C"]);
+        l.apply("B", Mark::Never);
+        assert!(l.keep.is_empty());
+    }
+
+    #[test]
+    fn hiding_shorts_empties_every_row_and_a_kept_category_says_so() {
+        let short = |id: &str| VideoItem {
+            id: id.into(),
+            short: true,
+            ..Default::default()
+        };
+        let input = Input {
+            shorts: vec![short("s1")],
+            mix: vec![short("s2"), v("a", Some("9:00"))],
+            topics: vec![
+                ("Music".into(), vec![short("s3")]),
+                ("News".into(), vec![short("s4")]),
+            ],
+            hide_shorts: true,
+            keep: vec!["music".into()],
+            ..Default::default()
+        };
+        let rows = plan(&input);
+        let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["length", "topic:Music"]);
+        assert!(rows[1].items.is_empty() && rows[1].empty.is_some());
+        assert!(rows[0].items.iter().all(|v| !v.short));
+        let mut input = input;
+        input.hide_shorts = false;
+        assert!(plan(&input).iter().any(|r| r.id == "shorts"));
+        input.hide_shorts = true;
+        input.carry_on = vec![short("c")];
+        input.mix.clear();
+        assert!(hero(&input).is_none());
     }
 
     #[test]
