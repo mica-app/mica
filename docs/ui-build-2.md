@@ -267,6 +267,18 @@ Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The
 - Right-click on a category on Home or in Settings: Always keep on Home, Mark as favourite (moves to the top and gets more videos), Never show, Remove category.
 - Hiding Shorts: the switch moves to Settings > Home, removes Shorts from every row at once, and a second switch removes Shorts from the bar.
 
+### Installed on 17 December, 10:31
+
+In the app: the first-run film, light sweep at launch, category menu, Shorts switches, even spacing, profiles, full screen faults, Cinema, captions that can be sized and moved, even volume, 1440p and 2160p on request, shorter blocks when a video opens. Memory 39.5 / 103.3 / 52.9 MB.
+
+Open after that build:
+- Launch still blocks 70 to 190 ms. Splitting it in turns (d305099) stopped the search from opening and was reverted; find out why before trying again. Clicking a card blocks 21 to 35 ms, Home lists 14 to 25 ms.
+- Captions are probably missing in Picture in Picture. HDR is not offered (it needs its own display path).
+- 2160p holds about 530 MB while it plays; the menu says it uses more memory.
+- Cinema sound: the owner found version 1 and 2 crackling and too alike; version 3 waits for a verdict. Not in the app.
+- The search bar on Home scrolls away with the page; YouTube's stays. Ask the owner.
+- To be tried by the owner: real full screen and Cinema, three-finger swipe, scrolling over a row, Touch ID, dragging captions, the quality menu.
+
 ### Full screen, 16 December
 
 The owner found the search bar covered, small pictures blank and Up next gone in full screen; fixed the same night. Every build is tried in both sizes from now on (`full` and `window` in MICA_TEST_STEPS). Still to fix, from reading the code: moving a video that is in its own full screen to the corner leaves it stuck; Cmd-K and / open behind it; faded controls still take clicks and the pointer stays; the menu item uses the key window; 1080 limit stays after full screen; Up next touches the top edge. Real full screen has to be tried on a Mac whose screen is free.
