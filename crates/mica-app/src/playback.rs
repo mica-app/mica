@@ -333,6 +333,10 @@ struct Controls {
     gap_view: Retained<NSView>,
     /// Full screen: darkens the picture under the controls, so they show on a bright video.
     shade: Retained<objc2_quartz_core::CAGradientLayer>,
+    /// The whole timeline, light behind the part that has played, so it shows on any picture.
+    rail: Retained<NSView>,
+    /// The part of the rail that has played.
+    played: Retained<objc2_quartz_core::CALayer>,
 }
 
 struct Notice {
@@ -722,17 +726,34 @@ fn build_controls(mtm: MainThreadMarker) {
         host.addSubview(v);
     }
     crate::cinema::attach(mtm, &host);
+    let rail = crate::ui::skeleton::shape(mtm, 3.0);
+    if let Some(l) = rail.layer() {
+        l.setBackgroundColor(Some(&color_a(0xFFFFFF, 0.30).CGColor()));
+        l.setShadowColor(Some(&color(0x000000).CGColor()));
+        l.setShadowOpacity(0.7);
+        l.setShadowRadius(4.0);
+        l.setShadowOffset(objc2_core_foundation::CGSize::new(0.0, 0.0));
+    }
+    let played = objc2_quartz_core::CALayer::new();
+    played.setBackgroundColor(Some(&color(0xFFFFFF).CGColor()));
+    played.setCornerRadius(3.0);
+    if let Some(l) = rail.layer() {
+        l.addSublayer(&played);
+    }
+    host.addSubview_positioned_relativeTo(&rail, NSWindowOrderingMode::Below, Some(&seek));
     let shade = objc2_quartz_core::CAGradientLayer::new();
     let (top, bottom) = (
         color_a(0x000000, 0.0).CGColor(),
-        color_a(0x000000, 0.72).CGColor(),
+        color_a(0x000000, 0.92).CGColor(),
     );
+    let middle = color_a(0x000000, 0.55).CGColor();
     // SAFETY: CGColor objects are what the layer expects.
     unsafe {
         let as_obj =
             |c: &Retained<objc2_core_graphics::CGColor>| &*(&**c as *const _ as *const AnyObject);
         shade.setColors(Some(&objc2_foundation::NSArray::from_slice(&[
             as_obj(&top),
+            as_obj(&middle),
             as_obj(&bottom),
         ])));
     }
@@ -763,6 +784,8 @@ fn build_controls(mtm: MainThreadMarker) {
             gaps: std::cell::RefCell::new(Vec::new()),
             gap_view,
             shade,
+            rail,
+            played,
         })
     });
 }
@@ -1092,7 +1115,7 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
                 let (a, b) = p.seekable()?;
                 p.seek_to(a + crate::keys::percent_position(n, b - a));
             } else {
-                p.seek_to(crate::keys::percent_position(n, p.duration()));
+                p.seek_near(crate::keys::percent_position(n, p.duration()));
             }
             Some(format!("{}%", u32::from(n) * 10))
         })
@@ -1641,11 +1664,14 @@ fn on_seek_slider(v: f64) {
     }
     with(|s| {
         s.dragging = dragging;
+        if let Some(c) = &s.controls {
+            c.paint_played();
+        }
         if !dragging && let Some(p) = &s.player {
             match p.seekable().filter(|_| p.is_live()) {
                 Some((a, b)) => p.seek_to(a + v * (b - a)),
                 None if p.is_live() => {}
-                None => p.seek_to(v * p.duration()),
+                None => p.seek_near(v * p.duration()),
             }
         }
     });
@@ -2104,17 +2130,30 @@ fn refresh() {
                 // The timeline is the part that can still be rewound.
                 if let Some((a, b)) = p.seekable() {
                     c.seek.setDoubleValue(((pos - a) / (b - a)).clamp(0.0, 1.0));
+                    c.paint_played();
                 }
             } else if dur > 0.0 {
                 c.seek.setDoubleValue(pos / dur);
+                c.paint_played();
             }
         }
     });
 }
 
 impl Controls {
-    fn views(&self) -> [&NSView; 15] {
+    /// Solid white up to the knob, which travels inside the slider's own ends.
+    fn paint_played(&self) {
+        let w = self.rail.frame().size.width;
+        let to = 6.0 + self.seek.doubleValue().clamp(0.0, 1.0) * (w - 12.0);
+        objc2_quartz_core::CATransaction::begin();
+        objc2_quartz_core::CATransaction::setDisableActions(true);
+        self.played.setFrame(rect(0.0, 0.0, to.max(0.0), 6.0));
+        objc2_quartz_core::CATransaction::commit();
+    }
+
+    fn views(&self) -> [&NSView; 16] {
         [
+            &self.rail,
             &self.gap_view,
             &self.play,
             &self.next,
@@ -2304,7 +2343,7 @@ pub(crate) fn relayout() {
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
             c.shade.setHidden(!full);
-            c.shade.setFrame(rect(0.0, h - 190.0, w, 190.0));
+            c.shade.setFrame(rect(0.0, h - 210.0, w, 210.0));
             objc2_quartz_core::CATransaction::commit();
             if mini {
                 c.seek
@@ -2319,7 +2358,15 @@ pub(crate) fn relayout() {
                 c.go_live
                     .setFrame(rect(w - 16.0 - 76.0, y + 11.0, 76.0, 24.0));
             }
-            c.gap_view.setFrame(c.seek.frame());
+            let sf = c.seek.frame();
+            c.gap_view.setFrame(sf);
+            c.rail.setFrame(rect(
+                sf.origin.x + 2.0,
+                sf.origin.y + (sf.size.height - 6.0) / 2.0,
+                (sf.size.width - 4.0).max(0.0),
+                6.0,
+            ));
+            c.paint_played();
             let row = y + 38.0;
             c.play.setFrame(rect(8.0, row, 36.0, 36.0));
             c.next.setFrame(rect(46.0, row, 36.0, 36.0));

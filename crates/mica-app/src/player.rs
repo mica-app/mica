@@ -11,7 +11,7 @@ use dispatch2::DispatchQueue;
 use mica_yt::YtError;
 use mica_yt::hls::{self, Cap};
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
 use objc2_av_foundation::{
     AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest,
@@ -23,13 +23,14 @@ use objc2_core_foundation::CGSize;
 use objc2_core_media::CMTime;
 use objc2_foundation::{
     NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSOperationQueue,
-    NSRect, NSURL, ns_string,
+    NSRect, NSTimer, NSURL, ns_string,
 };
 
 /// Forward buffer (seconds): 2 at the start, so the first picture comes fast, then enough
 /// to ride out a short dip of the network, +1 after each stall.
 const BUFFER_START: f64 = 2.0;
 const BUFFER_STEADY: f64 = 6.0;
+const BUFFER_JUMP: f64 = 1.0;
 const BUFFER_MAX: f64 = 10.0;
 /// Auto never shows fewer lines than this unless the network is too slow for it.
 const AUTO_FLOOR: u32 = 480;
@@ -171,7 +172,90 @@ pub fn prepare(raw_master: &str, height: Height, low_ok: bool) -> Result<String,
     })
 }
 
+/// Jumps of one player. While one is on its way later ones wait for it, so quick presses
+/// add up to one jump; but never longer than `PATIENCE`, when the first has far to load.
+#[derive(Clone, Default)]
+struct Jump(Rc<JumpState>);
+
+#[derive(Default)]
+struct JumpState {
+    /// Where the person wants to be; `None` when nothing is on its way.
+    want: Cell<Option<f64>>,
+    /// How far from there it may land, in seconds.
+    slack: Cell<f64>,
+    /// The jump AVPlayer is working on, and its number.
+    going: Cell<Option<f64>>,
+    number: Cell<u32>,
+    since: Cell<Option<std::time::Instant>>,
+}
+
+const PATIENCE: f64 = 0.25;
+/// Half the usual 5 seconds between pictures that stand on their own.
+const NEAR: f64 = 2.6;
+
+impl Jump {
+    fn to(&self, player: &Retained<AVPlayer>, item: &Retained<AVPlayerItem>, t: f64, slack: f64) {
+        self.0.want.set(Some(t));
+        self.0.slack.set(slack);
+        if self.0.going.get().is_none() {
+            self.send(player, item);
+            return;
+        }
+        let (me, p, i, n) = (
+            self.clone(),
+            player.clone(),
+            item.clone(),
+            self.0.number.get(),
+        );
+        let late = RcBlock::new(move |_t: NonNull<NSTimer>| {
+            if me.0.number.get() == n && me.0.want.get() != me.0.going.get() {
+                me.send(&p, &i);
+            }
+        });
+        // SAFETY: the block only touches main-thread state.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PATIENCE, false, &late) };
+    }
+
+    fn send(&self, player: &Retained<AVPlayer>, item: &Retained<AVPlayerItem>) {
+        let Some(t) = self.0.want.get() else { return };
+        let n = self.0.number.get().wrapping_add(1);
+        self.0.number.set(n);
+        self.0.going.set(Some(t));
+        self.0.since.set(Some(std::time::Instant::now()));
+        let (me, p, i) = (self.clone(), player.clone(), item.clone());
+        let done = RcBlock::new(move |_finished: Bool| {
+            #[cfg(feature = "test-hooks")]
+            if MainThreadMarker::new().is_none() {
+                eprintln!("jump: OFF MAIN THREAD");
+            }
+            // A later jump replaced this one.
+            if me.0.number.get() != n {
+                return;
+            }
+            if me.0.want.get() == Some(t) {
+                me.0.want.set(None);
+                me.0.going.set(None);
+            } else {
+                me.send(&p, &i);
+            }
+        });
+        let slack = self.0.slack.get();
+        // Skips are exact: the default lands on the start of a segment, up to 5 seconds early, where
+        // a second press on "forward" went nowhere.
+        // SAFETY: plain call on the main thread; the handler comes back on the main thread.
+        unsafe {
+            player.seekToTime_toleranceBefore_toleranceAfter_completionHandler(
+                CMTime::with_seconds(t, 600),
+                CMTime::with_seconds(slack, 600),
+                CMTime::with_seconds(slack, 600),
+                &done,
+            )
+        };
+    }
+}
+
 pub struct Player {
+    jump: Jump,
     player: Retained<AVPlayer>,
     item: Retained<AVPlayerItem>,
     layer: Retained<AVPlayerLayer>,
@@ -189,7 +273,7 @@ pub struct Player {
     /// Even-volume multiplier for this video; the person's own volume is untouched.
     gain: f32,
     /// Where playback began, to know when it has run steadily for a while.
-    began: f64,
+    began: Cell<f64>,
     /// The filtered master, for the film's own sound rendition (Cinema sound).
     master: String,
     /// Cinema's own sound; exists only while Cinema plays it.
@@ -312,6 +396,7 @@ impl Player {
             };
             player.play();
             Player {
+                jump: Jump::default(),
                 player,
                 item,
                 layer,
@@ -323,7 +408,7 @@ impl Player {
                 lines: Cell::new(max_lines),
                 live: Cell::new(false),
                 gain,
-                began: start,
+                began: Cell::new(start),
                 master: kept_master,
                 sound: std::cell::RefCell::new(None),
                 #[cfg(feature = "test-hooks")]
@@ -382,6 +467,10 @@ impl Player {
     }
 
     pub fn position(&self) -> f64 {
+        // On the way to a jump the person is already where they asked to be.
+        if let Some(t) = self.jump.0.want.get() {
+            return t;
+        }
         // SAFETY: property read.
         let s = unsafe { self.player.currentTime().seconds() };
         if s.is_finite() { s.max(0.0) } else { 0.0 }
@@ -472,6 +561,15 @@ impl Player {
     }
 
     pub fn seek_to(&self, secs: f64) {
+        self.jump_to(secs, 0.0);
+    }
+
+    /// A click on the timeline or 0 to 9: the nearest picture that can show at once.
+    pub fn seek_near(&self, secs: f64) {
+        self.jump_to(secs, NEAR);
+    }
+
+    fn jump_to(&self, secs: f64, slack: f64) {
         let d = self.duration();
         let t = if self.live.get() {
             // Never outside what can be rewound; a stream without a range yet stays put.
@@ -484,8 +582,14 @@ impl Player {
         } else {
             secs.max(0.0)
         };
-        // SAFETY: plain call.
-        unsafe { self.player.seekToTime(CMTime::with_seconds(t, 600)) };
+        self.jump.to(&self.player, &self.item, t, slack);
+        // A short buffer lets the picture start at once; `tick` makes it long again.
+        self.buffer.set(BUFFER_JUMP);
+        self.began.set(t);
+        // SAFETY: plain property write on the main thread.
+        unsafe { self.item.setPreferredForwardBufferDuration(BUFFER_JUMP) };
+        #[cfg(feature = "test-hooks")]
+        self.watch_jump(t);
     }
 
     pub fn play(&self) {
@@ -745,12 +849,24 @@ impl Player {
     /// for 3 ticks, kick it with `playImmediatelyAtRate`: AVPlayer's refill check can wait
     /// on a timebase that stopped (spike 1, "3-second freeze").
     pub fn tick(&self) -> bool {
+        // A jump whose end was never reported must not hold the clock still.
+        let lost = self
+            .jump
+            .0
+            .since
+            .get()
+            .is_some_and(|t| t.elapsed().as_secs() >= 4);
+        if lost && self.is_playing_media() {
+            self.jump.0.want.set(None);
+            self.jump.0.going.set(None);
+            self.jump.0.since.set(None);
+        }
         let pos = self.position();
         #[cfg(feature = "test-hooks")]
         if std::env::var_os("MICA_TEST_QUALITY").is_some() {
             self.log_quality(pos);
         }
-        if self.buffer.get() < BUFFER_STEADY && pos > self.began + 8.0 && !self.is_live() {
+        if self.buffer.get() < BUFFER_STEADY && pos > self.began.get() + 8.0 && !self.is_live() {
             self.buffer.set(BUFFER_STEADY);
             // SAFETY: plain property write on the main thread.
             unsafe { self.item.setPreferredForwardBufferDuration(BUFFER_STEADY) };
@@ -778,6 +894,41 @@ impl Player {
 
 #[cfg(feature = "test-hooks")]
 impl Player {
+    /// How long after a jump the picture moves again.
+    fn watch_jump(&self, to: f64) {
+        if std::env::var_os("MICA_TEST_QUALITY").is_none() {
+            return;
+        }
+        let began = std::time::Instant::now();
+        let (player, item, probe) = (self.player.clone(), self.item.clone(), self.probe.clone());
+        let frames = Cell::new(0);
+        let block = RcBlock::new(move |t: NonNull<NSTimer>| {
+            // SAFETY: property reads on the main thread; the timer is the block's own.
+            unsafe {
+                let now = item.currentTime();
+                if player.timeControlStatus() == AVPlayerTimeControlStatus::Playing
+                    && now.seconds() > to - 12.0
+                    && probe.hasNewPixelBufferForItemTime(now)
+                {
+                    let _ = probe
+                        .copyPixelBufferForItemTime_itemTimeForDisplay(now, std::ptr::null_mut());
+                    frames.set(frames.get() + 1);
+                }
+                let ms = began.elapsed().as_millis();
+                if frames.get() >= 3 || ms > 15_000 {
+                    eprintln!(
+                        "jump: to={to:.0} moving after {ms} ms, at {:.1}, lines {}",
+                        now.seconds(),
+                        item.presentationSize().height
+                    );
+                    t.as_ref().invalidate();
+                }
+            }
+        });
+        // SAFETY: the block only reads main-thread state.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.008, true, &block) };
+    }
+
     pub fn test_stalls(&self) {
         self.stalls.set(STALLS_FOR_LOW);
     }
