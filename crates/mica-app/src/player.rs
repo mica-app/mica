@@ -368,7 +368,12 @@ impl Player {
                 player.setMuted(true);
             }
             if start > 1.0 {
-                player.seekToTime(CMTime::with_seconds(start, 600));
+                // Exactly where it was left, not at the start of that segment.
+                player.seekToTime_toleranceBefore_toleranceAfter(
+                    CMTime::with_seconds(start, 600),
+                    CMTime::with_seconds(0.0, 600),
+                    CMTime::with_seconds(0.5, 600),
+                );
             }
             let layer = AVPlayerLayer::playerLayerWithPlayer(Some(&player));
             let (s2, b2, i2) = (stalls.clone(), buffer.clone(), item.clone());

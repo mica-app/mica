@@ -806,6 +806,8 @@ impl Delegate {
         };
         let shifted = if flags.contains(NSEventModifierFlags::Shift) && key == "tab" {
             "\u{19}".to_owned()
+        } else if flags.contains(NSEventModifierFlags::Shift) {
+            chars.to_uppercase()
         } else {
             chars.clone()
         };
