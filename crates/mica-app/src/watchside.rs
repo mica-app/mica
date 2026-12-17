@@ -324,7 +324,7 @@ pub(crate) fn layout(frame: NSRect) {
         let (w, h) = (frame.size.width, frame.size.height);
         s.root.setFrame(frame);
         s.size = (w, h);
-        let mut y = 0.0;
+        let mut y = 12.0;
         if let Some(host) = &s.docked {
             let dh = (w * 9.0 / 16.0).round() + crate::playback::STRIP_H;
             host.setFrame(rect(0.0, 0.0, w, dh));
