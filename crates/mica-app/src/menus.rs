@@ -41,6 +41,7 @@ const IMPLEMENTED: &[&str] = &[
     "playback.pip",
     "playback.captions",
     "playback.cinema",
+    "playback.fill_screen",
 ];
 
 /// Place a `go.*` command opens: History, Watch later and Playlists are Library tabs,
@@ -88,6 +89,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "playback.pip" => crate::playback::toggle_pip(),
         "playback.captions" => crate::playback::toggle_captions(),
         "playback.cinema" => crate::cinema::toggle(),
+        "playback.fill_screen" => crate::playback::act(crate::keys::Act::Fill),
         "window.minimize" => {
             if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {
                 w.performMiniaturize(none);

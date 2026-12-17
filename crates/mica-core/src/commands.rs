@@ -348,7 +348,14 @@ pub const COMMANDS: &[Command] = &[
         "playback.cinema",
         "Cinema",
         ["Playback", "Cinema"],
-        ["shift+c"],
+        ["g"],
+        playing
+    ),
+    c!(
+        "playback.fill_screen",
+        "Fill the screen",
+        ["Playback", "Fill the screen"],
+        ["z"],
         playing
     ),
     c!(

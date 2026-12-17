@@ -659,6 +659,10 @@ impl Player {
     /// on a timebase that stopped (spike 1, "3-second freeze").
     pub fn tick(&self) -> bool {
         let pos = self.position();
+        #[cfg(feature = "test-hooks")]
+        if std::env::var_os("MICA_TEST_QUALITY").is_some() {
+            self.log_quality(pos);
+        }
         // SAFETY: property read and plain call.
         unsafe {
             let waiting = self.player.timeControlStatus()
@@ -677,6 +681,43 @@ impl Player {
             }
         }
         false
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+impl Player {
+    /// `MICA_TEST_QUALITY=1`: what is on screen and what the player thinks of the network.
+    fn log_quality(&self, pos: f64) {
+        thread_local!(static LAST: Cell<(f64, u32)> = const { Cell::new((-9.0, 0)) });
+        // SAFETY: property reads on the main thread.
+        let (lines, log) = unsafe {
+            (
+                self.item.presentationSize().height as u32,
+                self.item.accessLog(),
+            )
+        };
+        let (at, was) = LAST.get();
+        if lines == was && (pos - at).abs() < 10.0 {
+            return;
+        }
+        LAST.set((pos, lines));
+        // SAFETY: property reads on the main thread.
+        let net = log
+            .and_then(|l| unsafe { l.events() }.lastObject())
+            .map(|e| unsafe {
+                format!(
+                    "indicated {:.1} observed {:.1} Mbit/s",
+                    e.indicatedBitrate() / 1e6,
+                    e.observedBitrate() / 1e6
+                )
+            });
+        eprintln!(
+            "quality: pos={pos:.0} shows={lines} asks={} stalls={} buffer={} {}",
+            self.lines.get(),
+            self.stalls.get(),
+            self.buffer.get(),
+            net.unwrap_or_default()
+        );
     }
 }
 

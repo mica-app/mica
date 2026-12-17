@@ -63,7 +63,7 @@ fn faded_control(host: &NSView, hit: &NSView) -> bool {
             if std::ptr::eq(&*x, host) {
                 return false;
             }
-            if c.views().iter().any(|k| std::ptr::eq(*k, &*x)) {
+            if c.views().iter().any(|k| std::ptr::eq(*k, &*x)) || crate::cinema::is_button(&x) {
                 return true;
             }
             // SAFETY: property read on the main thread.
@@ -869,6 +869,14 @@ fn key_name(ev: &NSEvent) -> Option<String> {
     (c.chars().count() == 1).then_some(c)
 }
 
+/// A text box someone can see and type in has the keyboard. The description and comments
+/// are text views too (for selecting and copying), and a search box may keep the focus
+/// after its page went away: neither may take the player's keys.
+fn typing_in(r: &NSResponder) -> bool {
+    r.downcast_ref::<NSText>()
+        .is_some_and(|t| t.isEditable() && !t.isHiddenOrHasHiddenAncestor())
+}
+
 /// YouTube's keys while the video page or the corner player has a player and no text
 /// field is being edited, whatever was clicked last.
 fn on_key(ev: &NSEvent) -> bool {
@@ -886,10 +894,17 @@ fn on_key(ev: &NSEvent) -> bool {
         KEYBOARD_NAV.set(true);
         return false;
     }
-    let ours = with(|s| s.host.window() == win && s.player.is_some()).unwrap_or(false);
-    let editing = responder
-        .as_ref()
-        .is_some_and(|r| r.isKindOfClass(NSText::class()));
+    // In full screen the key window can be one of the window's own helpers, or none.
+    let ours = with(|s| {
+        let host = s.host.window();
+        s.player.is_some()
+            && (host == win
+                || win
+                    .as_ref()
+                    .is_none_or(|w| w.parentWindow().is_some_and(|p| Some(p) == host)))
+    })
+    .unwrap_or(false);
+    let editing = responder.as_ref().is_some_and(|r| typing_in(r));
     if busy || editing || !ours {
         return false;
     }
@@ -1123,6 +1138,22 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         Act::Cinema => {
             crate::cinema::toggle();
             None
+        }
+        Act::Fill => {
+            let on = with(|s| {
+                let p = s.player.as_ref()?;
+                Some(crate::cinema::toggle_fill(s.host.bounds().size, p.shape()?))
+            })
+            .flatten();
+            relayout();
+            on.map(|on| {
+                if on {
+                    "Fills the screen"
+                } else {
+                    "Whole picture"
+                }
+                .to_owned()
+            })
         }
         Act::Leave => {
             if crate::keyhud::help_open() {
@@ -2146,6 +2177,7 @@ pub(crate) fn relayout() {
         s.pic.setFrame(b);
         s.pic.setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
         objc2_quartz_core::CATransaction::commit();
+        let mut filled = false;
         if let Some(p) = &s.player {
             if s.height == Height::Auto {
                 // Full screen and Smart quality off ask for the most; the limit of the
@@ -2160,8 +2192,11 @@ pub(crate) fn relayout() {
             }
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
+            // A frame is only well defined while the layer is not scaled.
+            p.layer()
+                .setTransform(objc2_quartz_core::CATransform3D::new_scale(1.0, 1.0, 1.0));
             p.layer().setFrame(pic);
-            crate::cinema::fit(p.layer(), pic, p.shape());
+            filled = crate::cinema::fit(p.layer(), pic, p.shape(), full);
             p.layer()
                 .setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
             p.layer().setMasksToBounds(true);
@@ -2176,7 +2211,7 @@ pub(crate) fn relayout() {
         };
         let vr = s.player.as_ref().map(Player::video_rect);
         let shown = match vr {
-            Some(v) if v.size.width > 40.0 && v.size.height > 40.0 => rect(
+            Some(v) if !filled && v.size.width > 40.0 && v.size.height > 40.0 => rect(
                 pic.origin.x + v.origin.x,
                 pic.origin.y + v.origin.y,
                 v.size.width.min(pic.size.width),
@@ -2298,6 +2333,7 @@ pub(crate) fn relayout() {
 /// Leaving the Watch screen: stop the player, drop the layer, remove timer and monitors
 /// (plan §7 "Releasing memory").
 pub(crate) fn stop() {
+    crate::cinema::forget_fill();
     crate::keyhud::clear();
     crate::captions::clear();
     crate::preview::clear();
@@ -2609,6 +2645,8 @@ fn key_code(name: &str) -> Option<u16> {
         "a" => 0,
         "c" => 8,
         "f" => 3,
+        "g" => 5,
+        "z" => 6,
         "i" => 34,
         "j" => 38,
         "k" => 40,
@@ -2671,6 +2709,35 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
                 let r: &NSResponder = &f;
                 win.makeFirstResponder(Some(r));
                 eprintln!("real focus:field editing={}", f.currentEditor().is_some());
+            }
+            // The description: text that can be selected, not typed in.
+            "text" => {
+                fn find(v: &NSView) -> Option<Retained<NSText>> {
+                    v.subviews().iter().find_map(|s| {
+                        match Retained::downcast::<NSText>(s.clone()) {
+                            Ok(t) if !t.isEditable() => Some(t),
+                            _ => find(&s),
+                        }
+                    })
+                }
+                let t = win.contentView().and_then(|c| find(&c));
+                let ok = t.is_some_and(|t| win.makeFirstResponder(Some(&t)));
+                eprintln!("real focus:text taken={ok}");
+            }
+            // A search box that went out of sight with the focus still in it.
+            "gone" => {
+                let f = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
+                let holder = NSView::new(mtm);
+                holder.addSubview(&f);
+                if let Some(cv) = win.contentView() {
+                    cv.addSubview(&holder);
+                }
+                win.makeFirstResponder(Some(&f));
+                let editor = win.firstResponder();
+                holder.setHidden(true);
+                if let Some(e) = editor {
+                    win.makeFirstResponder(Some(&e));
+                }
             }
             b => {
                 if let Some(b) = with(|s| button(s, b)).flatten() {

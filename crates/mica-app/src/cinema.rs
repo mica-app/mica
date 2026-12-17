@@ -386,13 +386,14 @@ pub(crate) fn controls_shown(host: &NSView, show: bool, secs: f64) {
         return;
     };
     ST.with_borrow_mut(|s| {
+        // The button fades with the other controls in plain full screen too.
+        if let Some(b) = &s.button {
+            crate::keyhud::set_opacity_in(b, if show { 1.0 } else { 0.0 }, secs);
+        }
         if !s.active {
             return;
         }
         s.hidden = !show;
-        if let Some(b) = &s.button {
-            crate::keyhud::set_opacity_in(b, if show { 1.0 } else { 0.0 }, secs);
-        }
         if show {
             if let Some(v) = s.shield.take() {
                 v.removeFromSuperview();
@@ -406,6 +407,14 @@ pub(crate) fn controls_shown(host: &NSView, show: bool, secs: f64) {
     });
 }
 
+pub(crate) fn is_button(v: &NSView) -> bool {
+    ST.with_borrow(|s| {
+        s.button
+            .as_ref()
+            .is_some_and(|b| std::ptr::eq::<NSView>(&****b, v))
+    })
+}
+
 /// The pointer moved while the controls are away: bring them back now, not at the next tick.
 pub(crate) fn moved() {
     if ST.with_borrow(|s| s.active && s.hidden) {
@@ -413,16 +422,79 @@ pub(crate) fn moved() {
     }
 }
 
-/// Scale the picture so cropped bars fill the screen; called whenever the layout runs.
-pub(crate) fn fit(layer: &CALayer, pic: objc2_foundation::NSRect, aspect: Option<f64>) {
-    let k = ST
-        .with_borrow(|s| s.crop.zip(aspect))
-        .map_or(1.0, |(c, a)| {
-            scale_for(pic.size.width, pic.size.height, a, c)
-        });
+/// The most that filling cuts away by itself: a normal video on a 16:10 screen needs 1.12,
+/// a 4:3 one 1.2. A wide film would lose a third of its picture, so that waits for Z.
+const FILL_LIMIT: f64 = 1.21;
+
+thread_local!(static FORCED: Cell<bool> = const { Cell::new(false) });
+
+/// The scale that leaves no black on a `w` by `h` screen, on top of `k`, the scale that
+/// cut-away bars already allow.
+fn fill_scale(w: f64, h: f64, aspect: f64, crop: Option<Crop>, k: f64) -> f64 {
+    let c = crop.unwrap_or(Crop {
+        rows: 0.0,
+        cols: 0.0,
+    });
+    let plain = h.min(w / aspect);
+    let (seen_w, seen_h) = (
+        plain * aspect * (1.0 - 2.0 * c.cols) * k,
+        plain * (1.0 - 2.0 * c.rows) * k,
+    );
+    if seen_w <= 0.0 || seen_h <= 0.0 {
+        return 1.0;
+    }
+    (w / seen_w).max(h / seen_h).max(1.0)
+}
+
+/// The scale for the picture as things are: bars cut away, then filled when allowed.
+fn wanted_scale(w: f64, h: f64, aspect: f64, full: bool) -> f64 {
+    let crop = ST.with_borrow(|s| s.crop);
+    let k = crop.map_or(1.0, |c| scale_for(w, h, aspect, c));
+    if !full || !crate::state::get::<mica_core::settings::FillScreen>() {
+        return k;
+    }
+    let more = fill_scale(w, h, aspect, crop, k);
+    if more <= FILL_LIMIT || FORCED.get() {
+        k * more
+    } else {
+        k
+    }
+}
+
+/// A new video decides again whether a wide film is forced to fill.
+pub(crate) fn forget_fill() {
+    FORCED.set(false);
+}
+
+/// Z: fill the screen, or show the whole picture. A film too wide to fill by itself fills
+/// at the first press. Returns whether it fills now.
+pub(crate) fn toggle_fill(size: objc2_foundation::NSSize, aspect: f64) -> bool {
+    let on = crate::state::get::<mica_core::settings::FillScreen>();
+    let crop = ST.with_borrow(|s| s.crop);
+    let k = crop.map_or(1.0, |c| scale_for(size.width, size.height, aspect, c));
+    let need = fill_scale(size.width, size.height, aspect, crop, k);
+    let filled = on && (need <= FILL_LIMIT || FORCED.get());
+    FORCED.set(!filled);
+    crate::state::settings().set::<mica_core::settings::FillScreen>(!filled);
+    crate::state::follow_settings();
+    !filled
+}
+
+/// Scale the picture so that bars are cut away and, in full screen, no black is left;
+/// called whenever the layout runs. True when the picture reaches past the screen's edges.
+pub(crate) fn fit(
+    layer: &CALayer,
+    pic: objc2_foundation::NSRect,
+    aspect: Option<f64>,
+    full: bool,
+) -> bool {
+    let k = aspect.map_or(1.0, |a| {
+        wanted_scale(pic.size.width, pic.size.height, a, full)
+    });
     if (LAST_SCALE.replace(k) - k).abs() > 1e-6 || k > 1.0 {
         set_scale(layer, k, false);
     }
+    k > 1.0
 }
 
 fn set_scale(layer: &CALayer, k: f64, animate: bool) {
@@ -629,7 +701,7 @@ fn sample(epoch: u32) {
         s.crop = Some(crop);
         s.crop_layer = Some(layer.clone());
     });
-    let k = scale_for(size.width, size.height, aspect, crop);
+    let k = wanted_scale(size.width, size.height, aspect, true);
     LAST_SCALE.set(k);
     set_scale(&layer, k, true);
 }
@@ -758,6 +830,11 @@ mod tests {
         let wide = 16.0 / 9.0;
         // Letterboxed film on a 16:9 screen: it already fills the width, nothing gained.
         assert!((scale_for(1600.0, 900.0, wide, rows) - 1.0).abs() < 1e-9);
+        // Filling a 16:10 screen: a normal video by itself, a wide film only when asked.
+        let fill = fill_scale(1470.0, 924.0, wide, None, 1.0);
+        assert!((fill - 924.0 / (1470.0 * 9.0 / 16.0)).abs() < 1e-9 && fill < FILL_LIMIT);
+        assert!(fill_scale(1470.0, 924.0, 2.39, None, 1.0) > FILL_LIMIT);
+        assert!((fill_scale(1600.0, 900.0, wide, None, 1.0) - 1.0).abs() < 1e-9);
         // The same film on a screen wider than 16:9: the cut bars give height back.
         assert!((scale_for(2000.0, 900.0, wide, rows) - 1.25).abs() < 1e-9);
         // 4:3 picture with side bars on a 16:9 screen already fills the height.

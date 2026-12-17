@@ -796,6 +796,16 @@ pub const SPECS: &[SettingSpec] = &[
         key
     ),
     row!(
+        "fill_screen",
+        Playback,
+        "Fill the screen",
+        "In full screen and Cinema the picture has no black strips; a little of its edges is cut off. Z switches.",
+        &["zoom", "crop", "black bars"],
+        Toggle,
+        Some("fill_screen"),
+        Now
+    ),
+    row!(
         "stable_volume",
         Playback,
         "Even out the volume between videos",
