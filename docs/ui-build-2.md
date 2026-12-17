@@ -271,6 +271,9 @@ Sound booster (owner, 2026-12-16): louder than 100 % on streamed videos too. The
 
 In the app: the first-run film, light sweep at launch, category menu, Shorts switches, even spacing, profiles, full screen faults, Cinema, captions that can be sized and moved, even volume, 1440p and 2160p on request, shorter blocks when a video opens. Memory 39.5 / 103.3 / 52.9 MB.
 
+Installed 2bbcece at 11:14 (owner's reports): every player key works wherever the focus is (text under the video counted as a text box), G is Cinema, C captions, T theatre, Z fills the screen or shows the whole picture (filled by default), Auto never falls under 480 lines unless the network stalls three times, 6 s kept ready once playback is steady.
+- **Open videos (owner, 17 December):** several videos open at once, like browser tabs, with very easy swapping. Demo in .shared/open-videos. One player only; an open video is its id, position and one picture. Cmd-click or middle-click opens without leaving the page; Ctrl-Tab swaps, held it shows big pictures; a row above Up next and a stack on the corner player. Per profile, nothing kept in a private session. Wait for the owner's word on the demo.
+
 Open after that build:
 - Launch still blocks 70 to 190 ms. Splitting it in turns (d305099) stopped the search from opening and was reverted; find out why before trying again. Clicking a card blocks 21 to 35 ms, Home lists 14 to 25 ms.
 - Captions are probably missing in Picture in Picture. HDR is not offered (it needs its own display path).
