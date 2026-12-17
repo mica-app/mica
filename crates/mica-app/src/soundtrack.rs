@@ -41,7 +41,7 @@ use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string};
 const RATE: u32 = 48_000;
 /// A new segment is fetched when less than this is queued: with segments of 4 to 7 s,
 /// about 6 s are ready on average.
-const AHEAD: f64 = 2.5;
+const AHEAD: f64 = 3.0;
 /// Frames per sample buffer given to the renderer.
 const CHUNK: usize = 4096;
 /// A larger gap than this between the clocks is corrected (seconds).
@@ -49,7 +49,7 @@ const TOLERANCE: f64 = 0.025;
 /// A jump of this size is a seek: what is queued is thrown away.
 const SEEK: f64 = 0.4;
 /// Ready before ours takes over (seconds of sound).
-const READY: f64 = 1.0;
+const READY: f64 = 1.5;
 /// Length of the crossfade (seconds).
 const FADE: f64 = 0.25;
 const SEGMENT_CAP: usize = adts::MAX_SEGMENT;
@@ -59,6 +59,13 @@ struct Chunk {
     /// Presentation time in 1/48000 s.
     pts: i64,
     pcm: Vec<f32>,
+    /// Level of the sound before the effect (test reports compare it with the result).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    rms_in: f32,
+    /// Test builds with a dump file: what the effect heard for the same outputs (input
+    /// `delay` samples earlier); empty otherwise.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pre: Vec<f32>,
 }
 
 #[derive(Default)]
@@ -149,12 +156,7 @@ fn work(shared: &Shared, job: &Job) -> Result<(), String> {
         // One session: from the segment before the wanted one (it warms the decoder).
         let first = index_for(&begin, want);
         let mut i = first.saturating_sub(1);
-        let mut dec: Option<mica_media::aac::AacDecoder> = None;
-        let mut rs: Option<Resampler> = None;
-        let mut expected: Option<f64> = None;
-        // Output index (48 kHz) of the next sample, and the first one to keep.
-        let mut next_idx: i64 = 0;
-        let mut keep_from: i64 = i64::MIN;
+        let mut sess = Session::new(begin.get(first).copied().unwrap_or(want));
         loop {
             {
                 let mut q = shared.lock();
@@ -201,83 +203,145 @@ fn work(shared: &Shared, job: &Job) -> Result<(), String> {
                 i = first - 1;
                 continue;
             }
-            let broke = expected.is_some_and(|e| (e - ts).abs() > 0.03);
-            if dec.is_none() || broke || dec.as_ref().is_some_and(|d| d.rate() != seg.rate) {
-                dec = Some(mica_media::aac::AacDecoder::new(&seg).map_err(|e| e.to_string())?);
-                let grid = (ts * f64::from(RATE)).ceil();
-                next_idx = grid as i64;
-                if keep_from == i64::MIN {
-                    keep_from =
-                        (begin_ts(&segs, first, ts, i, &begin) * f64::from(RATE)).ceil() as i64;
-                }
-                rs = (seg.rate != RATE).then(|| {
-                    let off = (grid / f64::from(RATE) - ts) * f64::from(seg.rate);
-                    Resampler::new(seg.rate, RATE, 2, off)
-                });
-            }
-            let mut pcm = Vec::with_capacity(seg.frames.len() * 1024 * usize::from(seg.channels));
-            dec.as_mut()
-                .ok_or("no decoder")?
-                .decode(&bytes, &seg, &mut pcm)
-                .map_err(|e| e.to_string())?;
-            if seg.channels == 1 {
-                mono_to_stereo(&mut pcm);
-            }
-            expected = Some(ts + seg.secs());
-            let mut out = match rs.as_mut() {
-                Some(r) => {
-                    let mut o = Vec::with_capacity(pcm.len() * 11 / 10);
-                    r.push(&pcm, &mut o);
-                    o
-                }
-                None => pcm,
-            };
-            let delay = effect.as_ref().map_or(0, |e| e.delay() as i64);
-            if let Some(e) = effect.as_mut() {
-                e.process(&mut out);
-            }
-            // Sample n of the output is the effect's answer to input n - delay.
-            let mut chunks = Vec::new();
-            let frames = out.len() / 2;
-            let mut f = 0;
-            while f < frames {
-                let n = CHUNK.min(frames - f);
-                let idx = next_idx + f as i64 - delay;
-                let skip = (keep_from - idx).clamp(0, n as i64) as usize;
-                if skip < n {
-                    chunks.push(Chunk {
-                        epoch,
-                        pts: idx + skip as i64,
-                        pcm: out[(f + skip) * 2..(f + n) * 2].to_vec(),
-                    });
-                }
-                f += n;
-            }
-            next_idx += frames as i64;
+            let (chunks, made_to) = sess.segment(&bytes, &seg, begin[i], &mut effect, epoch)?;
             let mut q = shared.lock();
             if q.epoch != epoch {
                 break;
             }
-            q.made_to = (next_idx - delay) as f64 / f64::from(RATE);
+            q.made_to = made_to;
             q.chunks.extend(chunks);
             i += 1;
         }
     }
 }
 
-/// Film time from which output is kept: the start of the wanted segment.
-fn begin_ts(
-    _segs: &[hls::MediaSegment],
-    first: usize,
-    ts_here: f64,
-    i: usize,
-    begin: &[f64],
-) -> f64 {
-    if i == first {
-        ts_here
-    } else {
-        begin.get(first).copied().unwrap_or(ts_here)
+/// Everything that turns the segments of one session into finished 48 kHz chunks, in
+/// order: decoder, resampler and effect keep their state from segment to segment, so the
+/// result is the same as decoding and processing the whole span in one piece.
+struct Session {
+    dec: Option<mica_media::aac::AacDecoder>,
+    rs: Option<Resampler>,
+    expected: Option<f64>,
+    /// Output index (48 kHz) of the next sample before the effect's delay.
+    next_idx: i64,
+    keep_secs: f64,
+    keep_from: Option<i64>,
+}
+
+impl Session {
+    /// `keep_secs`: output before this film time is thrown away (it only warmed the decoder).
+    fn new(keep_secs: f64) -> Session {
+        Session {
+            dec: None,
+            rs: None,
+            expected: None,
+            next_idx: 0,
+            keep_secs,
+            keep_from: None,
+        }
     }
+
+    /// One parsed segment in; chunks (with their film times) and the film time at the end of
+    /// the sound made so far out. `plan` is where the playlist's summed durations put the
+    /// segment: the sound is never placed earlier than that, nor earlier than its own
+    /// timestamp, so any doubt about which one AVPlayer follows errs towards late.
+    fn segment(
+        &mut self,
+        bytes: &[u8],
+        seg: &adts::Segment,
+        plan: f64,
+        effect: &mut Option<CinemaSound>,
+        epoch: u64,
+    ) -> Result<(Vec<Chunk>, f64), String> {
+        let ts = seg.start_secs();
+        let broke = self.expected.is_some_and(|e| (e - ts).abs() > 0.03);
+        if self.dec.is_none() || broke || self.dec.as_ref().is_some_and(|d| d.rate() != seg.rate) {
+            self.dec = Some(mica_media::aac::AacDecoder::new(seg).map_err(|e| e.to_string())?);
+            let at = ts + (plan - ts).max(0.0);
+            let grid = (at * f64::from(RATE)).ceil();
+            self.next_idx = grid as i64;
+            if self.keep_from.is_none() {
+                self.keep_from =
+                    Some(((self.keep_secs + (at - ts)) * f64::from(RATE)).ceil() as i64);
+            }
+            self.rs = (seg.rate != RATE).then(|| {
+                let off = (grid / f64::from(RATE) - at) * f64::from(seg.rate);
+                Resampler::new(seg.rate, RATE, 2, off)
+            });
+        }
+        let mut pcm = Vec::with_capacity(seg.frames.len() * 1024 * usize::from(seg.channels));
+        self.dec
+            .as_mut()
+            .ok_or("no decoder")?
+            .decode(bytes, seg, &mut pcm)
+            .map_err(|e| e.to_string())?;
+        if seg.channels == 1 {
+            mono_to_stereo(&mut pcm);
+        }
+        self.expected = Some(ts + seg.secs());
+        let mut out = match self.rs.as_mut() {
+            Some(r) => {
+                let mut o = Vec::with_capacity(pcm.len() * 11 / 10);
+                r.push(&pcm, &mut o);
+                o
+            }
+            None => pcm,
+        };
+        let delay = effect.as_ref().map_or(0, |e| e.delay() as i64);
+        let rms_in = rms(&out);
+        let dumping =
+            cfg!(feature = "test-hooks") && std::env::var_os("MICA_TEST_SOUND_DUMP").is_some();
+        let pre = if dumping { out.clone() } else { Vec::new() };
+        if let Some(e) = effect.as_mut() {
+            e.process(&mut out);
+        }
+        // Sample n of the output is the effect's answer to input n - delay.
+        let keep_from = self.keep_from.unwrap_or(i64::MIN);
+        let mut chunks = Vec::new();
+        let frames = out.len() / 2;
+        let mut f = 0;
+        while f < frames {
+            let n = CHUNK.min(frames - f);
+            let idx = self.next_idx + f as i64 - delay;
+            let skip = (keep_from - idx).clamp(0, n as i64) as usize;
+            if skip < n {
+                chunks.push(Chunk {
+                    epoch,
+                    pts: idx + skip as i64,
+                    pcm: out[(f + skip) * 2..(f + n) * 2].to_vec(),
+                    rms_in,
+                    pre: if dumping {
+                        // What the effect heard for these outputs (zeros before this segment).
+                        (f + skip..f + n)
+                            .flat_map(|o| {
+                                let j = o as i64 - delay;
+                                let at = |c: usize| {
+                                    if j >= 0 {
+                                        pre.get(j as usize * 2 + c).copied().unwrap_or(0.0)
+                                    } else {
+                                        0.0
+                                    }
+                                };
+                                [at(0), at(1)]
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                });
+            }
+            f += n;
+        }
+        self.next_idx += frames as i64;
+        Ok((chunks, (self.next_idx - delay) as f64 / f64::from(RATE)))
+    }
+}
+
+fn rms(v: &[f32]) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    (v.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>() / v.len() as f64).sqrt() as f32
 }
 
 fn spawn(shared: Arc<Shared>, job: Job) -> Option<std::thread::JoinHandle<()>> {
@@ -285,6 +349,8 @@ fn spawn(shared: Arc<Shared>, job: Job) -> Option<std::thread::JoinHandle<()>> {
         .name("mica-soundtrack".into())
         .stack_size(512 * 1024)
         .spawn(move || {
+            // A busy Mac must not starve the sound: this thread decodes and shapes it.
+            set_qos(0x19);
             if let Err(e) = work(&shared, &job) {
                 shared.lock().failed = Some(e);
             }
@@ -471,6 +537,15 @@ impl Drop for Clock {
     }
 }
 
+/// Quality of service of the calling thread (0x21 user interactive, 0x19 user initiated).
+fn set_qos(class: u32) {
+    unsafe extern "C" {
+        fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    }
+    // SAFETY: sets the calling thread's own quality of service.
+    unsafe { pthread_set_qos_class_self_np(class, 0) };
+}
+
 fn clock_loop(
     item_tb: &CMTimebase,
     sync_tb: &CMTimebase,
@@ -480,11 +555,7 @@ fn clock_loop(
     log: bool,
 ) {
     // The clocks are the one thing here that must not wait for anyone.
-    unsafe extern "C" {
-        fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
-    }
-    // SAFETY: sets the calling thread's own quality of service (user interactive).
-    unsafe { pthread_set_qos_class_self_np(0x21, 0) };
+    set_qos(0x21);
     let (mut last_item, mut worst, mut last_h, mut gap) = (f64::NAN, 0.0f64, 0.0f64, 0.0f64);
     while !sh.stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(3));
@@ -577,9 +648,19 @@ struct Main {
     format: CFRetained<CMFormatDescription>,
     epoch: u64,
     clock: Option<Clock>,
+    /// Test builds: `MICA_TEST_SOUND_DUMP=<file>` records what is handed to the renderer.
+    #[cfg(feature = "test-hooks")]
+    dump: std::cell::RefCell<Option<std::io::BufWriter<std::fs::File>>>,
     clock_shared: Arc<ClockShared>,
     seen_jumps: u64,
     quiet: bool,
+    /// Gain of ours that dips to 0 and back around a correction of the clock.
+    qgain: f32,
+    /// The 5 ms timer that runs while a fade does.
+    fast: Option<Retained<NSTimer>>,
+    me: std::rc::Weak<RefCell<Main>>,
+    #[cfg(feature = "test-hooks")]
+    fading_mix_done: bool,
     /// The person's volume (with the even-volume gain).
     volume: f32,
     /// 0 = AVPlayer's sound only, 1 = ours only.
@@ -678,9 +759,20 @@ impl Soundtrack {
             format,
             epoch: 0,
             clock: None,
+            #[cfg(feature = "test-hooks")]
+            dump: std::cell::RefCell::new(
+                std::env::var_os("MICA_TEST_SOUND_DUMP")
+                    .and_then(|p| std::fs::File::create(p).ok())
+                    .map(std::io::BufWriter::new),
+            ),
             clock_shared: Arc::new(ClockShared::default()),
             seen_jumps: 0,
             quiet: false,
+            qgain: 1.0,
+            fast: None,
+            me: std::rc::Weak::new(),
+            #[cfg(feature = "test-hooks")]
+            fading_mix_done: false,
             volume,
             mix: 0.0,
             goal: 0.0,
@@ -694,6 +786,7 @@ impl Soundtrack {
             log: cfg!(feature = "test-hooks"),
         }));
         let m2 = Rc::downgrade(&main);
+        main.borrow_mut().me = m2.clone();
         let block = RcBlock::new(move |_t: NonNull<NSTimer>| {
             if let Some(m) = m2.upgrade() {
                 crate::guard(|| m.borrow_mut().tick());
@@ -754,14 +847,28 @@ impl Main {
 
     /// Both sounds follow the same level: AVPlayer's fades out as ours fades in.
     fn apply_volumes(&self) {
-        let ours = if self.silent || self.done || self.quiet {
+        let ours = if self.silent || self.done {
             0.0
         } else {
-            self.volume * self.mix
+            self.volume * self.mix * self.qgain
         };
         self.clock_shared
             .audible
             .store(self.mix > 0.0, Ordering::Relaxed);
+        #[cfg(feature = "test-hooks")]
+        {
+            let host = host_now(&self.host);
+            let wanted = self.volume * self.mix * self.qgain;
+            self.record(
+                b'F',
+                &[
+                    &host.to_le_bytes(),
+                    &self.mix.to_le_bytes(),
+                    &(self.volume * (1.0 - self.mix)).to_le_bytes(),
+                    &wanted.to_le_bytes(),
+                ],
+            );
+        }
         // SAFETY: plain property writes on the main thread.
         unsafe {
             self.renderer.setVolume(ours);
@@ -771,6 +878,9 @@ impl Main {
     }
 
     fn shutdown(&mut self) {
+        if let Some(t) = self.fast.take() {
+            t.invalidate();
+        }
         self.mix = 0.0;
         self.goal = 0.0;
         self.done = true;
@@ -827,6 +937,8 @@ impl Main {
         let jumps = cs.jumps.load(Ordering::Acquire);
         if jumps != self.seen_jumps {
             self.seen_jumps = jumps;
+            #[cfg(feature = "test-hooks")]
+            self.record(b'S', &[&item_now.to_le_bytes()]);
             self.epoch += 1;
             let mut q = self.shared.lock();
             q.epoch = self.epoch;
@@ -901,27 +1013,82 @@ impl Main {
                 f64::from_bits(cs.gap.load(Ordering::Relaxed)) * 1000.0
             );
         }
-        self.fade_step();
+        self.ensure_fast();
     }
 
-    fn fade_step(&mut self) {
-        if (self.mix - self.goal).abs() > f32::EPSILON {
-            #[cfg(feature = "test-hooks")]
-            if self.mix == 0.0 || self.mix == 1.0 {
-                eprintln!("mica: soundtrack crossfade starts, goal {}", self.goal);
-            }
-            let step = (0.020 / FADE) as f32;
-            self.mix = if self.goal > self.mix {
-                (self.mix + step).min(self.goal)
-            } else {
-                (self.mix - step).max(self.goal)
-            };
-            self.apply_volumes();
-            #[cfg(feature = "test-hooks")]
-            if self.mix == self.goal {
-                eprintln!("mica: soundtrack crossfade done, mix {}", self.mix);
+    /// Test builds: one record in the dump file: kind byte, then the fields.
+    #[cfg(feature = "test-hooks")]
+    fn record(&self, kind: u8, parts: &[&[u8]]) {
+        use std::io::Write;
+        if let Some(d) = self.dump.borrow_mut().as_mut() {
+            let _ = d.write_all(&[kind]);
+            for p in parts {
+                let _ = d.write_all(p);
             }
         }
+    }
+
+    /// Whether a fade is still under way: the crossfade, or a short dip after a correction.
+    fn fading(&self) -> bool {
+        (self.mix - self.goal).abs() > f32::EPSILON
+            || (self.qgain - if self.quiet { 0.0 } else { 1.0 }).abs() > f32::EPSILON
+    }
+
+    /// One 5 ms step of every fade, so the level moves in steps too small to hear.
+    fn smooth(&mut self) {
+        const DT: f32 = 0.005;
+        #[cfg(feature = "test-hooks")]
+        if (self.mix - self.goal).abs() > f32::EPSILON && (self.mix == 0.0 || self.mix == 1.0) {
+            eprintln!("mica: soundtrack crossfade starts, goal {}", self.goal);
+        }
+        let toward = |v: f32, goal: f32, step: f32| {
+            if goal > v {
+                (v + step).min(goal)
+            } else {
+                (v - step).max(goal)
+            }
+        };
+        self.mix = toward(self.mix, self.goal, DT / FADE as f32);
+        self.qgain = toward(self.qgain, if self.quiet { 0.0 } else { 1.0 }, DT / 0.03);
+        self.apply_volumes();
+        #[cfg(feature = "test-hooks")]
+        if self.mix == self.goal && self.fading_mix_done {
+            self.fading_mix_done = false;
+            eprintln!("mica: soundtrack crossfade done, mix {}", self.mix);
+        }
+    }
+
+    /// Fades need a finer clock than the 20 ms one: a timer of 5 ms exists only while one runs.
+    fn ensure_fast(&mut self) {
+        if self.fast.is_some() || !self.fading() {
+            return;
+        }
+        #[cfg(feature = "test-hooks")]
+        {
+            self.fading_mix_done = true;
+        }
+        let me = self.me.clone();
+        let block = RcBlock::new(move |_t: NonNull<NSTimer>| {
+            if let Some(m) = me.upgrade() {
+                crate::guard(|| {
+                    let mut m = m.borrow_mut();
+                    m.smooth();
+                    if !m.fading()
+                        && let Some(t) = m.fast.take()
+                    {
+                        t.invalidate();
+                    }
+                });
+            }
+        });
+        // SAFETY: a repeating timer on the main run loop; invalidated when the fade ends or
+        // `shutdown` runs.
+        let t = unsafe {
+            let t = NSTimer::timerWithTimeInterval_repeats_block(0.005, true, &block);
+            NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes);
+            t
+        };
+        self.fast = Some(t);
     }
 
     /// Hand queued sound to the renderer while it asks for more.
@@ -940,6 +1107,24 @@ impl Main {
             }) else {
                 return;
             };
+            #[cfg(feature = "test-hooks")]
+            {
+                let data: Vec<u8> = c.pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+                self.record(
+                    b'C',
+                    &[
+                        &c.pts.to_le_bytes(),
+                        &((c.pcm.len() / 2) as u32).to_le_bytes(),
+                        &c.rms_in.to_le_bytes(),
+                        &data,
+                        &(!c.pre.is_empty() as u8).to_le_bytes(),
+                        &c.pre
+                            .iter()
+                            .flat_map(|v| v.to_le_bytes())
+                            .collect::<Vec<u8>>(),
+                    ],
+                );
+            }
             if let Some(sb) = self.sample_buffer(&c) {
                 // SAFETY: a ready sample buffer in the renderer's format.
                 unsafe { self.renderer.enqueueSampleBuffer(&sb) };
@@ -998,6 +1183,19 @@ impl Main {
             CFRetained::from_raw(NonNull::new(sb).filter(|_| st == 0)?)
         };
         Some(sb)
+    }
+}
+
+/// Ends Cinema's own sound at once and gives the ordinary sound back: safe at any moment,
+/// from any thread, with or without a player (Spaces, leaving a page, anything).
+#[allow(dead_code)] // for Spaces
+pub fn stop() {
+    if objc2::MainThreadMarker::new().is_some() {
+        crate::playback::with_player(|p| p.sound_stop());
+    } else {
+        crate::on_main(|_| {
+            crate::playback::with_player(|p| p.sound_stop());
+        });
     }
 }
 
@@ -1066,5 +1264,133 @@ mod tests {
         assert_eq!(index_for(&s, 8.0), 2);
         assert_eq!(index_for(&s, 99.0), 3);
         assert_eq!(index_for(&s, -1.0), 0);
+    }
+}
+
+#[cfg(test)]
+mod pipeline_tests {
+    use super::*;
+
+    /// Twenty seconds of something like music, through afconvert to AAC, cut into
+    /// segments with their timestamps, and run through the session segment by segment;
+    /// the same span decoded, resampled and run through the effect in one piece must
+    /// come out the same, sample for sample.
+    #[test]
+    fn segment_by_segment_equals_one_piece() {
+        let dir = std::env::temp_dir().join(format!("mica-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (wav, aac) = (dir.join("in.wav"), dir.join("out.aac"));
+        let n = 44_100 * 20;
+        let mut seed = 12345u32;
+        let mut pcm = Vec::new();
+        for i in 0..n {
+            let t = i as f64 / 44_100.0;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (f64::from(seed >> 16) / 32768.0 - 1.0) * 0.02;
+            let beat = (-(t % 0.5) * 6.0).exp();
+            let tone = 0.25 * (2.0 * std::f64::consts::PI * 220.0 * t).sin()
+                + 0.2 * (2.0 * std::f64::consts::PI * (440.0 + 5.0 * (t * 6.0).sin()) * t).sin()
+                + 0.3 * beat * (2.0 * std::f64::consts::PI * 80.0 * t).sin()
+                + 0.1 * (2.0 * std::f64::consts::PI * 3000.0 * t).sin() * (1.0 - beat);
+            let l = ((tone + noise) * 20000.0) as i16;
+            let r = ((tone * 0.8 - noise) * 20000.0) as i16;
+            pcm.extend_from_slice(&l.to_le_bytes());
+            pcm.extend_from_slice(&r.to_le_bytes());
+        }
+        let mut f = b"RIFF".to_vec();
+        f.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+        f.extend_from_slice(b"WAVEfmt ");
+        for v in [16u32, 0x0002_0001, 44_100, 44_100 * 4, 0x0010_0004] {
+            f.extend_from_slice(&v.to_le_bytes());
+        }
+        f.extend_from_slice(b"data");
+        f.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        f.extend_from_slice(&pcm);
+        std::fs::write(&wav, f).unwrap();
+        let Ok(st) = std::process::Command::new("afconvert")
+            .args(["-f", "adts", "-d", "aac", "-b", "128000"])
+            .arg(&wav)
+            .arg(&aac)
+            .status()
+        else {
+            return;
+        };
+        assert!(st.success());
+        let raw = std::fs::read(&aac).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let raw = adts::with_timestamp(0, &raw);
+        let whole = adts::parse(&raw).unwrap();
+        let frames: Vec<&[u8]> = whole
+            .frames
+            .iter()
+            .map(|r| &raw[r.start - 7..r.end])
+            .collect();
+
+        // Segment by segment, as the worker does it.
+        let mut sess = Session::new(0.0);
+        let mut effect = Some(CinemaSound::new(Output::Speakers, -6.0));
+        let delay = effect.as_ref().unwrap().delay() as i64;
+        let mut got: Vec<(i64, Vec<f32>)> = Vec::new();
+        let per = 170;
+        for (k, group) in frames.chunks(per).enumerate() {
+            let ts = ((k * per) as f64 * 1024.0 * 90_000.0 / 44_100.0).round() as u64;
+            let bytes = adts::with_timestamp(ts, &group.concat());
+            let seg = adts::parse(&bytes).unwrap();
+            let (chunks, _) = sess
+                .segment(&bytes, &seg, ts as f64 / 90_000.0, &mut effect, 1)
+                .unwrap();
+            got.extend(chunks.into_iter().map(|c| (c.pts, c.pcm)));
+        }
+        // Gaps and overlaps: every chunk starts where the last one ended.
+        for w in got.windows(2) {
+            assert_eq!(w[0].0 + (w[0].1.len() / 2) as i64, w[1].0, "gap or overlap");
+        }
+
+        // The same span in one piece.
+        let payload: Vec<u8> = whole
+            .frames
+            .iter()
+            .flat_map(|r| raw[r.clone()].to_vec())
+            .collect();
+        let mut at = 0;
+        let ranges = whole
+            .frames
+            .iter()
+            .map(|r| {
+                let x = at..at + r.len();
+                at += r.len();
+                x
+            })
+            .collect();
+        let one = adts::Segment {
+            start_90k: 0,
+            rate: 44_100,
+            channels: 2,
+            frames: ranges,
+        };
+        let mut dec = mica_media::aac::AacDecoder::new(&one).unwrap();
+        let mut pcm = Vec::new();
+        dec.decode(&payload, &one, &mut pcm).unwrap();
+        let mut out = Vec::new();
+        Resampler::new(44_100, RATE, 2, 0.0).push(&pcm, &mut out);
+        CinemaSound::new(Output::Speakers, -6.0).process(&mut out);
+
+        let (mut worst, mut compared, mut peak) = (0f32, 0usize, 0f32);
+        for (pts, data) in &got {
+            for (j, v) in data.iter().enumerate() {
+                assert!(v.is_finite());
+                peak = peak.max(v.abs());
+                let m = (*pts + delay) as usize * 2 + j;
+                if let Some(r) = out.get(m) {
+                    worst = worst.max((v - r).abs());
+                    compared += 1;
+                }
+            }
+        }
+        eprintln!(
+            "segmented vs one piece: {compared} samples, worst difference {worst:e}, peak {peak:.3}"
+        );
+        assert!(compared > 40_000 * 2 * 18);
+        assert!(worst < 1e-6, "worst difference {worst}");
     }
 }

@@ -369,6 +369,13 @@ fn sound_on() {
     crate::playback::with_player(|p| p.sound_start(mode, true));
 }
 
+/// After a new player was made while Cinema is on (a quality change): ours again.
+pub(crate) fn sound_resume() {
+    if active() {
+        sound_on();
+    }
+}
+
 /// Back to the ordinary sound: a crossfade, then nothing of ours is left.
 fn sound_off() {
     crate::playback::with_player(|p| p.sound_release());
