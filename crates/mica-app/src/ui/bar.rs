@@ -228,6 +228,9 @@ impl Delegate {
         match route {
             Route::Watch(_) | Route::Shorts(_) => {}
             Route::Home => self.home_refresh(),
+            // Pages from the internet show their skeleton at once; lists on this Mac are
+            // there in the same frame, so they only change what is different.
+            r @ (Route::Search(_) | Route::Channel(_)) => self.show(r),
             r if r.can_refresh() => {
                 self.ivars().refreshing.set(true);
                 self.show(r);

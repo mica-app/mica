@@ -1648,7 +1648,17 @@ impl Delegate {
             return;
         }
         // A window that is not in front does not pass clicks on, so hand it to the view.
-        let hit = content.hitTest(at);
+        let mut hit = content.hitTest(at);
+        // A word inside a button passes its clicks up to the button.
+        // SAFETY: property read on the main thread.
+        if let Some(b) = hit
+            .as_ref()
+            .filter(|v| v.downcast_ref::<NSTextField>().is_some())
+            .and_then(|v| unsafe { v.superview() })
+            .filter(|v| v.downcast_ref::<NSButton>().is_some())
+        {
+            hit = Some(b);
+        }
         eprintln!(
             "test: click on {:?}",
             hit.as_ref().map(|v| v.class().name())
@@ -2640,10 +2650,6 @@ impl Delegate {
         let v = self.views();
         // Grid loads show placeholder cards instead of a line of text.
         let grid_load = text.starts_with("Loading") && text != "Loading video…";
-        // A refresh keeps the old cards in view instead of a skeleton.
-        if grid_load && self.ivars().refreshing.get() {
-            return;
-        }
         if grid_load {
             self.show_skeleton();
         } else {

@@ -50,6 +50,8 @@ pub(crate) struct HomeUi {
     layout_pending: bool,
     /// A refresh is under way: the first source to answer replaces the old lists.
     reload: bool,
+    /// The categories' videos from before the refresh, put back if it fails.
+    before: Vec<(String, Vec<VideoItem>)>,
     /// Categories whose row holds real videos (or was tried); the rest are skeleton rows
     /// until they come near the screen.
     loaded: HashSet<String>,
@@ -98,7 +100,7 @@ impl Delegate {
     pub(super) fn home_open(&self) {
         if let Some(ui) = self.ivars().home.borrow().as_ref() {
             // Back within a moment of leaving: the very same page, where it was.
-            ui.rows.view().setHidden(false);
+            ui.rows.view().setHidden(ui.reload && ui.skeleton.is_some());
             if let Some(s) = &ui.skeleton {
                 s.setHidden(false);
             }
@@ -212,6 +214,7 @@ impl Delegate {
             fresh: false,
             layout_pending: false,
             reload: false,
+            before: Vec::new(),
             loaded: HashSet::new(),
             loading: false,
             pools: Default::default(),
@@ -639,19 +642,80 @@ impl Delegate {
         }
     }
 
-    /// Refresh in place: ask again, keep what is on screen, swap rows that changed and move
-    /// the large picture on.
+    /// Refresh: the skeleton shows in the same frame as the click, and the new page replaces
+    /// it when the first answer is in, with another large picture. The old rows wait behind
+    /// it in case there is no answer.
     pub(crate) fn home_refresh(&self) {
         {
             let mut g = self.ivars().home.borrow_mut();
             let Some(ui) = g.as_mut() else { return };
             ui.input.hero_pick += 1;
+            if ui.reload {
+                return;
+            }
             ui.reload = true;
             ui.fresh = true;
             ui.loaded.clear();
+            ui.before = ui.input.topics.clone();
+            for (name, items) in &mut ui.input.topics {
+                *items = placeholders(name);
+            }
+            ui.rows.view().setHidden(true);
+            let clip = ui.rows.scroll_view().contentView();
+            clip.scrollToPoint(NSPoint::new(0.0, 0.0));
+            ui.rows.scroll_view().reflectScrolledClipView(&clip);
+        }
+        self.home_cover();
+        self.load_home();
+        // No answer at all: the old page comes back.
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            crate::on_main(move |d| {
+                if generation == d.ivars().generation.get() {
+                    d.home_refresh_failed();
+                }
+            });
+        });
+    }
+
+    /// Put the loading shapes over Home.
+    fn home_cover(&self) {
+        let (w, h) = self.home_size();
+        let sk = skeleton::home(self.mtm(), w, h);
+        sk.setFrame(rect(CONTENT_X, 0.0, w, h));
+        let v = self.views();
+        v.root.addSubview_positioned_relativeTo(
+            &sk,
+            NSWindowOrderingMode::Below,
+            Some(&v.bar.root),
+        );
+        if let Some(ui) = self.ivars().home.borrow_mut().as_mut()
+            && let Some(old) = ui.skeleton.replace(sk)
+        {
+            old.removeFromSuperview();
+        }
+    }
+
+    /// A refresh that brought nothing: show what was there before it.
+    fn home_refresh_failed(&self) {
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            if !std::mem::take(&mut ui.reload) {
+                return;
+            }
+            ui.input.topics = std::mem::take(&mut ui.before);
+            ui.loaded = ui
+                .input
+                .topics
+                .iter()
+                .filter(|t| !is_placeholder(&t.1))
+                .map(|t| t.0.clone())
+                .collect();
         }
         self.home_apply();
-        self.load_home();
+        self.toast("Couldn't refresh. Try again.");
     }
 
     pub(crate) fn home_fresh(&self) -> bool {
@@ -735,6 +799,8 @@ impl Delegate {
                     .is_some_and(|u| u.shown.is_empty() && u.input.mix.is_empty());
                 if empty {
                     self.home_failed(&e);
+                } else if in_mix {
+                    self.home_refresh_failed();
                 }
                 return;
             }
@@ -756,6 +822,7 @@ impl Delegate {
             if in_mix {
                 if std::mem::take(&mut ui.reload) {
                     ui.feeds.clear();
+                    ui.before.clear();
                 }
                 ui.feeds.push(items);
             }
@@ -887,6 +954,8 @@ impl Delegate {
             && let Some(s) = ui.skeleton.take()
         {
             s.removeFromSuperview();
+            ui.reload = false;
+            ui.rows.view().setHidden(false);
         }
         self.show_error(e);
     }
@@ -896,6 +965,10 @@ impl Delegate {
         self.home_sync_tools();
         let mut g = self.ivars().home.borrow_mut();
         let Some(ui) = g.as_mut() else { return };
+        // Lists from this Mac arrive first; the skeleton of a refresh waits for the videos.
+        if ui.reload && ui.skeleton.is_some() {
+            return;
+        }
         Self::size_chips(ui);
         // Home keeps its depth: with fewer categories, the ones left get a second line.
         let names: Vec<String> = ui.input.topics.iter().map(|t| t.0.clone()).collect();
@@ -919,6 +992,7 @@ impl Delegate {
         let first = ui.skeleton.is_some();
         if let Some(s) = ui.skeleton.take() {
             s.removeFromSuperview();
+            ui.rows.view().setHidden(false);
         }
         self.show_status("", false);
         // The large picture: only when its videos changed.
@@ -1161,6 +1235,10 @@ impl Delegate {
     }
 }
 
+fn is_placeholder(items: &[VideoItem]) -> bool {
+    items.first().is_some_and(|v| v.id.starts_with("ph:"))
+}
+
 fn placeholders(name: &str) -> Vec<VideoItem> {
     (0..6)
         .map(|i| VideoItem {
@@ -1284,22 +1362,35 @@ impl Delegate {
     /// A category's refresh button: other videos in that row only.
     pub(crate) fn home_cat_refresh(&self, name: &str) {
         let generation = self.ivars().generation.get();
-        let batch = {
+        let (batch, old) = {
             let mut g = self.ivars().home.borrow_mut();
             let Some(ui) = g.as_mut() else { return };
-            match ui.pools.get_mut(name) {
+            let batch = match ui.pools.get_mut(name) {
                 Some(p) if p.unseen() >= home::ROW_N / 2 => Some(p.take(home::ROW_N)),
                 _ => None,
+            };
+            let Some(t) = ui.input.topics.iter_mut().find(|t| t.0 == name) else {
+                return;
+            };
+            if batch.is_none() && is_placeholder(&t.1) {
+                return;
             }
+            let old = if batch.is_none() {
+                std::mem::replace(&mut t.1, placeholders(name))
+            } else {
+                Vec::new()
+            };
+            (batch, old)
         };
         match batch {
             Some(items) => self.home_cat_show(name, items),
             None => {
-                // The answer is used up: ask again, keep what is on screen meanwhile.
+                // The answer is used up: the row shows its loading shapes while it asks again.
+                self.home_apply();
                 let n = name.to_owned();
                 crate::runtime().spawn(async move {
                     let r = data::search(&n).await.map(|f| f.videos);
-                    crate::on_main(move |d| d.home_cat_refreshed(generation, n, r));
+                    crate::on_main(move |d| d.home_cat_refreshed(generation, n, old, r));
                 });
             }
         }
@@ -1309,6 +1400,7 @@ impl Delegate {
         &self,
         generation: u64,
         name: String,
+        old: Vec<VideoItem>,
         r: Result<Vec<VideoItem>, YtError>,
     ) {
         if generation != self.ivars().generation.get() {
@@ -1323,9 +1415,13 @@ impl Delegate {
                     p.merge(items);
                     p.take(home::ROW_N)
                 };
-                self.home_cat_show(&name, batch);
+                self.home_cat_show(&name, if batch.is_empty() { old } else { batch });
             }
-            Err(e) => eprintln!("mica: Home category refresh: {}", data::err_kind(&e)),
+            Err(e) => {
+                eprintln!("mica: Home category refresh: {}", data::err_kind(&e));
+                self.home_cat_show(&name, old);
+                self.toast("Couldn't refresh. Try again.");
+            }
         }
     }
 

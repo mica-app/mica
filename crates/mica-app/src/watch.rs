@@ -762,6 +762,9 @@ impl Delegate {
         else {
             return;
         };
+        if !crate::watchside::start_refresh() {
+            return;
+        }
         let generation = self.ivars().generation.get();
         crate::runtime().spawn(async move {
             let r = crate::data::watch(&id).await;
@@ -779,6 +782,7 @@ impl Delegate {
         if generation != self.ivars().generation.get() || !same {
             return;
         }
+        crate::watchside::end_refresh();
         match r {
             Ok(items) if !items.is_empty() => {
                 UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
@@ -787,7 +791,10 @@ impl Delegate {
                 self.layout_watch();
             }
             Ok(_) => {}
-            Err(e) => eprintln!("mica: up next: {}", crate::data::err_kind(&e)),
+            Err(e) => {
+                eprintln!("mica: up next: {}", crate::data::err_kind(&e));
+                self.toast("Couldn't refresh. Try again.");
+            }
         }
     }
 

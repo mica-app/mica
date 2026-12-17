@@ -57,18 +57,22 @@ impl Pool {
         }
     }
 
-    /// The next `n` videos not shown yet; once all were shown, start over.
+    /// The next `n` videos not shown yet. When fewer are left, the ones shown longest ago
+    /// fill the row up, so it never ends in a gap, and the round starts over.
     pub(crate) fn take(&mut self, n: usize) -> Vec<VideoItem> {
-        if self.unseen() == 0 {
-            self.seen.clear();
-        }
-        let out: Vec<VideoItem> = self
+        let mut out: Vec<VideoItem> = self
             .all
             .iter()
             .filter(|v| !self.seen.contains(&v.id))
             .take(n)
             .cloned()
             .collect();
+        if out.len() < n {
+            self.seen.clear();
+            let have: Vec<String> = out.iter().map(|v| v.id.clone()).collect();
+            let old = self.all.iter().filter(|v| !have.contains(&v.id));
+            out.extend(old.take(n - have.len()).cloned());
+        }
         self.seen.extend(out.iter().map(|v| v.id.clone()));
         out
     }
@@ -476,8 +480,8 @@ mod tests {
         let a: Vec<_> = p.take(3).into_iter().map(|x| x.id).collect();
         let b: Vec<_> = p.take(3).into_iter().map(|x| x.id).collect();
         assert_eq!(a, ["0", "1", "2"]);
-        assert_eq!(b, ["3", "4"]);
-        assert_eq!(p.unseen(), 0);
+        assert_eq!(b, ["3", "4", "0"], "filled up, no gap");
+        assert_eq!(p.unseen(), 2);
         assert_eq!(p.take(3).len(), 3);
         p.merge(vec![v("4", None), v("9", None)]);
         assert_eq!(p.unseen(), 3);

@@ -274,6 +274,39 @@ pub(crate) fn set_loading() {
 
 const LOADING_STRIDE: f64 = 100.0;
 
+/// The refresh button: placeholders take the rows' place in the same frame. False while a
+/// refresh is already under way.
+pub(crate) fn start_refresh() -> bool {
+    let idle = SIDE.with_borrow(|s| {
+        let Some(s) = s.as_ref().filter(|s| s.skel.is_none()) else {
+            return false;
+        };
+        for r in &s.rows {
+            r.setHidden(true);
+        }
+        s.scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
+        true
+    });
+    if idle {
+        set_loading();
+    }
+    idle
+}
+
+/// The placeholders go; without new rows the old ones come back.
+pub(crate) fn end_refresh() {
+    let skel = SIDE.with_borrow_mut(|s| {
+        let s = s.as_mut()?;
+        for r in &s.rows {
+            r.setHidden(s.tab != 0);
+        }
+        s.skel.take()
+    });
+    if let Some(v) = skel {
+        crate::ui::remove_after_fade(v);
+    }
+}
+
 /// The page's own Up next rows and chapters replace the placeholders, which fade away.
 pub(crate) fn fill(rows: Vec<Retained<FlipView>>, chapters: &[(u64, String)]) {
     if let Some(old) = SIDE.with_borrow_mut(|s| s.as_mut().and_then(|s| s.skel.take())) {

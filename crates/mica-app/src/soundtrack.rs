@@ -1001,21 +1001,6 @@ impl Main {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn segment_index_follows_start_times() {
-        let s = [0.0, 4.0, 8.0, 12.0];
-        assert_eq!(index_for(&s, 0.0), 0);
-        assert_eq!(index_for(&s, 7.99), 1);
-        assert_eq!(index_for(&s, 8.0), 2);
-        assert_eq!(index_for(&s, 99.0), 3);
-        assert_eq!(index_for(&s, -1.0), 0);
-    }
-}
-
 /// Test builds: `sound`, `sound:on`, `seek:T`, `pause`, `play`, `speed:R`, `quality:I`,
 /// `soundstop`, `seeks:a;b;c...` (a seek every 1.5 s) and `pauses:N` (pause 1 s, play 1.5 s).
 #[cfg(feature = "test-hooks")]
@@ -1066,5 +1051,20 @@ pub fn test_step(w: &str) {
                 crate::on_main(|_| test_step("play"));
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_index_follows_start_times() {
+        let s = [0.0, 4.0, 8.0, 12.0];
+        assert_eq!(index_for(&s, 0.0), 0);
+        assert_eq!(index_for(&s, 7.99), 1);
+        assert_eq!(index_for(&s, 8.0), 2);
+        assert_eq!(index_for(&s, 99.0), 3);
+        assert_eq!(index_for(&s, -1.0), 0);
     }
 }
