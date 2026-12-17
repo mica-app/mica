@@ -545,7 +545,7 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         }
     });
     let raw = raw.ok_or(YtError::NoPlayableFormat)?;
-    let master = player::prepare(&raw, height)?;
+    let master = crate::timed("prepare master", || player::prepare(&raw, height))?;
     let returned = RESUME_AT
         .with_borrow_mut(Option::take)
         .filter(|(rid, _)| *rid == id)
@@ -569,7 +569,7 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         Height::Auto => 1080,
     };
     NSURLCache::sharedURLCache().setMemoryCapacity(0);
-    let p = Player::new(mtm, master, start, lines);
+    let p = crate::timed("Player::new", || Player::new(mtm, master, start, lines));
     p.set_live(live);
     if with(|s| std::mem::take(&mut s.hold)).unwrap_or(false) {
         p.toggle();
@@ -591,11 +591,17 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         s.ended_handled = false;
         s.captions_checked = false;
     });
-    await_first_frame();
-    system::install();
-    build_controls(mtm);
-    install_runtime(mtm);
-    relayout();
+    crate::timed("first frame hook", await_first_frame);
+    crate::timed("system install", system::install);
+    // The controls come a turn later, so building the player and the strip do not add up
+    // to one long block.
+    crate::on_main(move |d| {
+        if with(|s| s.id == id).unwrap_or(false) {
+            crate::timed("controls", || build_controls(d.mtm()));
+            crate::timed("runtime", || install_runtime(d.mtm()));
+            crate::timed("relayout", relayout);
+        }
+    });
     Ok(())
 }
 
@@ -1885,15 +1891,15 @@ fn tick() {
     // without bands above and below it.
     let now = shape();
     if (SHAPE.replace(now) - now).abs() > 0.01 {
-        crate::with_app(|d| d.layout_watch());
+        crate::timed("tick layout", || crate::with_app(|d| d.layout_watch()));
     }
     retime_or_quit();
-    refresh();
+    crate::timed("tick refresh", refresh);
     auto_hide();
-    captions_tick();
+    crate::timed("tick captions", captions_tick);
     with(|s| {
         if let Some(p) = &s.player {
-            system::sync(p);
+            crate::timed("tick system sync", || system::sync(p));
         }
     });
     #[cfg(feature = "test-hooks")]
@@ -1909,11 +1915,11 @@ fn tick() {
             crate::release_free_memory_soon();
         }
         let Some(p) = &s.player else { return };
-        if s.ticks.is_multiple_of(2) && p.tick() {
+        if s.ticks.is_multiple_of(2) && crate::timed("tick player", || p.tick()) {
             eprintln!("mica: playback nudged after a freeze");
         }
         let (pos, dur) = (p.position(), p.duration());
-        if let Some(to) = crate::sponsor::tick(&s.host, pos, dur) {
+        if let Some(to) = crate::timed("tick sponsor", || crate::sponsor::tick(&s.host, pos, dur)) {
             p.seek_to(to);
         }
         if (pos - s.saved_at).abs() >= SAVE_EVERY_S && pos > 1.0 && !p.is_live() {
