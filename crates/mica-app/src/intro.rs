@@ -274,13 +274,16 @@ mod mac {
             };
             let panel = NSOpenPanel::openPanel(mtm);
             panel.setCanChooseFiles(true);
-            panel.setCanChooseDirectories(false);
+            panel.setCanChooseDirectories(true);
             panel.setAllowsMultipleSelection(false);
             #[allow(deprecated)]
             panel.setAllowedFileTypes(Some(&objc2_foundation::NSArray::from_retained_slice(&[
                 NSString::from_str("csv"),
                 NSString::from_str("opml"),
                 NSString::from_str("xml"),
+                NSString::from_str("zip"),
+                NSString::from_str("html"),
+                NSString::from_str("json"),
             ])));
             let on_import = self.ivars().on_import.clone();
             let keep = panel.clone();

@@ -345,12 +345,14 @@ impl<R: Read> Inflate<R> {
                         if i >= 29 {
                             return Err(bad("bad length code"));
                         }
-                        let len = usize::from(LEN_BASE[i]) + self.take(u32::from(LEN_EXTRA[i]))? as usize;
+                        let len =
+                            usize::from(LEN_BASE[i]) + self.take(u32::from(LEN_EXTRA[i]))? as usize;
                         let d = usize::from(self.decode(false)?);
                         if d >= 30 {
                             return Err(bad("bad distance code"));
                         }
-                        let dist = usize::from(DIST_BASE[d]) + self.take(u32::from(DIST_EXTRA[d]))? as usize;
+                        let dist = usize::from(DIST_BASE[d])
+                            + self.take(u32::from(DIST_EXTRA[d]))? as usize;
                         if dist > self.hist.len() {
                             return Err(bad("distance too far back"));
                         }

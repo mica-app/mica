@@ -20,6 +20,7 @@ use crate::theme::{color, color_a, pal};
 use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
 
 mod home_card;
+pub(crate) mod import_card;
 mod lock_card;
 mod look_card;
 pub(crate) mod profiles_card;
@@ -917,6 +918,13 @@ impl Controller {
             card.setFrame(rect(x0, y, w, h));
             doc.addSubview(&card);
             return y + h + 28.0;
+        }
+        if sec == Section::Privacy {
+            let w = cw.min(720.0);
+            let (card, h) = import_card::build(mtm, w);
+            card.setFrame(rect(x0, y, w, h));
+            doc.addSubview(&card);
+            y += h + 28.0;
         }
         if sec == Section::Look {
             let (card, h) = look_card::Card::build(mtm, cw);

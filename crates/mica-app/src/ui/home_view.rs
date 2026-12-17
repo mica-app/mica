@@ -1363,7 +1363,9 @@ impl Delegate {
                         items,
                     ));
                 }
-                rows.extend(INTEREST.with_borrow(|c| c.as_ref().map(|c| c.1.clone()).unwrap_or_default()));
+                rows.extend(
+                    INTEREST.with_borrow(|c| c.as_ref().map(|c| c.1.clone()).unwrap_or_default()),
+                );
                 if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
                     ui.input.personal = rows;
                 }
@@ -1398,36 +1400,56 @@ impl Delegate {
             return;
         }
         let lists = home::Lists::load();
-        let specs: Vec<mica_core::taste::Interest> = mica_core::taste::interests(&l.taste, &lists.never)
-            .into_iter()
-            .filter(|i| match i {
-                mica_core::taste::Interest::About { query } => !mica_core::categories::has(&lists.list, query),
-                _ => true,
-            })
-            .collect();
+        let specs: Vec<mica_core::taste::Interest> =
+            mica_core::taste::interests(&l.taste, &lists.never)
+                .into_iter()
+                .filter(|i| match i {
+                    mica_core::taste::Interest::About { query } => {
+                        !mica_core::categories::has(&lists.list, query)
+                    }
+                    _ => true,
+                })
+                .collect();
         let generation = self.ivars().generation.get();
         crate::runtime().spawn(async move {
             let mut rows: Vec<PersonalRow> = Vec::new();
             for spec in specs {
                 let row = match spec {
                     mica_core::taste::Interest::Because { channel, video } => {
-                        let Ok(page) = data::watch(&video).await else { continue };
+                        let Ok(page) = data::watch(&video).await else {
+                            continue;
+                        };
                         let own = channel.to_lowercase();
                         let items: Vec<VideoItem> = page
                             .related
                             .into_iter()
                             .filter(|v| v.channel.to_lowercase() != own && !v.short)
                             .collect();
-                        (format!("taste:because:{own}"), format!("Because you watch {channel}"), None, items)
+                        (
+                            format!("taste:because:{own}"),
+                            format!("Because you watch {channel}"),
+                            None,
+                            items,
+                        )
                     }
                     mica_core::taste::Interest::About { query } => {
-                        let Ok(f) = data::search(&query).await else { continue };
+                        let Ok(f) = data::search(&query).await else {
+                            continue;
+                        };
                         let items = f.videos.into_iter().filter(|v| !v.short).collect();
-                        (format!("taste:about:{query}"), format!("More about {query}"), Some(query), items)
+                        (
+                            format!("taste:about:{query}"),
+                            format!("More about {query}"),
+                            Some(query),
+                            items,
+                        )
                     }
                 };
                 let mut row = row;
-                row.3 = crate::taste::rank_items(row.3).into_iter().take(home::ROW_N).collect();
+                row.3 = crate::taste::rank_items(row.3)
+                    .into_iter()
+                    .take(home::ROW_N)
+                    .collect();
                 if row.3.len() >= 4 {
                     rows.push(row);
                 }

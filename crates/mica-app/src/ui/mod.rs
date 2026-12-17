@@ -1520,6 +1520,8 @@ impl Delegate {
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.
                         other if other.starts_with("wheel:") => d.test_wheel(other),
                         "switches" => d.test_switches(),
+                        // `MICA_TEST_IMPORT_FILE` is read and imported with every part ticked.
+                        "import" => crate::settings::import_card::choose(d.mtm()),
                         // `space:new|next|prev|close|reopen|goto:N|bg:watch:ID|state`, and
                         // `key:ctrl+tab`: a real key event, through the menu and the monitors.
                         other if other.starts_with("space:") => d.test_space(&other[6..]),

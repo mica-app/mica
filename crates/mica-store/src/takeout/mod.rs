@@ -95,10 +95,13 @@ fn sniff(name: &str, head: &[u8]) -> Option<(Kind, bool)> {
             let (f, _, next) = csv_record(rest);
             rest = next;
             rows += 1;
-            if f.iter().any(|x| crate::import::channel_id_ok(x.trim()) || x.contains("/channel/")) {
+            if f.iter()
+                .any(|x| crate::import::channel_id_ok(x.trim()) || x.contains("/channel/"))
+            {
                 subs += 1;
             } else if f.first().is_some_and(|x| video_id_ok(x.trim()))
-                && f.get(1).is_some_and(|x| x.trim().starts_with(|c: char| c.is_ascii_digit()))
+                && f.get(1)
+                    .is_some_and(|x| x.trim().starts_with(|c: char| c.is_ascii_digit()))
             {
                 vids += 1;
             }
@@ -140,7 +143,9 @@ fn walk(dir: &Path, depth: usize, seen: &mut usize, out: &mut Vec<PathBuf>) -> i
             return Ok(());
         }
         // Links are never followed: a link could lead anywhere on the Mac.
-        let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+        let Ok(m) = std::fs::symlink_metadata(e.path()) else {
+            continue;
+        };
         if m.is_dir() {
             walk(&e.path(), depth + 1, seen, out)?;
         } else if m.is_file() && candidate(&e.file_name().to_string_lossy()) {
@@ -167,7 +172,12 @@ pub fn list(path: &Path) -> Result<Vec<Item>> {
             let name = p.to_string_lossy().into_owned();
             let Ok(f) = File::open(&p) else { continue };
             if let Some((kind, json)) = sniff(&name, &read_head(&mut &f)) {
-                items.push(Item { name, kind, json, loc: Loc::File(p) });
+                items.push(Item {
+                    name,
+                    kind,
+                    json,
+                    loc: Loc::File(p),
+                });
             }
         }
     } else {
@@ -181,7 +191,9 @@ pub fn list(path: &Path) -> Result<Vec<Item>> {
                     break;
                 }
                 sniffed += 1;
-                let Ok(mut r) = zip::open(&f, &e, MAX_RATIO) else { continue };
+                let Ok(mut r) = zip::open(&f, &e, MAX_RATIO) else {
+                    continue;
+                };
                 if let Some((kind, json)) = sniff(&e.name, &read_head(&mut r)) {
                     items.push(Item {
                         name: e.name.clone(),
@@ -193,8 +205,15 @@ pub fn list(path: &Path) -> Result<Vec<Item>> {
             }
         } else {
             let name = path.to_string_lossy().into_owned();
-            if let Some((kind, json)) = sniff(&name, &read_head(&mut File::open(path).map_err(err)?)) {
-                items.push(Item { name, kind, json, loc: Loc::File(path.to_owned()) });
+            if let Some((kind, json)) =
+                sniff(&name, &read_head(&mut File::open(path).map_err(err)?))
+            {
+                items.push(Item {
+                    name,
+                    kind,
+                    json,
+                    loc: Loc::File(path.to_owned()),
+                });
             }
         }
     }
@@ -234,7 +253,12 @@ struct Dater<T> {
 
 impl<T> Dater<T> {
     fn new() -> Self {
-        Dater { last: None, since: 0, pending: Vec::new(), now: now_ms() }
+        Dater {
+            last: None,
+            since: 0,
+            pending: Vec::new(),
+            now: now_ms(),
+        }
     }
 
     /// `out(item, time, approximate)`; false from it stops.
@@ -337,8 +361,11 @@ impl Summary {
 
     /// Items that writing will go through (for a progress bar).
     pub fn total(&self, p: &Parts) -> usize {
-        (if p.history { self.watched + self.music } else { 0 })
-            + if p.searches { self.searches } else { 0 }
+        (if p.history {
+            self.watched + if p.learn { self.music } else { 0 }
+        } else {
+            0
+        }) + if p.searches { self.searches } else { 0 }
             + if p.subscriptions { self.channels } else { 0 }
             + if p.playlists { self.playlist_videos } else { 0 }
     }
@@ -367,18 +394,32 @@ fn playlist_title(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let base = base.rsplit_once('.').map_or(base, |(b, _)| b);
     let lower = base.to_lowercase();
-    let cut = ["-videos", " videos", "-vídeos", "-vidéos", "-video", "-वीडियो"]
-        .iter()
-        .find(|s| lower.ends_with(*s))
-        .map_or(base.len(), |s| base.len() - s.len());
+    let cut = [
+        "-videos",
+        " videos",
+        "-vídeos",
+        "-vidéos",
+        "-video",
+        "-वीडियो",
+    ]
+    .iter()
+    .find(|s| lower.ends_with(*s))
+    .map_or(base.len(), |s| base.len() - s.len());
     let t = clean_text(&base[..cut]);
-    if t.is_empty() { "Imported playlist".into() } else { t }
+    if t.is_empty() {
+        "Imported playlist".into()
+    } else {
+        t
+    }
 }
 
 /// Count what is in the file (first pass): nothing is kept and nothing is written.
 pub fn scan(path: &Path, cancel: &AtomicBool) -> Result<Summary> {
     let items = list(path)?;
-    let mut s = Summary { files: items.len(), ..Default::default() };
+    let mut s = Summary {
+        files: items.len(),
+        ..Default::default()
+    };
     for it in &items {
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
@@ -413,13 +454,21 @@ pub fn scan(path: &Path, cancel: &AtomicBool) -> Result<Summary> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parts {
     pub history: bool,
+    /// Keep what only taste needs: YouTube Music plays and every search, not just the newest 200.
+    pub learn: bool,
     pub searches: bool,
     pub subscriptions: bool,
     pub playlists: bool,
 }
 
 impl Parts {
-    pub const ALL: Parts = Parts { history: true, searches: true, subscriptions: true, playlists: true };
+    pub const ALL: Parts = Parts {
+        history: true,
+        learn: true,
+        searches: true,
+        subscriptions: true,
+        playlists: true,
+    };
 }
 
 /// What writing added (a second import of the same file: zeros).
@@ -458,14 +507,18 @@ pub fn import(
                 let rows = playlist_rows(it)?;
                 if !rows.is_empty() {
                     let n = rows.len();
-                    added.playlist_videos += store.import_playlist(&playlist_title(&it.name), rows)?;
+                    added.playlist_videos +=
+                        store.import_playlist(&playlist_title(&it.name), rows)?;
                     done += n;
                     progress(done);
                 }
             }
             Kind::History if parts.history || parts.searches => {
-                let (mut watches, mut music, mut searches): (Vec<Watch>, Vec<Watch>, Vec<(String, i64)>) =
-                    (vec![], vec![], vec![]);
+                let (mut watches, mut music, mut searches): (
+                    Vec<Watch>,
+                    Vec<Watch>,
+                    Vec<(String, i64)>,
+                ) = (vec![], vec![], vec![]);
                 let mut failed: Option<StoreError> = None;
                 let mut flush = |w: &mut Vec<Watch>,
                                  m: &mut Vec<Watch>,
@@ -487,7 +540,8 @@ pub fn import(
                     if (all && !q.is_empty()) || q.len() >= BATCH {
                         *done += q.len();
                         let rows = std::mem::take(q);
-                        added.searches += store.import_searches(rows, first_searches)?;
+                        added.searches +=
+                            store.import_searches(rows, first_searches, parts.learn)?;
                         first_searches = false;
                         progress(*done);
                     }
@@ -495,14 +549,38 @@ pub fn import(
                 };
                 let r = history(it, cancel, &mut |e, at, _| {
                     match e {
-                        Entry::Watch { video_id, title, channel, music: m, .. } if parts.history => {
-                            let w = Watch { video_id, title, channel, at };
-                            if m { music.push(w) } else { watches.push(w) }
+                        Entry::Watch {
+                            video_id,
+                            title,
+                            channel,
+                            music: m,
+                            ..
+                        } if parts.history => {
+                            let w = Watch {
+                                video_id,
+                                title,
+                                channel,
+                                at,
+                            };
+                            if m {
+                                if parts.learn {
+                                    music.push(w);
+                                }
+                            } else {
+                                watches.push(w);
+                            }
                         }
                         Entry::Search { query, .. } if parts.searches => searches.push((query, at)),
                         _ => {}
                     }
-                    if let Err(e) = flush(&mut watches, &mut music, &mut searches, &mut added, &mut done, false) {
+                    if let Err(e) = flush(
+                        &mut watches,
+                        &mut music,
+                        &mut searches,
+                        &mut added,
+                        &mut done,
+                        false,
+                    ) {
                         failed = Some(e);
                         return false;
                     }
@@ -512,7 +590,14 @@ pub fn import(
                     return Err(e);
                 }
                 // What was read so far is kept, also when Cancel ended the pass.
-                flush(&mut watches, &mut music, &mut searches, &mut added, &mut done, true)?;
+                flush(
+                    &mut watches,
+                    &mut music,
+                    &mut searches,
+                    &mut added,
+                    &mut done,
+                    true,
+                )?;
                 r?;
             }
             _ => {}

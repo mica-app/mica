@@ -69,7 +69,12 @@ impl Store {
 
     /// Imported searches, newest first. All feed taste; the newest ones also go to the
     /// suggestion list (which holds 200).
-    pub fn import_searches(&self, rows: Vec<(String, i64)>, suggest: bool) -> Result<usize> {
+    pub fn import_searches(
+        &self,
+        rows: Vec<(String, i64)>,
+        suggest: bool,
+        learn: bool,
+    ) -> Result<usize> {
         self.write(move |c| {
             let t = c.transaction()?;
             let mut n = 0;
@@ -79,12 +84,15 @@ impl Store {
                 let mut sug = t.prepare_cached(
                     "INSERT OR IGNORE INTO search_history (query, last_used_at, count) VALUES (?1, ?2, 1)",
                 )?;
-                for (q, at) in &rows {
+                for (q, at) in rows.iter().filter(|_| learn) {
                     n += s.execute(params![q, at])?;
                 }
                 if suggest {
                     for (q, at) in rows.iter().take(SEARCH_HISTORY_MAX as usize) {
-                        sug.execute(params![q, at])?;
+                        let added = sug.execute(params![q, at])?;
+                        if !learn {
+                            n += added;
+                        }
                     }
                 }
             }
@@ -267,9 +275,8 @@ impl Store {
             }
         }
         let searches: Vec<(String, i64)> = self.read(|c| {
-            let mut s = c.prepare(
-                "SELECT query, at FROM import_search ORDER BY at DESC LIMIT 100000",
-            )?;
+            let mut s =
+                c.prepare("SELECT query, at FROM import_search ORDER BY at DESC LIMIT 100000")?;
             crate::data::collect(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?)
         })?;
         let mut seen: std::collections::HashSet<(String, i64)> = std::collections::HashSet::new();

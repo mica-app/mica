@@ -68,7 +68,9 @@ pub fn entries(f: &mut File, mut keep: impl FnMut(&str) -> bool) -> io::Result<V
             cd_off = u64_at(&h, 48);
         }
     }
-    if total > MAX_ENTRIES || cd_size > MAX_CENTRAL_DIRECTORY || cd_off.saturating_add(cd_size) > len
+    if total > MAX_ENTRIES
+        || cd_size > MAX_CENTRAL_DIRECTORY
+        || cd_off.saturating_add(cd_size) > len
     {
         return Err(bad("the zip lists too many files"));
     }
@@ -169,7 +171,8 @@ impl Read for EntryReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(buf)?;
         self.produced += n as u64;
-        if self.produced > self.declared.saturating_add(1) || (!self.stored && self.produced > self.ratio)
+        if self.produced > self.declared.saturating_add(1)
+            || (!self.stored && self.produced > self.ratio)
         {
             return Err(bad("the file inside is bigger than it says (zip bomb?)"));
         }

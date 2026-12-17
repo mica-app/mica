@@ -77,17 +77,83 @@ pub struct Taste {
 // ---- Words ----
 
 const STOP: &[&str] = &[
-    "the", "and", "for", "with", "you", "your", "this", "that", "from", "how", "what", "why", "are",
-    "was", "not", "its", "our", "his", "her", "who", "can", "all", "has", "have", "but", "out",
-    "official", "video", "videos", "full", "episode", "part", "new", "hd", "4k", "live", "ft",
-    "feat", "vs", "का", "की", "के", "में", "है", "और", "से", "को", "पर", "एक", "ये", "यह", "कि",
-    "ஒரு", "இந்த", "அது", "மற்றும்", "este", "los", "las", "una", "por", "der", "die", "das",
-    "und", "mit", "les", "des", "une", "pour",
+    "the",
+    "and",
+    "for",
+    "with",
+    "you",
+    "your",
+    "this",
+    "that",
+    "from",
+    "how",
+    "what",
+    "why",
+    "are",
+    "was",
+    "not",
+    "its",
+    "our",
+    "his",
+    "her",
+    "who",
+    "can",
+    "all",
+    "has",
+    "have",
+    "but",
+    "out",
+    "official",
+    "video",
+    "videos",
+    "full",
+    "episode",
+    "part",
+    "new",
+    "hd",
+    "4k",
+    "live",
+    "ft",
+    "feat",
+    "vs",
+    "का",
+    "की",
+    "के",
+    "में",
+    "है",
+    "और",
+    "से",
+    "को",
+    "पर",
+    "एक",
+    "ये",
+    "यह",
+    "कि",
+    "ஒரு",
+    "இந்த",
+    "அது",
+    "மற்றும்",
+    "este",
+    "los",
+    "las",
+    "una",
+    "por",
+    "der",
+    "die",
+    "das",
+    "und",
+    "mit",
+    "les",
+    "des",
+    "une",
+    "pour",
 ];
 
 fn is_mark(c: char) -> bool {
     let u = c as u32;
-    (0x0300..=0x036F).contains(&u) || (0x0900..=0x0DFF).contains(&u) || (0x064B..=0x065F).contains(&u)
+    (0x0300..=0x036F).contains(&u)
+        || (0x0900..=0x0DFF).contains(&u)
+        || (0x064B..=0x065F).contains(&u)
 }
 
 fn is_word(c: char) -> bool {
@@ -205,7 +271,7 @@ impl Builder {
             e.0 += w;
             e.1 += 1;
         }
-        if self.n % 5000 == 0 {
+        if self.n.is_multiple_of(5000) {
             prune(&mut self.words);
             prune(&mut self.pairs);
         }
@@ -216,13 +282,16 @@ impl Builder {
         self.n += 1;
         let key = channel.trim().to_lowercase();
         if !key.is_empty() {
-            let c = self.channels.entry(key.clone()).or_insert_with(|| ChannelTaste {
-                key,
-                name: channel.trim().to_owned(),
-                s: 0.0,
-                last: 0,
-                video: String::new(),
-            });
+            let c = self
+                .channels
+                .entry(key.clone())
+                .or_insert_with(|| ChannelTaste {
+                    key,
+                    name: channel.trim().to_owned(),
+                    s: 0.0,
+                    last: 0,
+                    video: String::new(),
+                });
             c.s += w;
             if at >= c.last {
                 c.last = at;
@@ -327,7 +396,8 @@ impl Taste {
                 }
             }
         }
-        self.channels.sort_by(|a, b| b.s.total_cmp(&a.s).then_with(|| a.key.cmp(&b.key)));
+        self.channels
+            .sort_by(|a, b| b.s.total_cmp(&a.s).then_with(|| a.key.cmp(&b.key)));
         let (words, pairs) = terms(title);
         for (list, set) in [(&mut self.words, words), (&mut self.pairs, pairs)] {
             for t in set {
@@ -406,7 +476,10 @@ impl Scorer {
         let mut hits: Vec<(f64, &String)> = w
             .iter()
             .filter_map(|t| self.words.get(t).map(|s| (*s, t)))
-            .chain(p.iter().filter_map(|t| self.pairs.get(t).map(|s| (*s * 1.4, t))))
+            .chain(
+                p.iter()
+                    .filter_map(|t| self.pairs.get(t).map(|s| (*s * 1.4, t))),
+            )
             .collect();
         hits.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
         let sum: f64 = hits.iter().take(3).map(|h| h.0).sum();
@@ -462,19 +535,26 @@ pub fn rank(cands: &[Cand], s: &Scorer) -> Vec<usize> {
         let want_new = place % 5 == 4;
         let eff = |c: &C| -> f64 {
             let a = per_channel.get(&c.channel).copied().unwrap_or(0);
-            let b = c.topic.as_ref().and_then(|t| per_topic.get(t)).copied().unwrap_or(0);
+            let b = c
+                .topic
+                .as_ref()
+                .and_then(|t| per_topic.get(t))
+                .copied()
+                .unwrap_or(0);
             c.score * 0.55f64.powi(a as i32) * 0.8f64.powi(b as i32)
         };
         let pick = |pool: &[C], only_new: bool| -> Option<usize> {
             pool.iter()
                 .enumerate()
                 .filter(|(_, c)| !only_new || c.new)
-                .max_by(|(_, a), (_, b)| {
-                    eff(a).total_cmp(&eff(b)).then_with(|| b.i.cmp(&a.i))
-                })
+                .max_by(|(_, a), (_, b)| eff(a).total_cmp(&eff(b)).then_with(|| b.i.cmp(&a.i)))
                 .map(|(k, _)| k)
         };
-        let k = if want_new { pick(&pool, true).or_else(|| pick(&pool, false)) } else { pick(&pool, false) };
+        let k = if want_new {
+            pick(&pool, true).or_else(|| pick(&pool, false))
+        } else {
+            pick(&pool, false)
+        };
         let Some(k) = k else { break };
         let c = pool.swap_remove(k);
         *per_channel.entry(c.channel.clone()).or_insert(0) += 1;
@@ -504,7 +584,10 @@ pub fn interests(t: &Taste, never: &[String]) -> Vec<Interest> {
     }
     let mut out = Vec::new();
     for c in t.channels.iter().filter(|c| !c.video.is_empty()).take(2) {
-        out.push(Interest::Because { channel: c.name.clone(), video: c.video.clone() });
+        out.push(Interest::Because {
+            channel: c.name.clone(),
+            video: c.video.clone(),
+        });
     }
     for q in topics(t, never, &[]).into_iter().take(2) {
         out.push(Interest::About { query: q });
@@ -549,7 +632,8 @@ pub fn topics(t: &Taste, never: &[String], have: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut used: HashSet<String> = HashSet::new();
     let fresh = |q: &str, used: &HashSet<String>| {
-        q.split(' ').all(|w| !names.contains(w) && !used.contains(w))
+        q.split(' ')
+            .all(|w| !names.contains(w) && !used.contains(w))
     };
     for (_, q) in rank(&t.pairs).into_iter().take(40) {
         if out.len() >= 8 {

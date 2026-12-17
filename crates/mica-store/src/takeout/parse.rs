@@ -44,14 +44,21 @@ pub fn clean_text(t: &str) -> String {
     let joiner = |c: char| c == '\u{200C}' || c == '\u{200D}';
     let words: Vec<String> = t
         .split(|c: char| c.is_whitespace() || (c.is_control()))
-        .map(|w| w.chars().filter(|c| joiner(*c) || !invisible(*c)).collect::<String>())
+        .map(|w| {
+            w.chars()
+                .filter(|c| joiner(*c) || !invisible(*c))
+                .collect::<String>()
+        })
         .filter(|w| !w.is_empty())
         .collect();
     words.join(" ").chars().take(MAX_TEXT_CHARS).collect()
 }
 
 pub fn video_id_ok(id: &str) -> bool {
-    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The video id of a watch, Shorts or youtu.be link.
@@ -61,10 +68,8 @@ pub fn video_of(url: &str) -> Option<&str> {
         &rest[rest.find("v=")? + 2..]
     } else if let Some(i) = url.find("youtu.be/") {
         &url[i + 9..]
-    } else if let Some(i) = url.find("/shorts/") {
-        &url[i + 8..]
     } else {
-        return None;
+        &url[url.find("/shorts/")? + 8..]
     };
     let id = id.get(..11)?;
     video_id_ok(id).then_some(id)
@@ -147,7 +152,9 @@ fn anchors(s: &str) -> Vec<(String, &str)> {
 }
 
 fn is_channel_link(href: &str) -> bool {
-    ["/channel/", "/@", "/user/", "/c/"].iter().any(|p| href.contains(p))
+    ["/channel/", "/@", "/user/", "/c/"]
+        .iter()
+        .any(|p| href.contains(p))
 }
 
 /// One `outer-cell` of watch-history.html or search-history.html.
@@ -160,7 +167,9 @@ pub fn html_entry(e: &str) -> Entry {
         return Entry::Skipped(Skip::Ad);
     }
     let body_at = e.find("mdl-typography--body-1\">").map(|i| i + 24);
-    let body = body_at.map_or("", |i| &e[i..i + e[i..].find("</div>").unwrap_or(e.len() - i)]);
+    let body = body_at.map_or("", |i| {
+        &e[i..i + e[i..].find("</div>").unwrap_or(e.len() - i)]
+    });
     let links = anchors(body);
     let Some((href, inner)) = links.first() else {
         return Entry::Skipped(Skip::Removed);
@@ -207,7 +216,10 @@ fn find(h: &[u8], n: &[u8]) -> Option<usize> {
 }
 
 fn too_big() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "an entry in the file is far too large")
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "an entry in the file is far too large",
+    )
 }
 
 /// Read every `outer-cell` of an HTML history file.
@@ -228,7 +240,9 @@ pub fn html_stream(r: &mut dyn Read, f: &mut dyn FnMut(Entry) -> bool) -> io::Re
                 },
             };
             let from = s + MARK.len();
-            let Some(e) = find(&buf[from..], MARK) else { break };
+            let Some(e) = find(&buf[from..], MARK) else {
+                break;
+            };
             let end = from + e;
             if !f(html_entry(&String::from_utf8_lossy(&buf[s..end]))) {
                 return Ok(());
@@ -297,7 +311,9 @@ fn common_prefix(titles: &[String]) -> usize {
         .filter(|t| t.starts_with(*top))
         .filter_map(|t| t.get(len..)?.split(' ').next())
         .collect();
-    if let Some(w2) = rest.iter().max_by_key(|w| rest.iter().filter(|x| x == w).count())
+    if let Some(w2) = rest
+        .iter()
+        .max_by_key(|w| rest.iter().filter(|x| x == w).count())
         && rest.iter().filter(|w| *w == w2).count() * 10 >= titles.len() * 9
         && w2.chars().all(char::is_lowercase)
         && w2.len() <= 4
@@ -311,7 +327,8 @@ fn json_entry(j: &JsonEntry, prefix: usize) -> Entry {
     if j.details.iter().any(|d| d.name.contains("Google Ads")) {
         return Entry::Skipped(Skip::Ad);
     }
-    let music = j.header.contains("YouTube Music") || j.products.iter().any(|p| p.contains("YouTube Music"));
+    let music = j.header.contains("YouTube Music")
+        || j.products.iter().any(|p| p.contains("YouTube Music"));
     let at = date::iso(&j.time);
     if let Some(q) = query_of(&j.title_url) {
         return Entry::Search { query: q, at };
@@ -326,7 +343,11 @@ fn json_entry(j: &JsonEntry, prefix: usize) -> Entry {
     Entry::Watch {
         video_id: id.to_owned(),
         title,
-        channel: j.subtitles.first().map(|s| clean_text(&s.name)).unwrap_or_default(),
+        channel: j
+            .subtitles
+            .first()
+            .map(|s| clean_text(&s.name))
+            .unwrap_or_default(),
         at,
         music,
     }

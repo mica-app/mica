@@ -228,6 +228,26 @@ pub fn replay_intro(mtm: MainThreadMarker) {
 
 /// Add the channels in the file chosen in the intro and tell the page how many.
 fn import_from_intro(path: String) {
+    // A Takeout zip, folder or history file: the same summary and ticks as Settings > Privacy.
+    let takeout = !matches!(
+        Path::new(&path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("csv" | "opml" | "xml")
+    );
+    if takeout && let Some(mtm) = objc2::MainThreadMarker::new() {
+        crate::settings::import_card::start(
+            mtm,
+            path.into(),
+            Box::new(|added| match added {
+                Some(a) => intro::picked(Ok(a.channels)),
+                None => intro::picked(Err("Nothing was added.")),
+            }),
+        );
+        return;
+    }
     crate::runtime().spawn(async move {
         let added = tokio::task::spawn_blocking(move || {
             let plan = mica_store::import::import_subscriptions(Path::new(&path))?;
