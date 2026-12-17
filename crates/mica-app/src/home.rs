@@ -25,10 +25,20 @@ pub(crate) struct Pool {
 }
 
 impl Pool {
+    #[cfg(test)]
     pub(crate) fn new(items: Vec<VideoItem>) -> Pool {
         Pool {
             all: items,
             seen: Default::default(),
+        }
+    }
+
+    /// A new answer for a category that was shown before: what was seen stays seen, so the
+    /// row moves on even when the answer is the same.
+    pub(crate) fn renew(old: Option<&Pool>, items: Vec<VideoItem>) -> Pool {
+        Pool {
+            all: items,
+            seen: old.map(|p| p.seen.clone()).unwrap_or_default(),
         }
     }
 

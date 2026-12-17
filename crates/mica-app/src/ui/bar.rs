@@ -226,7 +226,9 @@ impl Delegate {
             return;
         }
         match route {
-            Route::Watch(_) | Route::Shorts(_) => {}
+            // The video goes on; what is suggested beside it changes.
+            Route::Watch(_) => self.refresh_up_next(),
+            Route::Shorts(_) => {}
             Route::Home => self.home_refresh(),
             // Pages from the internet show their skeleton at once; lists on this Mac are
             // there in the same frame, so they only change what is different.

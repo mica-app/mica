@@ -115,7 +115,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
             let action: Option<Sel> = match other {
                 "edit.search" => Some(sel!(focusSearch:)),
                 "view.sidebar" => Some(sel!(toggleSidebar:)),
-                "view.reload" => Some(sel!(retry:)),
+                "view.reload" => Some(sel!(refreshPage:)),
                 "go.back" => Some(sel!(goBack:)),
                 "go.forward" => Some(sel!(goForward:)),
                 "video.copy_link" => Some(sel!(copyLink:)),

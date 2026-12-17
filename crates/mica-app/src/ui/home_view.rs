@@ -52,6 +52,8 @@ pub(crate) struct HomeUi {
     reload: bool,
     /// The categories' videos from before the refresh, put back if it fails.
     before: Vec<(String, Vec<VideoItem>)>,
+    /// What the mixed row has shown since launch: after a refresh it comes last.
+    mix_seen: HashSet<String>,
     /// Categories whose row holds real videos (or was tried); the rest are skeleton rows
     /// until they come near the screen.
     loaded: HashSet<String>,
@@ -215,6 +217,7 @@ impl Delegate {
             layout_pending: false,
             reload: false,
             before: Vec::new(),
+            mix_seen: HashSet::new(),
             loaded: HashSet::new(),
             loading: false,
             pools: Default::default(),
@@ -657,6 +660,9 @@ impl Delegate {
             ui.fresh = true;
             ui.loaded.clear();
             ui.before = ui.input.topics.clone();
+            let shown = ui.input.mix.iter().take(home::ROW_N * 2);
+            let shown: Vec<String> = shown.map(|v| v.id.clone()).collect();
+            ui.mix_seen.extend(shown);
             for (name, items) in &mut ui.input.topics {
                 *items = placeholders(name);
             }
@@ -812,7 +818,7 @@ impl Delegate {
             ui.fresh = true;
             if let Some(name) = topic {
                 ui.loaded.insert(name.clone());
-                let mut pool = home::Pool::new(items.clone());
+                let mut pool = home::Pool::renew(ui.pools.get(&name), items.clone());
                 let first = pool.take(home::ROW_N);
                 ui.pools.insert(name.clone(), pool);
                 ui.input.topics.retain(|t| t.0 != name);
@@ -824,6 +830,11 @@ impl Delegate {
                     ui.feeds.clear();
                     ui.before.clear();
                 }
+                let mut items = items;
+                if items.iter().all(|v| ui.mix_seen.contains(&v.id)) {
+                    ui.mix_seen.clear();
+                }
+                items.sort_by_key(|v| ui.mix_seen.contains(&v.id));
                 ui.feeds.push(items);
             }
             // Hide is applied by `home::plan`, so turning it off brings the Shorts back.
@@ -1137,14 +1148,31 @@ impl Delegate {
             }
         }
         self.home_load_personal();
+        let turn = self
+            .ivars()
+            .home
+            .borrow()
+            .as_ref()
+            .map_or(0, |u| u.input.hero_pick);
         // Someone with no subscriptions has their first category for the mix.
         let eager: Vec<String> = if channels {
             Vec::new()
         } else {
-            categories.iter().take(1).cloned().collect()
+            // Each refresh starts with the next category, so the mix is about something else.
+            let n = categories.len().max(1);
+            categories
+                .iter()
+                .cycle()
+                .skip(turn % n)
+                .take(if turn == 0 { 1 } else { 2.min(n) })
+                .cloned()
+                .collect()
         };
         let first: Vec<data::HomeSource> = if channels {
-            sources.into_iter().take(2).collect()
+            // And with the next two subscriptions.
+            let n = sources.len().max(1);
+            let next = sources.iter().cycle().skip(turn * 2 % n).take(2.min(n));
+            next.cloned().collect()
         } else {
             Vec::new()
         };
