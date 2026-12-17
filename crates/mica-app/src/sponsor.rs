@@ -251,6 +251,9 @@ fn build_marks(mtm: MainThreadMarker, host: &NSView, k: &Skipper, dur: f64) -> M
 }
 
 fn show_notice(mtm: MainThreadMarker, host: &NSView, s: &mut State, skip: &Skip) {
+    if crate::cinema::active() {
+        return;
+    }
     if let Some(n) = s.notice.take() {
         n.view.removeFromSuperview();
     }

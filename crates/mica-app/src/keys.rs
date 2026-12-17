@@ -13,6 +13,7 @@ pub enum Act {
     Mini,
     Captions,
     Pip,
+    Cinema,
     Speed(i32),
     Percent(u8),
     Start,
@@ -89,6 +90,12 @@ const TABLE: &[Row] = &[
         &["c"],
         Some("playback.captions"),
         "C  Captions",
+    ),
+    row(
+        Act::Cinema,
+        &["shift+c"],
+        Some("playback.cinema"),
+        "Shift C  Cinema",
     ),
     row(
         Act::Pip,
@@ -194,6 +201,7 @@ mod tests {
             ("t", false, Act::Theatre),
             ("i", false, Act::Mini),
             ("c", false, Act::Captions),
+            ("c", true, Act::Cinema),
             (",", true, Act::Speed(-1)),
             (".", true, Act::Speed(1)),
             (",", false, Act::Frame(-1)),

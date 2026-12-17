@@ -41,6 +41,7 @@ pub(crate) fn install() {
 
 fn moved(ev: &NSEvent) {
     crate::corner::moved(ev);
+    crate::cinema::moved();
     crate::playback::preview_at(Some(ev.locationInWindow()), None);
     crate::watchside::moved(ev);
     let mut scrolls: Vec<Retained<NSScrollView>> = Vec::new();

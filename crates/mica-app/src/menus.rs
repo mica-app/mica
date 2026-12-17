@@ -40,6 +40,7 @@ const IMPLEMENTED: &[&str] = &[
     "help.intro",
     "playback.pip",
     "playback.captions",
+    "playback.cinema",
 ];
 
 /// Place a `go.*` command opens: History, Watch later and Playlists are Library tabs,
@@ -86,6 +87,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "help.intro" => crate::startup::replay_intro(mtm),
         "playback.pip" => crate::playback::toggle_pip(),
         "playback.captions" => crate::playback::toggle_captions(),
+        "playback.cinema" => crate::cinema::toggle(),
         "window.minimize" => {
             if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {
                 w.performMiniaturize(none);

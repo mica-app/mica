@@ -345,6 +345,13 @@ pub const COMMANDS: &[Command] = &[
         playing
     ),
     c!(
+        "playback.cinema",
+        "Cinema",
+        ["Playback", "Cinema"],
+        ["shift+c"],
+        playing
+    ),
+    c!(
         "playback.audio_only",
         "Audio only",
         ["Playback", "Audio only"],

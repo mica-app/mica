@@ -46,7 +46,7 @@ thread_local! {
 
 /// The video fills the screen: a view over the page in the window's own full screen, so
 /// swiping between spaces and Mission Control work as in any app.
-fn is_full_screen() -> bool {
+pub(crate) fn is_full_screen() -> bool {
     FULL_FROM.with_borrow(Option::is_some)
 }
 
@@ -695,6 +695,7 @@ fn build_controls(mtm: MainThreadMarker) {
     ] {
         host.addSubview(v);
     }
+    crate::cinema::attach(mtm, &host);
     let shade = objc2_quartz_core::CAGradientLayer::new();
     let (top, bottom) = (
         color_a(0x000000, 0.0).CGColor(),
@@ -1095,6 +1096,10 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         }
         Act::Full => {
             toggle_full_screen();
+            None
+        }
+        Act::Cinema => {
+            crate::cinema::toggle();
             None
         }
         Act::Leave => {
@@ -1618,11 +1623,14 @@ fn set_quality(i: usize) {
     }
 }
 
-fn toggle_full_screen() {
+pub(crate) fn toggle_full_screen() {
     let Some(host) = with(|s| s.host.clone()) else {
         return;
     };
     if is_full_screen() {
+        if crate::cinema::leave() {
+            return;
+        }
         leave_full(&host, true);
         return;
     }
@@ -1685,6 +1693,7 @@ fn leave_full(host: &NSView, window: bool) {
     {
         switch_window(&w);
     }
+    crate::cinema::left();
     crate::watchside::host_back(host);
     crate::with_app(|d| d.layout_watch());
     relayout();
@@ -1871,6 +1880,7 @@ fn tick() {
     #[cfg(feature = "test-hooks")]
     test_hooks();
     let mut autoplay = None;
+    let mut ended = false;
     let mut save = None;
     with(|s| {
         s.ticks += 1;
@@ -1893,10 +1903,14 @@ fn tick() {
         }
         if p.ended() && !s.ended_handled {
             s.ended_handled = true;
+            ended = true;
             save = Some((s.id.clone(), dur, dur));
             autoplay = CHAIN.with_borrow(|c| pick_autoplay(s.next.as_deref(), c));
         }
     });
+    if ended && crate::cinema::lights_up() {
+        autoplay = None;
+    }
     if let Some((id, pos, dur)) = save
         && state::may_remember()
     {
@@ -2034,6 +2048,12 @@ impl Controls {
     }
 }
 
+/// Cinema: pretend the pointer rested for `idle` ticks, and look at the controls now.
+pub(crate) fn nudge(idle: u32) {
+    with(|s| s.idle = idle);
+    auto_hide();
+}
+
 /// Full screen only: the controls fade out when the pointer has rested for 2.5 s and
 /// come back when it moves.
 fn auto_hide() {
@@ -2046,13 +2066,16 @@ fn auto_hide() {
         let moved = (m.x - s.mouse.0).abs() + (m.y - s.mouse.1).abs() > 1.0;
         s.mouse = (m.x, m.y);
         s.idle = if moved { 0 } else { s.idle + 1 };
-        let want = s.idle < 5 || s.player.as_ref().is_some_and(|p| !p.is_playing());
+        let want = s.idle < crate::cinema::idle_ticks()
+            || s.player.as_ref().is_some_and(|p| !p.is_playing());
         if want != s.shown {
             s.shown = want;
+            let secs = crate::cinema::fade_secs(want);
             for v in c.views() {
-                crate::keyhud::set_opacity(v, if want { 1.0 } else { 0.0 });
+                crate::keyhud::set_opacity_in(v, if want { 1.0 } else { 0.0 }, secs);
             }
-            crate::keyhud::fade_layer(&c.shade, if want { 1.0 } else { 0.0 }, 0.26);
+            crate::keyhud::fade_layer(&c.shade, if want { 1.0 } else { 0.0 }, secs);
+            crate::cinema::controls_shown(&s.host, want, secs);
             if !want {
                 NSCursor::setHiddenUntilMouseMoves(true);
             }
@@ -2209,7 +2232,8 @@ pub(crate) fn relayout() {
             c.chapter.setHidden(mini || compact || s.live);
             c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
             c.wide.setFrame(rect(w - 84.0, row, 36.0, 36.0));
-            let left = if full { 0.0 } else { 40.0 };
+            let left = if full { 40.0 } else { 80.0 };
+            crate::cinema::layout(w, row, left, compact || mini);
             c.pip.setFrame(rect(w - 84.0 - left, row, 36.0, 36.0));
             c.quality
                 .setFrame(rect(w - 184.0 - left, row + 5.0, 92.0, 26.0));

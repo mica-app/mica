@@ -3,6 +3,7 @@
 mod appicon;
 mod background;
 mod channel;
+mod cinema;
 mod corner;
 mod customize;
 mod data;

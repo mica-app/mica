@@ -1422,6 +1422,7 @@ impl Delegate {
                         "back" => d.go(-1),
                         "desc" => d.toggle_description(),
                         "pip" => crate::playback::toggle_pip(),
+                        "cinema" => crate::cinema::toggle(),
                         "replies" | "newest" | "top" | "scrollend" => d.test_comments(&what),
                         // The parts of full screen a hidden window can show.
                         "full" | "window" => {
