@@ -648,6 +648,7 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         s.ended_handled = false;
         s.captions_checked = false;
     });
+    crate::cinema::sound_resume();
     crate::timed("first frame hook", await_first_frame);
     crate::timed("system install", system::install);
     // The controls come a turn later, so building the player and the strip do not add up

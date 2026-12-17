@@ -176,16 +176,9 @@ pub fn parse(b: &[u8]) -> Result<Segment, AdtsError> {
     })
 }
 
-/// Test helper: raw ADTS bytes with the ID3 timestamp tag the packager puts in front.
-#[cfg(test)]
-pub(crate) fn with_timestamp(ts: u64, adts: &[u8]) -> Vec<u8> {
-    let mut v = test_segment(ts, 0, 4, 2);
-    v.extend_from_slice(adts);
-    v
-}
-
-#[cfg(test)]
-pub(crate) fn test_segment(ts: u64, frames: usize, idx: u8, ch: u8) -> Vec<u8> {
+/// The ID3 tag the packager puts in front of each segment, carrying its first timestamp
+/// (90 kHz). Used to build test segments out of raw ADTS.
+pub fn id3_tag(ts: u64) -> Vec<u8> {
     let mut tag = Vec::new();
     tag.extend_from_slice(b"PRIV");
     let mut body = OWNER.to_vec();
@@ -203,6 +196,19 @@ pub(crate) fn test_segment(ts: u64, frames: usize, idx: u8, ch: u8) -> Vec<u8> {
         (n & 0x7f) as u8,
     ]);
     out.extend_from_slice(&tag);
+    out
+}
+
+/// Raw ADTS bytes with the timestamp tag in front.
+pub fn with_timestamp(ts: u64, adts: &[u8]) -> Vec<u8> {
+    let mut v = id3_tag(ts);
+    v.extend_from_slice(adts);
+    v
+}
+
+#[cfg(test)]
+pub(crate) fn test_segment(ts: u64, frames: usize, idx: u8, ch: u8) -> Vec<u8> {
+    let mut out = id3_tag(ts);
     for _ in 0..frames {
         let len = 7 + 5;
         out.extend_from_slice(&[
