@@ -89,6 +89,13 @@ pub const COMMANDS: &[Command] = &[
     ),
     c!("app.lock_in", "Lock in", ["Mica", "Lock in…"], [], always),
     c!(
+        "app.profiles",
+        "Profiles",
+        ["Mica", "Profiles…"],
+        [],
+        always
+    ),
+    c!(
         "file.new_playlist",
         "New playlist",
         ["File", "New playlist"],

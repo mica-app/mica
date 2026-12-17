@@ -17,6 +17,7 @@ use crate::guard;
 const IMPLEMENTED: &[&str] = &[
     "app.settings",
     "app.lock_in",
+    "app.profiles",
     "view.command_bar",
     "view.customize",
     "view.theme",
@@ -77,6 +78,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
     match id {
         "app.settings" => crate::settings::show(mtm, None, None),
         "app.lock_in" => crate::settings::show_section(mtm, crate::settings::Section::Lock),
+        "app.profiles" => crate::settings::show_section(mtm, crate::settings::Section::Profiles),
         "file.export" => crate::settings::export(mtm),
         "view.command_bar" => crate::palette::toggle(mtm),
         "view.customize" => crate::customize::toggle(mtm),

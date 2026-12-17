@@ -47,9 +47,15 @@ fn data_dir(args: &[String]) -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library/Application Support/Mica"))
 }
 
-/// The data folder (the throwaway one with `--data-dir`).
-pub fn data_folder() -> Option<PathBuf> {
+/// The top data folder (the throwaway one with `--data-dir`): the first profile's data,
+/// the profile list and the other profiles' folders.
+pub fn top_folder() -> Option<PathBuf> {
     data_dir(&std::env::args().collect::<Vec<_>>())
+}
+
+/// The folder of the profile this run uses: its database and its pictures.
+pub fn data_folder() -> Option<PathBuf> {
+    crate::profiles::active().map(|a| a.dir.clone())
 }
 
 /// The app's database, opened on first use; `None` (logged once) if it cannot be opened,
@@ -58,12 +64,11 @@ pub fn store() -> Option<&'static Arc<Store>> {
     static STORE: OnceLock<Option<Arc<Store>>> = OnceLock::new();
     STORE
         .get_or_init(|| {
-            let args: Vec<String> = std::env::args().collect();
-            let dir = data_dir(&args).or_else(|| {
+            let dir = data_folder().or_else(|| {
                 eprintln!("mica: no data folder (HOME is not set)");
                 None
             })?;
-            let opened = std::fs::create_dir_all(&dir)
+            let opened = crate::profiles::make_private_dir(&dir)
                 .map_err(|e| e.to_string())
                 .and_then(|()| Store::open(&dir.join("mica.db")).map_err(|e| e.to_string()));
             opened

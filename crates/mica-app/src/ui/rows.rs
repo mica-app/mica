@@ -16,14 +16,6 @@ use std::cell::RefCell;
 
 const HEAD_H: f64 = 44.0;
 const ROW_GAP: f64 = 28.0;
-/// Between a row's name and what follows it, and between icons: measured from what is seen.
-pub(super) const SPACE: f64 = 14.0;
-/// Width of an icon button beside a heading: its 10 pt picture plus space, so the
-/// pictures of two neighbours are `SPACE` apart.
-pub(super) const ICON_W: f64 = 24.0;
-/// From the end of a heading's text to the left edge of its first icon button, measured
-/// so the visible gap to the first picture is `SPACE`.
-pub(super) const NAME_TO_ICONS: f64 = 7.5;
 /// Wide card width and Short card width in points (design page).
 const WIDE_W: f64 = 300.0;
 const SHORT_CARD_W: f64 = 150.0;
@@ -670,7 +662,7 @@ impl Rows {
                 let doc_w = PAD * 2.0 + n * (r.card_w + GAP_X) - GAP_X;
                 let avail = (width - PAD * 2.0 - 80.0).max(80.0);
                 if let Some(a) = &r.sec.accessory {
-                    let tw = r.head.attributedTitle().size().width.ceil() + 4.0;
+                    let tw = r.head.attributedTitle().size().width.ceil() + 28.0;
                     r.head.setFrame(rect(PAD, y, tw.min(avail), 32.0));
                     let sz = a.fittingSize();
                     let aw = if sz.width > 1.0 {
@@ -678,7 +670,7 @@ impl Rows {
                     } else {
                         a.frame().size.width
                     };
-                    a.setFrame(rect(PAD + tw + SPACE - 4.0, y, aw, 32.0));
+                    a.setFrame(rect(PAD + tw + 12.0, y, aw, 32.0));
                 } else {
                     r.head.setFrame(rect(PAD, y, avail, 32.0));
                 }
