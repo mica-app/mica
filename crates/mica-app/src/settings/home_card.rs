@@ -220,9 +220,13 @@ define_class!(
         fn follows_toggled(&self, s: Option<&NSSwitch>) {
             guard(|| {
                 if let Some(s) = s {
-                    state::settings().set::<mica_core::settings::HomeFollows>(
-                        s.state() == NSControlStateValueOn,
-                    );
+                    let on = s.state() == NSControlStateValueOn;
+                    state::settings().set::<mica_core::settings::HomeFollows>(on);
+                    if on {
+                        crate::taste::rebuild(|d| d.home_taste_changed());
+                    } else {
+                        crate::taste::forget();
+                    }
                 }
             })
         }

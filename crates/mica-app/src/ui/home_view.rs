@@ -26,6 +26,8 @@ const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 thread_local!(static ROWS_WAITING: RefCell<Vec<Section>> = const { RefCell::new(Vec::new()) });
 thread_local!(static ROW_BUILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+type PersonalRow = (String, String, Option<String>, Vec<VideoItem>);
+thread_local!(static INTEREST: RefCell<Option<(std::time::Instant, Vec<PersonalRow>)>> = const { RefCell::new(None) });
 thread_local!(static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) });
 
 pub(crate) struct HomeUi {
@@ -811,6 +813,7 @@ impl Delegate {
                 return;
             }
         };
+        let items = crate::taste::rank_items(items);
         let mode = state::get::<mica_core::settings::ShortsOnHome>();
         let mix = {
             let mut g = self.ivars().home.borrow_mut();
@@ -995,6 +998,7 @@ impl Delegate {
             })
             .collect();
         crate::playlists::drop_hidden_home(&mut ui.input);
+        ui.input.taste = crate::taste::current();
         let plan = crate::timed("home plan", || home::plan(&ui.input));
         let hero = home::hero(&ui.input);
         if plan.is_empty() && hero.is_none() {
@@ -1282,6 +1286,8 @@ impl Delegate {
     /// Rows from the local history: the channels watched most lately, and the newest
     /// videos of each, read from the stored subscription feed. Nothing leaves the Mac.
     fn home_load_personal(&self) {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        STARTED.call_once(crate::taste::load_at_start);
         if !state::get::<mica_core::settings::HomeFollows>() || !state::may_remember() {
             if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
                 ui.input.personal.clear();
@@ -1357,12 +1363,88 @@ impl Delegate {
                         items,
                     ));
                 }
+                rows.extend(INTEREST.with_borrow(|c| c.as_ref().map(|c| c.1.clone()).unwrap_or_default()));
                 if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
                     ui.input.personal = rows;
                 }
                 d.home_apply();
+                d.home_load_interests();
             },
         );
+    }
+
+    /// The profile changed (built, or moved by an import): rows and order follow.
+    pub(crate) fn home_taste_changed(&self) {
+        INTEREST.with_borrow_mut(|c| *c = None);
+        self.home_load_personal();
+    }
+
+    /// Two to four rows of the person's own: "Because you watch X" (videos related to the
+    /// last one watched there) and "More about football" (a search for words they keep
+    /// meeting). Fetched like every other row; only a video id or ordinary search words
+    /// leave the Mac.
+    fn home_load_interests(&self) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static LOADING: AtomicBool = AtomicBool::new(false);
+        let Some(l) = crate::taste::current() else {
+            INTEREST.with_borrow_mut(|c| *c = None);
+            return;
+        };
+        let fresh = INTEREST.with_borrow(|c| {
+            c.as_ref()
+                .is_some_and(|c| c.0.elapsed() < std::time::Duration::from_secs(10 * 60))
+        });
+        if fresh || LOADING.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let lists = home::Lists::load();
+        let specs: Vec<mica_core::taste::Interest> = mica_core::taste::interests(&l.taste, &lists.never)
+            .into_iter()
+            .filter(|i| match i {
+                mica_core::taste::Interest::About { query } => !mica_core::categories::has(&lists.list, query),
+                _ => true,
+            })
+            .collect();
+        let generation = self.ivars().generation.get();
+        crate::runtime().spawn(async move {
+            let mut rows: Vec<PersonalRow> = Vec::new();
+            for spec in specs {
+                let row = match spec {
+                    mica_core::taste::Interest::Because { channel, video } => {
+                        let Ok(page) = data::watch(&video).await else { continue };
+                        let own = channel.to_lowercase();
+                        let items: Vec<VideoItem> = page
+                            .related
+                            .into_iter()
+                            .filter(|v| v.channel.to_lowercase() != own && !v.short)
+                            .collect();
+                        (format!("taste:because:{own}"), format!("Because you watch {channel}"), None, items)
+                    }
+                    mica_core::taste::Interest::About { query } => {
+                        let Ok(f) = data::search(&query).await else { continue };
+                        let items = f.videos.into_iter().filter(|v| !v.short).collect();
+                        (format!("taste:about:{query}"), format!("More about {query}"), Some(query), items)
+                    }
+                };
+                let mut row = row;
+                row.3 = crate::taste::rank_items(row.3).into_iter().take(home::ROW_N).collect();
+                if row.3.len() >= 4 {
+                    rows.push(row);
+                }
+            }
+            LOADING.store(false, Ordering::Relaxed);
+            crate::on_main(move |d| {
+                if generation != d.ivars().generation.get() && rows.is_empty() {
+                    return;
+                }
+                INTEREST.with_borrow_mut(|c| *c = Some((std::time::Instant::now(), rows.clone())));
+                if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
+                    ui.input.personal.retain(|p| !p.0.starts_with("taste:"));
+                    ui.input.personal.extend(rows);
+                }
+                d.home_apply();
+            });
+        });
     }
 }
 

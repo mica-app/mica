@@ -881,6 +881,7 @@ define_class!(
             guard(|| {
                 if crate::pages::confirm_clear_history(self.mtm()) {
                     crate::picstore::clear();
+                    crate::taste::forget();
                     state::with_store(
                         |s| s.delete_history(None),
                         |d, r| {
@@ -2649,6 +2650,7 @@ impl Delegate {
                 self.show_status("", false);
                 if state::may_remember() {
                     let row = video_row(&page);
+                    crate::taste::watched(&row);
                     state::write(move |s| s.add_history(&row, 0.0));
                 }
                 self.open_watch(page);

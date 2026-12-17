@@ -756,6 +756,7 @@ impl Store {
     pub fn clear_searches(&self) -> Result<()> {
         self.write(|c| {
             c.execute("DELETE FROM search_history", [])?;
+            c.execute("DELETE FROM import_search", [])?;
             Ok(())
         })
     }

@@ -128,6 +128,8 @@ pub(crate) struct Input {
     pub hide_shorts: bool,
     /// Categories that stay on Home even when nothing loads for them.
     pub keep: Vec<String>,
+    /// What the person likes, when Home follows what they watch: orders the lists above.
+    pub taste: Option<std::sync::Arc<crate::taste::Loaded>>,
 }
 
 /// "1:02:15" or "4:33" as seconds; `None` for live, missing or odd text.
@@ -161,12 +163,17 @@ fn fitting(items: &[VideoItem], minutes: Option<u32>) -> Vec<VideoItem> {
 
 /// The rows in order; a row with nothing in it is not returned.
 pub(crate) fn plan(i: &Input) -> Vec<Row> {
+    let by_taste = |v: &[VideoItem]| match &i.taste {
+        Some(t) => crate::taste::rank_with(&t.scorer, v.to_vec()),
+        None => v.to_vec(),
+    };
+    let (fresh, mix) = (by_taste(&i.fresh), by_taste(&i.mix));
     let mut rows = vec![
         Row {
             id: "new".into(),
             title: "New since last time".into(),
             heading_target: Some("Subscriptions".into()),
-            items: i.fresh.clone(),
+            items: fresh,
             footer: Some("You're all caught up"),
             empty: None,
             short: false,
@@ -175,7 +182,7 @@ pub(crate) fn plan(i: &Input) -> Vec<Row> {
             id: "length".into(),
             title: "How long have you got?".into(),
             heading_target: None,
-            items: fitting(&i.mix, i.minutes),
+            items: fitting(&mix, i.minutes),
             footer: None,
             empty: None,
             short: false,

@@ -1348,6 +1348,7 @@ impl Controller {
                     "Clear watch history?",
                     "Everything you have watched is deleted from this Mac. This cannot be undone.",
                 ) {
+                    crate::taste::forget();
                     crate::state::write(|s| s.delete_history(None));
                     crate::picstore::clear();
                 }
@@ -1358,7 +1359,10 @@ impl Controller {
                     "Clear search history?",
                     "Everything you have searched for is deleted from this Mac. This cannot be undone.",
                 ) {
-                    crate::state::write(|s| s.clear_searches());
+                    crate::state::with_store(
+                        |s| s.clear_searches(),
+                        |_, _| crate::taste::rebuild(|d| d.home_taste_changed()),
+                    );
                 }
             }
             "clear_cache" => {

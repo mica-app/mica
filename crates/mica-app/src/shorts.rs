@@ -529,6 +529,7 @@ fn arrive(mtm: MainThreadMarker) {
             is_short: true,
             ..Default::default()
         };
+        crate::taste::watched(&r);
         state::write(move |s| s.add_history(&r, 0.0));
     }
     reload_comments();
