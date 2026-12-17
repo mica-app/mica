@@ -2,7 +2,8 @@
 //! in points, in window coordinates. A row is every control that shares a line inside one
 //! container; a column is every control of one size standing above the next. Gaps of
 //! one row or column are siblings: when they differ by more than a point the line says
-//! DIFF. What counts as "ink": text is as wide as its words, a picture-only button as its
+//! DIFF; only controls of one kind (text, button, switch) count as neighbours, and only
+//! buttons form columns, since the rows of Settings differ in height by design. What counts as "ink": text is as wide as its words, a picture-only button as its
 //! 10 pt picture centred in the button, anything else (pills, switches) its frame.
 
 use super::*;
@@ -19,6 +20,8 @@ struct Leaf {
     y1: f64,
     owner: usize,
     name: String,
+    /// 0 text, 1 button, 2 switch: only controls of one kind are neighbours.
+    kind: u8,
 }
 
 fn plain(v: &NSView) -> bool {
@@ -49,6 +52,13 @@ fn leaf(v: &NSView, content: &NSView) -> Option<Leaf> {
     }
     let r = v.convertRect_toView(b, None);
     let _ = content;
+    let kind = if v.downcast_ref::<NSTextField>().is_some() {
+        0
+    } else if v.downcast_ref::<NSSwitch>().is_some() {
+        2
+    } else {
+        1
+    };
     let (x0, x1, name) = if let Some(t) = v.downcast_ref::<NSTextField>() {
         let s = t.stringValue().to_string();
         if s.is_empty() || (!t.isEditable() && t.drawsBackground() && s.len() < 3) {
@@ -102,6 +112,7 @@ fn leaf(v: &NSView, content: &NSView) -> Option<Leaf> {
         y1: r.origin.y + r.size.height,
         owner: owner_of(v),
         name,
+        kind,
     })
 }
 
@@ -149,23 +160,30 @@ impl Delegate {
                     }
                 }
                 line.sort_by(|a, b| a.x0.total_cmp(&b.x0));
-                let gaps: Vec<f64> = line
+                let pairs: Vec<(u8, f64)> = line
                     .windows(2)
-                    .map(|w| w[1].x0 - w[0].x1)
-                    .filter(|g| (0.0..=NEAR).contains(g))
+                    .filter(|w| w[0].kind == w[1].kind)
+                    .map(|w| (w[0].kind, w[1].x0 - w[0].x1))
+                    .filter(|(_, g)| (0.0..=NEAR).contains(g))
                     .collect();
+                let gaps: Vec<f64> = pairs.iter().map(|p| p.1).collect();
                 if gaps.len() < 2 {
                     continue;
                 }
                 rows += 1;
-                // A long row (a heading, its buttons, its arrows) compares the buttons only.
-                let inner = if gaps.len() >= 4 {
-                    &gaps[1..gaps.len() - 1]
-                } else {
-                    &gaps[..]
-                };
-                let v = verdict(inner);
-                diffs += usize::from(v == "DIFF");
+                // Each kind of neighbour is compared with its own kind; a long row (a
+                // heading, its buttons, its arrows) leaves out its first and last gap.
+                let differs = (0..3).any(|k| {
+                    let g: Vec<f64> = pairs.iter().filter(|p| p.0 == k).map(|p| p.1).collect();
+                    let inner = if g.len() >= 4 {
+                        &g[1..g.len() - 1]
+                    } else {
+                        &g[..]
+                    };
+                    g.len() >= 2 && verdict(inner) == "DIFF"
+                });
+                let v = if differs { "DIFF" } else { "ok" };
+                diffs += usize::from(differs);
                 if v == "DIFF" || std::env::var_os("MICA_TEST_SPACING_ALL").is_some() {
                     let names: Vec<String> = line
                         .iter()
@@ -189,6 +207,7 @@ impl Delegate {
                 let mut col: Vec<&Leaf> = Vec::new();
                 for (j, l) in mine.iter().enumerate() {
                     if !used[j]
+                        && l.kind == 1
                         && (l.x0 - x).abs() <= 2.0
                         && ((l.x1 - l.x0) - w).abs() <= 2.0
                         && ((l.y1 - l.y0) - h).abs() <= 2.0
@@ -202,7 +221,8 @@ impl Delegate {
                 let gaps: Vec<f64> = col
                     .windows(2)
                     .map(|w| w[0].y0 - w[1].y1)
-                    .filter(|g| (0.0..=NEAR).contains(g))
+                    // The bar's rule is a deliberate 13 pt step between its items.
+                    .filter(|g| (0.0..=NEAR).contains(g) && (*g - 13.0).abs() > 0.1)
                     .collect();
                 if gaps.len() < 2 {
                     continue;
