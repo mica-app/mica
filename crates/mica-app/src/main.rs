@@ -3,6 +3,7 @@
 mod appicon;
 mod background;
 mod captions;
+mod captions_yt;
 mod channel;
 mod cinema;
 mod corner;

@@ -10,6 +10,7 @@ pub mod hls;
 pub mod innertube;
 pub mod rss;
 pub mod storyboard;
+pub mod timedtext;
 
 pub use error::YtError;
 pub use extractor::{Extractor, Master, Playable};

@@ -288,15 +288,14 @@ define_class!(
                 if let Some(b) = b {
                     let i = b.indexOfSelectedItem().max(0) as usize;
                     with(|s| {
-                        if i > s.player.as_ref().map_or(0, |p| p.captions().len()) {
+                        let Some(p) = &s.player else { return };
+                        if i > p.captions().len() + crate::captions_yt::count() {
                             return;
                         }
-                        if let Some(p) = &s.player {
-                            p.set_caption(i.checked_sub(1));
-                            s.caption_choice = Some(i.checked_sub(1));
-                            if i > 0 {
-                                s.last_caption = i - 1;
-                            }
+                        set_caption(p, i.checked_sub(1));
+                        s.caption_choice = Some(i.checked_sub(1));
+                        if i > 0 {
+                            s.last_caption = i - 1;
                         }
                     });
                 }
@@ -537,12 +536,13 @@ fn fetch(id: String) {
     }
     crate::runtime().spawn(async move {
         let r = data::playable_full(&id).await;
-        let (r, spec) = match r {
-            Ok((m, s, live)) => (Ok((m, live)), s),
-            Err(e) => (Err(e), None),
+        let (r, spec, tracks) = match r {
+            Ok(f) => (Ok((f.master, f.live)), f.storyboard, f.captions),
+            Err(e) => (Err(e), None, Vec::new()),
         };
         crate::on_main(move |d| {
             let mtm = d.mtm();
+            crate::captions_yt::offer(&id, tracks);
             crate::preview::set_storyboard(&id, spec.as_deref());
             with(|s| {
                 if s.id == id {
@@ -1694,15 +1694,15 @@ pub(crate) fn end_held_now() {
 pub(crate) fn toggle_captions() {
     with(|s| {
         let Some(p) = &s.player else { return };
-        if p.captions().is_empty() {
+        if p.captions().len() + crate::captions_yt::count() == 0 {
             return;
         }
-        let pick = if p.caption_selected().is_some() {
+        let pick = if caption_selected(p).is_some() {
             None
         } else {
             Some(s.last_caption)
         };
-        p.set_caption(pick);
+        set_caption(p, pick);
         s.caption_choice = Some(pick);
     });
     show_captions();
@@ -1718,7 +1718,9 @@ fn captions_tick() {
             return;
         }
         s.captions_checked = true;
-        let names = p.captions();
+        let mut names = p.captions();
+        let n_stream = names.len();
+        names.extend(crate::captions_yt::menu_for(&s.id, n_stream > 0));
         c.captions.removeAllItems();
         if names.is_empty() {
             c.captions.addItemWithTitle(ns_string!("No captions"));
@@ -1737,9 +1739,34 @@ fn captions_tick() {
         let pick = s
             .caption_choice
             .unwrap_or_else(|| state::get::<CaptionsDefault>().then_some(0));
-        p.set_caption(pick.filter(|&i| i < names.len()));
+        set_caption(p, pick.filter(|&i| i < names.len()));
     });
     show_captions();
+}
+
+/// Entry `i` of the captions menu: the stream's own tracks first, then YouTube's.
+fn set_caption(p: &Player, i: Option<usize>) {
+    let n = p.captions().len();
+    match i {
+        Some(i) if i >= n => {
+            p.set_caption(None);
+            crate::captions_yt::pick(Some(i - n));
+        }
+        _ => {
+            crate::captions_yt::pick(None);
+            p.set_caption(i);
+        }
+    }
+}
+
+fn caption_selected(p: &Player) -> Option<usize> {
+    p.caption_selected()
+        .or_else(|| crate::captions_yt::selected().map(|i| p.captions().len() + i))
+}
+
+/// Where the video is, in seconds (for the captions of our own).
+pub(crate) fn position() -> Option<f64> {
+    with(|s| s.player.as_ref().map(Player::position)).flatten()
 }
 
 pub(crate) fn show_captions() {
@@ -1748,7 +1775,7 @@ pub(crate) fn show_captions() {
             && c.captions.isEnabled()
         {
             c.captions
-                .selectItemAtIndex(p.caption_selected().map_or(0, |i| i as isize + 1));
+                .selectItemAtIndex(caption_selected(p).map_or(0, |i| i as isize + 1));
         }
     });
 }

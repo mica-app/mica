@@ -676,6 +676,8 @@ const JSON_CAP: usize = 2 * 1024 * 1024;
 /// HLS master and media playlists.
 const PLAYLIST_CAP: usize = 1024 * 1024;
 const IMAGE_CAP: usize = 1024 * 1024;
+/// One caption file (a two-hour film's automatic captions are about 250 KB).
+const CAPTION_CAP: usize = 2 * 1024 * 1024;
 /// WEB `browse` / `next` / `search` bodies: a watch page's `next` is often 1.5–2.5 MB.
 const FEED_CAP: usize = 4 * 1024 * 1024;
 
@@ -706,6 +708,11 @@ pub fn api_url_allowed(u: &Url) -> bool {
             u.host_str(),
             Some("www.youtube.com" | "youtubei.googleapis.com")
         )
+}
+
+/// The caption path of www.youtube.com, and nothing else on it.
+pub fn caption_url_allowed(u: &Url) -> bool {
+    api_url_allowed(u) && u.host_str() == Some("www.youtube.com") && u.path() == "/api/timedtext"
 }
 
 /// Hosts that serve thumbnails, avatars and channel art.
@@ -902,6 +909,52 @@ impl Innertube {
         }
         let body = read_capped(resp, PLAYLIST_CAP).await?;
         String::from_utf8(body).map_err(|_| YtError::Parse("playlist: utf8".into()))
+    }
+
+    /// GET of one caption file (at most `cap` bytes): only `https://www.youtube.com/api/timedtext`,
+    /// also after redirects. No cookies, visitor id or other identifying headers.
+    pub async fn get_caption(&self, url: &str, cap: usize) -> Result<Vec<u8>, YtError> {
+        let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
+        if !caption_url_allowed(&u) && !(self.loopback && is_loopback(&u)) {
+            return Err(YtError::UntrustedUrl);
+        }
+        let resp = self
+            .http
+            .get(u)
+            .send()
+            .await
+            .map_err(YtError::from_reqwest)?;
+        if !(self.loopback && is_loopback(resp.url())) && !caption_url_allowed(resp.url()) {
+            return Err(YtError::UntrustedUrl);
+        }
+        match resp.status().as_u16() {
+            200..=299 => {}
+            429 => return Err(YtError::RateLimited),
+            s => return Err(YtError::Http(s)),
+        }
+        read_capped(resp, cap).await
+    }
+
+    /// The lines of a caption track, as json3 (word times), at most 2 MB.
+    pub async fn caption_cues(
+        &self,
+        track: &CaptionTrack,
+    ) -> Result<Vec<crate::timedtext::Cue>, YtError> {
+        let mut u = Url::parse(&track.base_url).map_err(|_| YtError::UntrustedUrl)?;
+        let kept: Vec<(String, String)> = u
+            .query_pairs()
+            .filter(|(k, _)| k != "fmt")
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        u.query_pairs_mut()
+            .clear()
+            .extend_pairs(kept)
+            .append_pair("fmt", "json3");
+        let body = self.get_caption(u.as_str(), CAPTION_CAP).await?;
+        let auto = track.auto;
+        tokio::task::spawn_blocking(move || crate::timedtext::parse_json3(&body, auto))
+            .await
+            .map_err(|_| YtError::Parse("captions: parser stopped".into()))?
     }
 
     /// GET of one media segment (at most `cap` bytes) from googlevideo hosts only, also after
@@ -1226,6 +1279,17 @@ impl Innertube {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_caption_path_is_a_caption_url() {
+        let ok = |s: &str| caption_url_allowed(&Url::parse(s).unwrap());
+        assert!(ok("https://www.youtube.com/api/timedtext?v=x&lang=en"));
+        assert!(!ok("https://www.youtube.com/api/stats/playback"));
+        assert!(!ok("https://www.youtube.com/api/timedtext/x"));
+        assert!(!ok("https://youtubei.googleapis.com/api/timedtext"));
+        assert!(!ok("http://www.youtube.com/api/timedtext"));
+        assert!(!ok("https://www.youtube.com:8443/api/timedtext"));
+    }
 
     #[test]
     fn stale_visitor_reset_only_clears_the_failed_value() {

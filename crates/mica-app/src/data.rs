@@ -122,12 +122,42 @@ pub async fn playable_master(id: &str) -> Result<String, YtError> {
     Ok(text)
 }
 
-/// The master, the storyboard spec and whether it is a live stream.
-pub async fn playable_full(id: &str) -> Result<(String, Option<String>, bool), YtError> {
+/// What `playable_full` answers with.
+pub struct Full {
+    pub master: String,
+    pub storyboard: Option<String>,
+    pub live: bool,
+    pub captions: Vec<mica_yt::innertube::CaptionTrack>,
+}
+
+/// No stream text in logs.
+impl std::fmt::Debug for Full {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Full")
+            .field("live", &self.live)
+            .field("captions", &self.captions.len())
+            .finish()
+    }
+}
+
+/// The master, the storyboard spec, whether it is a live stream, and YouTube's caption tracks.
+pub async fn playable_full(id: &str) -> Result<Full, YtError> {
     let p = client()?.player(id).await?;
     let live = p.details.as_ref().is_some_and(|d| d.is_live);
     let mica_yt::extractor::Master::Remote { text, .. } = p.master;
-    Ok((text, p.storyboard, live))
+    Ok(Full {
+        master: text,
+        storyboard: p.storyboard,
+        live,
+        captions: p.captions,
+    })
+}
+
+/// The timed lines of one YouTube caption track (fetched only when the person picks it).
+pub async fn caption_cues(
+    track: &mica_yt::innertube::CaptionTrack,
+) -> Result<Vec<mica_yt::timedtext::Cue>, YtError> {
+    client()?.yt.caption_cues(track).await
 }
 
 /// A small picture (thumbnail or storyboard sheet) from an image host.

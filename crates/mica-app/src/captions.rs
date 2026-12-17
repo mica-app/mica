@@ -235,6 +235,7 @@ fn stop_output() {
 
 /// Leaving the video: the output and the view go.
 pub(crate) fn clear() {
+    crate::captions_yt::clear();
     stop_output();
     TEXT.take();
     LAST.take();
@@ -244,7 +245,7 @@ pub(crate) fn clear() {
     }
 }
 
-fn set_text(t: String) {
+pub(crate) fn set_text(t: String) {
     if TEXT.with_borrow(|s| *s == t) {
         return;
     }
