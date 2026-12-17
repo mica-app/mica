@@ -24,7 +24,7 @@ const CEIL_DB: f64 = -1.5;
 const LIM_L: usize = 32;
 const LIM_AHEAD: usize = 6; // reach of the 4x interpolator
 const LIM_DELAY: usize = LIM_AHEAD + LIM_L + LIM_L / 2;
-const LIM_RELEASE_DB_S: f64 = 20.0;
+const LIM_RELEASE_DB_S: f64 = 120.0; // fast: 3 dB come back in 25 ms, so a voice is not held down after a kick
 const ER_TAPS: [(usize, f64, bool, f64); 8] = [
     // (delay ms, gain, from right channel, azimuth)
     (22, -0.50, false, -75.0),
@@ -441,6 +441,7 @@ struct Limiter {
     release: f64,
     max_reduction: f64,
     engaged: u64,
+    sum_reduction: f64,
 }
 
 impl Limiter {
@@ -456,14 +457,16 @@ impl Limiter {
             release: LIM_RELEASE_DB_S / RATE,
             max_reduction: 0.0,
             engaged: 0,
+            sum_reduction: 0.0,
         }
     }
 
     fn reset(&mut self) {
-        let (mr, en) = (self.max_reduction, self.engaged);
+        let (mr, en, sr) = (self.max_reduction, self.engaged, self.sum_reduction);
         *self = Self::new();
         self.max_reduction = mr;
         self.engaged = en;
+        self.sum_reduction = sr;
     }
 
     /// Delayed by LIM_DELAY frames.
@@ -518,6 +521,7 @@ impl Limiter {
             if self.g < -1e-4 {
                 gain = 10f64.powf(self.g / 20.0);
                 self.engaged += 1;
+                self.sum_reduction -= self.g;
                 self.max_reduction = self.max_reduction.max(-self.g);
             }
             self.n += 1;
@@ -818,6 +822,17 @@ impl CinemaSound {
         (self.limiter.max_reduction as f32, self.limiter.engaged)
     }
 
+    /// Sum of the limiter's gain reduction in dB over all frames so far (divide by the frame count for the average).
+    pub fn limiter_reduction_sum(&self) -> f64 {
+        self.limiter.sum_reduction
+    }
+
+    /// Current limiter gain in dB (0 or negative); for measurement.
+    #[doc(hidden)]
+    pub fn limiter_gain_db(&self) -> f64 {
+        self.limiter.g
+    }
+
     /// Approximate heap use in bytes.
     pub fn memory_bytes(&self) -> usize {
         let r = &self.room;
@@ -852,13 +867,32 @@ impl CinemaSound {
     }
 }
 
-/// Gain in dB to apply to the input of a film of this loudness (<= 0), so that the limiter rarely works.
+/// Gain in dB to apply to the input of a film of this loudness (<= 0), chosen so that Cinema is as loud as the film itself
+/// (integrated loudness within 0 to +0.4 dB of the input, never quieter) and the limiter works as little as that allows.
 ///
-/// The effect adds about 5 dB to the peaks of a film (wider sides, more bass). Films carry peaks about 14 dB over their
-/// loudness, capped at 0 dBFS, so the room needed grows with loudness; at -14 LUFS it is 6 dB.
+/// The effect adds about 4.9 dB of loudness (wider sides, more bass, a room). A quiet film can give all of it back; a hot one cannot
+/// without its peaks reaching the limiter, so hot films are trimmed less and the limiter earns the rest. Points were measured on
+/// synthetic masters at -8, -11, -14, -18 and -23 LUFS, both outputs; in between they are interpolated. A film of unknown loudness
+/// is treated as -14 LUFS.
 pub fn trim_for(lufs: Option<f32>) -> f32 {
-    let peak = lufs.map_or(0.0, |l| (l + 14.0).min(0.0));
-    -(peak + 5.2 + 1.5 - 0.7).clamp(0.0, 9.0)
+    const POINTS: [(f32, f32); 5] = [
+        (-23.0, -4.8),
+        (-18.0, -4.7),
+        (-14.0, -4.4),
+        (-11.0, -3.6),
+        (-8.0, -2.4),
+    ];
+    let l = lufs
+        .filter(|l| l.is_finite())
+        .unwrap_or(-14.0)
+        .clamp(-23.0, -8.0);
+    for w in POINTS.windows(2) {
+        let ((l0, t0), (l1, t1)) = (w[0], w[1]);
+        if l <= l1 {
+            return t0 + (t1 - t0) * (l - l0) / (l1 - l0);
+        }
+    }
+    POINTS[4].1
 }
 
 #[cfg(test)]

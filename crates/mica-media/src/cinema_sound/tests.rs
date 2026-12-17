@@ -381,93 +381,82 @@ fn full_scale_square_wave_does_not_clip() {
     }
 }
 
-fn kweight_lufs(x: &[f32]) -> f64 {
-    // BS.1770 K-weighting for 48 kHz, ungated, both channels
-    let mut sum = 0.0;
-    for c in 0..2 {
-        let (b1, a1) = (
-            [1.53512485958697, -2.69169618940638, 1.19839281085285],
-            [-1.69065929318241, 0.73248077421585],
-        );
-        let (b2, a2) = ([1.0, -2.0, 1.0], [-1.99004745483398, 0.99007225036621]);
-        let (mut z1, mut z2) = ([0.0f64; 2], [0.0f64; 2]);
-        for i in 0..x.len() / 2 {
-            let v = x[i * 2 + c] as f64;
-            let y1 = b1[0] * v + z1[0];
-            z1[0] = b1[1] * v - a1[0] * y1 + z1[1];
-            z1[1] = b1[2] * v - a1[1] * y1;
-            let y2 = b2[0] * y1 + z2[0];
-            z2[0] = b2[1] * y1 - a2[0] * y2 + z2[1];
-            z2[1] = b2[2] * y1 - a2[1] * y2;
-            sum += y2 * y2;
+/// Cinema must never be quieter than the film, and is at most 0.4 dB louder, from quiet to hot films; peaks stay under -1 dBTP.
+#[test]
+fn cinema_is_as_loud_as_the_film() {
+    for l in [-8.0, -11.0, -14.0, -18.0, -23.0] {
+        let x = master_at(l, 24);
+        let li = lufs_gated(&x);
+        for output in [Output::Speakers, Output::Headphones] {
+            let (y, fx) = render(output, trim_for(Some(l as f32)), &x);
+            let diff = lufs_gated(&y) - li;
+            let tp = true_peak_db(&y[48_000..]);
+            let (red, engaged) = fx.limiter_stats();
+            println!(
+                "input {l} LUFS {output:?}: output {diff:+.2} dB, true peak {tp:.2}, final limiter max {red:.1} dB, share {:.1} %",
+                100.0 * engaged as f64 / (x.len() / 2) as f64
+            );
+            // masters at -8 LUFS cannot be matched without the limiters flattening them: they get what the limiters allow
+            let (lo, hi) = if l > -10.0 { (-0.6, 0.6) } else { (-0.05, 0.4) };
+            assert!(
+                diff >= lo && diff <= hi,
+                "{output:?} at {l} LUFS: output {diff:+.2} dB against the input"
+            );
+            assert!(tp < -1.0 && y.iter().all(|v| v.abs() < 1.0));
         }
     }
-    -0.691 + 10.0 * (sum / (x.len() / 2) as f64).log10()
 }
 
-/// A hot "film": the fixture scene with a few loud hits and peaks at 0 dBFS, scaled to -14 LUFS.
-fn hot_film(seconds: usize) -> Vec<f32> {
-    let base = fixture_signal(163_840);
-    let n = seconds * 48_000;
-    let mut x: Vec<f32> = (0..n)
-        .flat_map(|i| {
-            let s = base[i % base.len()];
-            [s[0] as f32, s[1] as f32]
-        })
-        .collect();
-    let g = 10f64.powf((-14.0 - kweight_lufs(&x)) / 20.0) as f32;
-    for v in &mut x {
-        *v *= g;
-    }
-    // film-style peaks: short loud hits up to full scale
-    for k in 0..seconds / 2 {
-        let at = (k * 2 * 48_000 + 20_000) * 2;
-        for j in 0..400 {
-            let e = (-(j as f32) / 90.0).exp();
-            let s = (j as f32 * 0.05).sin() * e;
-            x[at + j * 2] = (x[at + j * 2] + s).clamp(-1.0, 1.0);
-            x[at + j * 2 + 1] = (x[at + j * 2 + 1] - s).clamp(-1.0, 1.0);
-        }
-    }
-    let peak = x.iter().fold(0.0f32, |a, b| a.max(b.abs()));
-    for v in &mut x {
-        *v /= peak;
-    }
-    x
-}
-
+/// The hot film: limiter numbers at the chosen trim (-14 LUFS, peaks at 0 dBFS).
 #[test]
 fn hot_film_stays_clean() {
-    let x = hot_film(20);
-    println!(
-        "hot film: {:.1} LUFS (ungated), peak 0 dBFS",
-        kweight_lufs(&x)
-    );
+    let x = master_at(-14.0, 16);
     for output in [Output::Speakers, Output::Headphones] {
         let trim = trim_for(Some(-14.0));
         let (y, fx) = render(output, trim, &x);
-        let tp = true_peak_db(&y[48_000..]);
-        let (red, engaged) = fx.limiter_stats();
         let frames = x.len() as f64 / 2.0;
+        let (red, engaged) = fx.limiter_stats();
+        let mean = fx.limiter_reduction_sum() / frames;
+        let tp = true_peak_db(&y[48_000..]);
         println!(
-            "{output:?}: trim {trim:.1} dB, true peak {tp:.2} dBTP, limiter max {red:.2} dB, working {:.2} % of frames, out {:.1} LUFS",
-            100.0 * engaged as f64 / frames,
-            kweight_lufs(&y)
+            "{output:?}: trim {trim:.2}, true peak {tp:.2}, limiter max {red:.2} dB mean {mean:.3} dB share {:.1} %",
+            100.0 * engaged as f64 / frames
         );
-        assert!(tp < -1.0, "true peak {tp}");
-        assert!(red < 3.0, "limiter worked {red} dB");
-        assert!(engaged as f64 / frames < 0.10, "limiter works too often");
+        assert!(tp < -1.0);
+        assert!(red < 6.0, "limiter max {red}");
+        assert!(mean < 0.5, "limiter mean {mean}");
+        assert!((engaged as f64 / frames) < 0.2);
         assert!(y.iter().all(|v| v.abs() < 1.0));
     }
 }
 
+/// A steady voice over bass hits: the final limiter's gain must not move the voice by 1 dB or more between the hits.
 #[test]
-fn trim_makes_room_for_hot_films() {
-    assert!(trim_for(Some(-14.0)) <= -5.5);
-    assert!(trim_for(None) <= -5.5);
-    assert!(trim_for(Some(-23.0)) > trim_for(Some(-14.0)));
-    assert!(trim_for(Some(-30.0)) == 0.0);
+fn voice_does_not_pump_with_bass_hits() {
+    let (x, _) = speech_over(10, 0.8, 0.05);
+    for output in [Output::Speakers, Output::Headphones] {
+        let (range, deepest) = limiter_wobble(&x, output, trim_for(Some(lufs_gated(&x) as f32)));
+        println!(
+            "{output:?}: limiter gain moves {range:.2} dB between hits (deepest {deepest:.2})"
+        );
+        assert!(range < 1.0, "{output:?}: {range} dB");
+    }
+}
+
+#[test]
+fn trim_follows_the_measured_points() {
+    assert!((trim_for(Some(-14.0)) - -4.4).abs() < 1e-5);
+    assert!((trim_for(None) - trim_for(Some(-14.0))).abs() < 1e-6);
     assert!(trim_for(Some(f32::NAN)).is_finite());
+    let mut prev = f32::MIN;
+    for l in (-30..=-5).map(|v| v as f32) {
+        let t = trim_for(Some(l));
+        assert!(
+            t <= 0.0 && t >= prev,
+            "trim must grow with loudness: {l} gives {t}"
+        );
+        prev = t;
+    }
 }
 
 #[test]
@@ -552,5 +541,309 @@ fn memory_is_small() {
         let b = CinemaSound::new(output, 0.0).memory_bytes();
         println!("{output:?}: {} KB", b / 1024);
         assert!(b < 1_500_000);
+    }
+}
+
+// ---------------------------------------------------------------- loudness and limiter behaviour at different input levels
+
+/// BS.1770 integrated loudness (400 ms blocks, 75 % overlap, -70 LUFS absolute and -10 LU relative gates), 48 kHz stereo.
+fn lufs_gated(x: &[f32]) -> f64 {
+    let n = x.len() / 2;
+    let mut z = vec![[0.0f64; 2]; n];
+    for c in 0..2 {
+        let (b1, a1) = (
+            [1.53512485958697, -2.69169618940638, 1.19839281085285],
+            [-1.69065929318241, 0.73248077421585],
+        );
+        let (b2, a2) = ([1.0, -2.0, 1.0], [-1.99004745483398, 0.99007225036621]);
+        let (mut z1, mut z2) = ([0.0f64; 2], [0.0f64; 2]);
+        for i in 0..n {
+            let v = x[i * 2 + c] as f64;
+            let y1 = b1[0] * v + z1[0];
+            z1[0] = b1[1] * v - a1[0] * y1 + z1[1];
+            z1[1] = b1[2] * v - a1[1] * y1;
+            let y2 = b2[0] * y1 + z2[0];
+            z2[0] = b2[1] * y1 - a2[0] * y2 + z2[1];
+            z2[1] = b2[2] * y1 - a2[1] * y2;
+            z[i][c] = y2;
+        }
+    }
+    let (blk, hop) = (19_200, 4_800);
+    let ms: Vec<f64> = (0..n.saturating_sub(blk))
+        .step_by(hop)
+        .map(|s| {
+            z[s..s + blk]
+                .iter()
+                .map(|p| p[0] * p[0] + p[1] * p[1])
+                .sum::<f64>()
+                / blk as f64
+        })
+        .collect();
+    let l = |m: f64| -0.691 + 10.0 * m.log10();
+    let kept: Vec<f64> = ms.iter().copied().filter(|&m| l(m) > -70.0).collect();
+    let rel = l(kept.iter().sum::<f64>() / kept.len() as f64) - 10.0;
+    let kept2: Vec<f64> = kept.into_iter().filter(|&m| l(m) > rel).collect();
+    l(kept2.iter().sum::<f64>() / kept2.len() as f64)
+}
+
+/// A mastered-hot film at a given integrated loudness: the fixture scene pushed through a soft clipper, plus film-style hits
+/// up to a peak of min(0, loudness + 14) dBFS.
+fn master_at(lufs: f64, seconds: usize) -> Vec<f32> {
+    let base = fixture_signal(163_840);
+    let n = seconds * 48_000;
+    let raw: Vec<f32> = (0..n)
+        .flat_map(|i| {
+            let s = base[i % base.len()];
+            [s[0] as f32, s[1] as f32]
+        })
+        .collect();
+    let (mut lo, mut hi) = (-40.0f64, 40.0f64);
+    let mk = |g: f64| -> Vec<f32> {
+        raw.iter()
+            .map(|v| ((*v as f64 * 10f64.powf(g / 20.0)).tanh()) as f32)
+            .collect()
+    };
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if lufs_gated(&mk(mid)) > lufs {
+            hi = mid
+        } else {
+            lo = mid
+        }
+    }
+    let mut x = mk(0.5 * (lo + hi));
+    let peak = 10f32.powf(((lufs + 14.0).min(0.0) as f32) / 20.0);
+    let p0 = x.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+    if p0 > peak {
+        // loud masters: scale the soft-clipped signal so its own peak is the stated one (the level barely moves)
+        for v in &mut x {
+            *v *= peak / p0;
+        }
+    }
+    for k in 0..seconds / 2 {
+        let at = (k * 2 * 48_000 + 20_000) * 2;
+        for j in 0..400 {
+            let s = (j as f32 * 0.05).sin() * (-(j as f32) / 90.0).exp() * peak;
+            x[at + j * 2] = (x[at + j * 2] + s).clamp(-peak, peak);
+            x[at + j * 2 + 1] = (x[at + j * 2 + 1] - s).clamp(-peak, peak);
+        }
+    }
+    x
+}
+
+/// Steady voice (harmonics of 140 Hz, mono) over loud music with big bass hits every half second.
+fn speech_over_music(seconds: usize) -> (Vec<f32>, Vec<f32>) {
+    speech_over(seconds, 0.8, 0.05)
+}
+
+fn speech_over(seconds: usize, kick_amp: f64, pad_amp: f64) -> (Vec<f32>, Vec<f32>) {
+    let n = seconds * 48_000;
+    let mut x = Vec::with_capacity(n * 2);
+    let mut voice = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f64 / SR;
+        let mut v = 0.0;
+        for k in 1..=12 {
+            let f = 140.0 * k as f64;
+            v += (k as f64).powf(-1.0)
+                * (1.0 + 3.0 * (-((f - 700.0) / 200.0).powi(2)).exp())
+                * (2.0 * PI * f * t).sin();
+        }
+        let v = v * 0.045;
+        let tk = t % 0.5;
+        let kick = kick_amp
+            * (2.0 * PI * (45.0 + 40.0 * (-tk / 0.03).exp()) * tk).sin()
+            * (-tk / 0.12).exp()
+            * (1.0 - (-tk / 0.002).exp());
+        let mut m = [kick, kick];
+        for (c, o) in m.iter_mut().enumerate() {
+            for (k, fr) in [110.0, 164.8, 220.0, 329.6, 440.0].iter().enumerate() {
+                *o += pad_amp
+                    * (2.0 * PI * fr * (1.0 + 0.002 * (c as f64 - 0.5)) * t
+                        + 1.7 * k as f64
+                        + 2.1 * c as f64)
+                        .sin();
+            }
+        }
+        x.push((v + m[0]) as f32);
+        x.push((v + m[1]) as f32);
+        voice.push(v as f32);
+    }
+    (x, voice)
+}
+
+/// Level of the 700 Hz voice harmonic in 20 ms windows (lock-in), in dB.
+fn lock_in_db(y: &[f32], from: usize, to: usize) -> Vec<f64> {
+    let w = 960;
+    (from..to - w)
+        .step_by(w)
+        .filter(|s| {
+            let p = (*s as f64 / SR) % 0.5;
+            (0.04..0.45).contains(&p)
+        })
+        .map(|s| {
+            let (mut re, mut im) = (0.0, 0.0);
+            for i in 0..w {
+                let ph = 2.0 * PI * 700.0 * (s + i) as f64 / SR;
+                let v = 0.5 * (y[(s + i) * 2] + y[(s + i) * 2 + 1]) as f64;
+                let hann = 0.5 - 0.5 * (2.0 * PI * (i as f64 + 0.5) / w as f64).cos();
+                re += hann * v * ph.cos();
+                im += hann * v * ph.sin();
+            }
+            20.0 * ((re * re + im * im).sqrt() / (0.5 * w as f64) * 2.0 + 1e-12).log10()
+        })
+        .collect()
+}
+
+#[test]
+#[ignore]
+fn level_table() {
+    let trims: Vec<f32> = std::env::var("TRIMS")
+        .map(|s| s.split(',').map(|v| v.parse().unwrap()).collect())
+        .unwrap_or(vec![0.0, -3.0, -4.0, -4.5, -5.0, -6.0]);
+    for l in [-8.0, -11.0, -14.0, -18.0, -23.0] {
+        let x = master_at(l, 24);
+        let li = lufs_gated(&x);
+        let pk = x.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        println!(
+            "input {l} LUFS: measured {li:.2}, peak {:.1} dBFS, formula trim {:.2}",
+            20.0 * pk.log10(),
+            trim_for(Some(l as f32))
+        );
+        for output in [Output::Speakers, Output::Headphones] {
+            for &t in trims
+                .iter()
+                .chain(std::iter::once(&trim_for(Some(l as f32))))
+            {
+                let (y, fx) = render(output, t, &x);
+                let (mx, eng) = fx.limiter_stats();
+                let frames = x.len() as f64 / 2.0;
+                println!(
+                    "  {output:?} trim {t:+.2}: out {:.2} LUFS ({:+.2}), tp {:.2}, final limiter max {mx:.2} dB, mean {:.3} dB, share {:.2} %",
+                    lufs_gated(&y),
+                    lufs_gated(&y) - li,
+                    true_peak_db(&y[48_000..]),
+                    fx.limiter_reduction_sum() / frames,
+                    100.0 * eng as f64 / frames
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn voice_wobble_table() {
+    let (x, _) = speech_over_music(14);
+    let base = lock_in_db(&x, 96_000, 14 * 48_000);
+    let range = |v: &[f64]| {
+        v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    println!(
+        "input: {:.1} LUFS, voice 700 Hz level range {:.2} dB",
+        lufs_gated(&x),
+        range(&base)
+    );
+    for output in [Output::Speakers, Output::Headphones] {
+        for t in [
+            0.0f32,
+            -3.0,
+            -4.0,
+            -4.5,
+            -6.0,
+            trim_for(Some(lufs_gated(&x) as f32)),
+        ] {
+            let (y, fx) = render(output, t, &x);
+            let w = lock_in_db(&y, 96_000, 14 * 48_000);
+            let (mx, eng) = fx.limiter_stats();
+            println!(
+                "  {output:?} trim {t:+.2}: voice range {:.2} dB, out {:.2} LUFS, limiter max {mx:.2} dB, share {:.1} %, tp {:.2}",
+                range(&w),
+                lufs_gated(&y),
+                100.0 * eng as f64 / (x.len() as f64 / 2.0),
+                true_peak_db(&y[48_000..])
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn wobble_causes() {
+    let range = |v: &[f64]| {
+        v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    for (k, p) in [
+        (0.0, 0.0),
+        (0.8, 0.0),
+        (0.0, 0.05),
+        (0.8, 0.05),
+        (0.2, 0.05),
+        (0.4, 0.05),
+    ] {
+        let (x, _) = speech_over(14, k, p);
+        let (y, fx) = render(Output::Speakers, -6.0, &x);
+        let (mx, _) = fx.limiter_stats();
+        println!(
+            "kick {k} pad {p}: input range {:.2} dB, output range {:.2} dB (limiter max {mx:.2})",
+            range(&lock_in_db(&x, 96_000, 14 * 48_000)),
+            range(&lock_in_db(&y, 96_000, 14 * 48_000))
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn wobble_parts() {
+    let range = |v: &[f64]| {
+        v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min)
+    };
+    let (x, _) = speech_over(14, 0.0, 0.05);
+    for (r, h) in [(1.0, 1.0), (0.0, 1.0), (1.0, 0.0), (0.0, 0.0)] {
+        for output in [Output::Speakers, Output::Headphones] {
+            let mut fx = CinemaSound::new(output, -6.0);
+            fx.debug_scale(r, h);
+            let d = fx.delay();
+            let mut y = x.clone();
+            y.extend(std::iter::repeat_n(0.0, d * 2));
+            let y = run(&mut fx, &y, &[4096]);
+            println!(
+                "{output:?} room {r} harm {h}: output range {:.2} dB",
+                range(&lock_in_db(&y[d * 2..], 96_000, 14 * 48_000))
+            );
+        }
+    }
+}
+
+/// How much the limiter itself moves the level between the kicks (in the windows where the voice is measured), in dB.
+fn limiter_wobble(x: &[f32], output: Output, trim: f32) -> (f64, f64) {
+    let mut fx = CinemaSound::new(output, trim);
+    let d = fx.delay();
+    let mut y = x.to_vec();
+    y.extend(std::iter::repeat_n(0.0, d * 2));
+    let mut gains = vec![];
+    for (i, b) in y.chunks_mut(2 * 480).enumerate() {
+        fx.process(b);
+        let t = (i * 480) as f64 / SR - d as f64 / SR;
+        if t > 2.0 && ((t % 0.5) > 0.04 && (t % 0.5) < 0.45) {
+            gains.push(fx.limiter_gain_db());
+        }
+    }
+    let mx = gains.iter().cloned().fold(f64::MIN, f64::max);
+    let mn = gains.iter().cloned().fold(f64::MAX, f64::min);
+    (mx - mn, -mn)
+}
+
+#[test]
+#[ignore]
+fn limiter_wobble_table() {
+    let (x, _) = speech_over_music(14);
+    for output in [Output::Speakers, Output::Headphones] {
+        for t in [-3.0f32, -4.0, -4.5, -5.0, -6.0] {
+            let (range, deepest) = limiter_wobble(&x, output, t);
+            println!(
+                "{output:?} trim {t}: limiter gain moves {range:.2} dB between kicks (deepest {deepest:.2} dB)"
+            );
+        }
     }
 }

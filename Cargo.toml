@@ -21,6 +21,10 @@ strip = true
 [profile.release.package.mica-media]
 opt-level = 3
 
+# The cinema sound tests run minutes of audio through the filters: keep them quick in debug builds too.
+[profile.dev.package.mica-media]
+opt-level = 2
+
 # Fast builds for memory measurement: release behaviour without fat LTO.
 [profile.measure]
 inherits = "release"
