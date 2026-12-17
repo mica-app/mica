@@ -17,6 +17,7 @@ pub struct Watch {
 /// What the taste profile reads, newest first, from the History and the music kept apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TasteWatch {
+    pub video_id: String,
     pub title: String,
     pub channel: String,
     pub at: i64,
@@ -198,7 +199,7 @@ impl Store {
             let chunk = left.min(5000) as i64;
             let rows: Vec<(i64, TasteWatch)> = self.read(|c| {
                 let mut s = c.prepare_cached(
-                    "SELECT h.id, h.title, h.channel, h.watched_at, h.seconds_watched, v.duration_s
+                    "SELECT h.id, h.title, h.channel, h.watched_at, h.seconds_watched, v.duration_s, h.video_id
                      FROM history h LEFT JOIN video v ON v.id = h.video_id
                      WHERE h.deleted = 0 AND h.id < ?1 AND h.title <> '' ORDER BY h.id DESC LIMIT ?2",
                 )?;
@@ -211,6 +212,7 @@ impl Store {
                             at: r.get(3)?,
                             seconds_watched: r.get(4)?,
                             duration_s: r.get::<_, Option<f64>>(5)?,
+                            video_id: r.get(6)?,
                             music: false,
                         },
                     ))
@@ -234,7 +236,7 @@ impl Store {
             let chunk = left.min(5000) as i64;
             let rows: Vec<(i64, TasteWatch)> = self.read(|c| {
                 let mut s = c.prepare_cached(
-                    "SELECT rowid, title, channel, watched_at FROM music_watch
+                    "SELECT rowid, title, channel, watched_at, video_id FROM music_watch
                      WHERE rowid < ?1 ORDER BY rowid DESC LIMIT ?2",
                 )?;
                 let r = s.query_map(params![rowid, chunk], |r| {
@@ -246,6 +248,7 @@ impl Store {
                             at: r.get(3)?,
                             seconds_watched: 0.0,
                             duration_s: None,
+                            video_id: r.get(4)?,
                             music: true,
                         },
                     ))

@@ -10,6 +10,7 @@ pub mod lock;
 pub mod look;
 pub mod loudness;
 pub mod personal;
+pub mod taste;
 pub mod privacy;
 pub mod runtime;
 pub mod searchbox;
