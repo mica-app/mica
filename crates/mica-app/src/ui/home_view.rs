@@ -494,7 +494,7 @@ impl Delegate {
                     tools.setHidden(false);
                     let f = tools.frame();
                     tools.setFrame(rect(
-                        hf.origin.x + tw + 32.0,
+                        hf.origin.x + tw + super::rows::NAME_TO_ICONS,
                         hf.origin.y - 1.0,
                         f.size.width,
                         34.0,
@@ -523,38 +523,36 @@ impl Delegate {
                 continue;
             }
             let v = flip(mtm, None, 0.0);
-            v.setIdentifier(Some(ns_string!("icons")));
-            // 16 pt icons with the same space between them as before them.
-            let side = 16.0 + 2.0 * super::rows::ICON_INSET;
-            let mk = |sym: &str, tip: &str, act: Sel, x: f64| {
+            // Buttons ICON_W wide: the two pictures (about 10 pt of ink each) sit SPACE apart.
+            let mut x = 0.0;
+            for (sym, tip, act) in [
+                (
+                    "arrow.clockwise",
+                    format!("Show other {n} videos"),
+                    sel!(homeCatRefresh:),
+                ),
+                (
+                    "xmark",
+                    format!("Remove {n} from Home"),
+                    sel!(homeCatRemove:),
+                ),
+            ] {
                 let b = text_button(mtm, "", self.target(), act);
-                b.setImage(
-                    NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                        &NSString::from_str(sym),
-                        Some(&NSString::from_str(tip)),
-                    )
-                    .as_deref(),
+                let img = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                    &NSString::from_str(sym),
+                    Some(&NSString::from_str(&tip)),
                 );
+                let side = super::rows::ICON_W;
+                b.setImage(img.as_deref());
                 b.setContentTintColor(Some(&color_a(pal().ink, 0.7)));
                 b.setIdentifier(Some(&NSString::from_str(&n)));
-                b.setToolTip(Some(&NSString::from_str(tip)));
-                b.setAccessibilityLabel(Some(&NSString::from_str(tip)));
+                b.setToolTip(Some(&NSString::from_str(&tip)));
+                b.setAccessibilityLabel(Some(&NSString::from_str(&tip)));
                 b.setFrame(rect(x, 0.0, side, 32.0));
                 v.addSubview(&b);
-            };
-            mk(
-                "arrow.clockwise",
-                &format!("Show other {n} videos"),
-                sel!(homeCatRefresh:),
-                0.0,
-            );
-            mk(
-                "xmark",
-                &format!("Remove {n} from Home"),
-                sel!(homeCatRemove:),
-                side,
-            );
-            v.setFrame(rect(0.0, 0.0, 2.0 * side, 32.0));
+                x += side;
+            }
+            v.setFrame(rect(0.0, 0.0, x, 32.0));
             ui.cat_tools.push((n, v));
         }
     }

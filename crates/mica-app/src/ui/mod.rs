@@ -1519,6 +1519,8 @@ impl Delegate {
             v.scrollWheel(&e);
         }
         let name = hit.map(|v| v.class().name());
+        // The scroll monitor does not see this event: ask for the next rows as it would.
+        crate::on_main(|d| d.home_check_visible());
         eprintln!("wheel: over {name:?} page {before:?} -> {:?}", offset());
     }
 
