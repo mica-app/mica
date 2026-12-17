@@ -148,6 +148,55 @@ pub fn parse_json3(body: &[u8], auto: bool) -> Result<Vec<Cue>, YtError> {
     Ok(cues)
 }
 
+/// One spoken word (or short run) with its times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    pub start_ms: u32,
+    pub end_ms: u32,
+    pub text: String,
+}
+
+/// Lines of at most [`LINE_CHARS`] characters from one phrase of timed words (text kept as
+/// given: words carry their own spaces). A line shows from its first word, stays until the
+/// line after next begins (two lines at most) and goes [`HOLD_MS`] after its last word.
+pub fn lines_from_words(words: &[Word]) -> Vec<Cue> {
+    let mut lines: Vec<(u32, u32, String)> = Vec::new();
+    let mut cur = String::new();
+    let (mut first, mut last) = (0, 0);
+    for w in words {
+        let piece = clean(&w.text).replace('\n', " ");
+        if piece.trim().is_empty() {
+            continue;
+        }
+        if !cur.is_empty() && cur.chars().count() + piece.chars().count() > LINE_CHARS {
+            lines.push((first, last, cur.trim().to_owned()));
+            cur.clear();
+        }
+        if cur.is_empty() {
+            first = w.start_ms;
+            cur.push_str(piece.trim_start());
+        } else {
+            cur.push_str(&piece);
+        }
+        last = w.end_ms.max(w.start_ms);
+    }
+    if !cur.trim().is_empty() {
+        lines.push((first, last, cur.trim().to_owned()));
+    }
+    (0..lines.len())
+        .map(|i| {
+            let (start, last, text) = &lines[i];
+            let held = last.saturating_add(HOLD_MS);
+            let end = lines.get(i + 2).map_or(held, |n| n.0.min(held));
+            Cue {
+                start_ms: *start,
+                end_ms: end.max(start.saturating_add(500)),
+                text: text.chars().take(MAX_TEXT).collect(),
+            }
+        })
+        .collect()
+}
+
 /// What shows at `t_ms`: the lines of the cues that are on, the last two lines at most.
 pub fn text_at(cues: &[Cue], t_ms: u32) -> String {
     let upto = cues.partition_point(|c| c.start_ms <= t_ms);
@@ -236,6 +285,34 @@ mod tests {
             },
         ];
         assert_eq!(text_at(&c, 200), "c\nd");
+    }
+
+    #[test]
+    fn spoken_words_become_lines_that_keep_their_spaces() {
+        let w = |a: u32, t: &str| Word {
+            start_ms: a,
+            end_ms: a + 200,
+            text: t.into(),
+        };
+        let words = [
+            w(0, "Hello"),
+            w(300, " and"),
+            w(600, " welcome."),
+            w(900, " Today"),
+            w(1200, " we"),
+            w(1500, " are"),
+            w(1800, " going"),
+            w(2100, " to"),
+            w(2400, " talk"),
+        ];
+        let c = lines_from_words(&words);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].text, "Hello and welcome. Today we are going to");
+        assert_eq!(c[1].text, "talk");
+        assert_eq!(c[0].start_ms, 0);
+        assert_eq!(c[1].start_ms, 2400);
+        assert!(c.iter().all(|c| c.text.chars().count() <= LINE_CHARS));
+        assert!(lines_from_words(&[]).is_empty());
     }
 
     #[test]

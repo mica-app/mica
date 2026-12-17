@@ -1090,6 +1090,7 @@ define_class!(
             guard(|| {
                 if crate::pages::confirm_clear_history(self.mtm()) {
                     crate::picstore::clear();
+                    crate::macsub::clear_files();
                     state::with_store(
                         |s| s.delete_history(None),
                         |d, r| {
@@ -1741,6 +1742,7 @@ impl Delegate {
                         }
                         other if other.starts_with("mark:") => d.test_mark(other),
                         "captions" => crate::playback::toggle_captions(),
+                        "mac" => crate::macsub::toggle(),
                         w if crate::soundtrack::is_step(w) => crate::soundtrack::test_step(w),
                         other if other.starts_with("cap") => crate::captions::test_step(other),
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.

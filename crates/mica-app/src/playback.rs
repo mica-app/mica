@@ -1819,9 +1819,10 @@ pub(crate) fn toggle_captions() {
     with(|s| {
         let Some(p) = &s.player else { return };
         if p.captions().len() + crate::captions_yt::count() == 0 {
+            crate::macsub::toggle();
             return;
         }
-        let pick = if caption_selected(p).is_some() {
+        let pick = if caption_selected(p).is_some() || crate::macsub::active() {
             None
         } else {
             Some(s.last_caption)
@@ -1846,7 +1847,7 @@ fn captions_tick() {
         let n_stream = names.len();
         names.extend(crate::captions_yt::menu_for(&s.id, n_stream > 0));
         c.captions.removeAllItems();
-        if names.is_empty() {
+        if names.is_empty() && !crate::macsub::supported() {
             c.captions.addItemWithTitle(ns_string!("No captions"));
             c.captions.setEnabled(false);
             set_caption(p, None);
@@ -1859,6 +1860,7 @@ fn captions_tick() {
         }
         c.captions.setEnabled(true);
         if let Some(mtm) = MainThreadMarker::new() {
+            crate::macsub::extend_menu(&c.captions, mtm);
             crate::captions::extend_menu(&c.captions, mtm);
         }
         // The stream marks a default track that AVPlayer shows on its own; the setting decides.
@@ -1872,6 +1874,7 @@ fn captions_tick() {
 
 /// Entry `i` of the captions menu: the stream's own tracks first, then YouTube's.
 fn set_caption(p: &Player, i: Option<usize>) {
+    crate::macsub::stop();
     let n = p.captions().len();
     match i {
         Some(i) if i >= n => {
@@ -1890,6 +1893,26 @@ fn caption_selected(p: &Player) -> Option<usize> {
         .or_else(|| crate::captions_yt::selected().map(|i| p.captions().len() + i))
 }
 
+/// What `macsub` needs to make captions for the video on screen.
+pub(crate) struct MacInput {
+    pub id: String,
+    pub master: String,
+    pub pos: f64,
+    pub live: bool,
+}
+
+pub(crate) fn mac_input() -> Option<MacInput> {
+    with(|s| {
+        s.player.as_ref().map(|p| MacInput {
+            id: s.id.clone(),
+            master: p.master_text().to_owned(),
+            pos: p.position(),
+            live: p.is_live(),
+        })
+    })
+    .flatten()
+}
+
 /// Where the video is, in seconds (for the captions of our own).
 pub(crate) fn position() -> Option<f64> {
     with(|s| s.player.as_ref().map(Player::position)).flatten()
@@ -1900,8 +1923,12 @@ pub(crate) fn show_captions() {
         if let (Some(p), Some(c)) = (&s.player, &s.controls)
             && c.captions.isEnabled()
         {
-            c.captions
-                .selectItemAtIndex(caption_selected(p).map_or(0, |i| i as isize + 1));
+            if crate::macsub::active() {
+                c.captions.selectItemWithTag(crate::macsub::tag());
+            } else {
+                c.captions
+                    .selectItemAtIndex(caption_selected(p).map_or(0, |i| i as isize + 1));
+            }
         }
     });
 }
