@@ -10,6 +10,8 @@ use crate::{Result, Store, VideoRow};
 const PAGE_ITEMS: usize = 40;
 const PAGE_ROUTES: i64 = 40;
 const PAGE_DAYS: i64 = 7;
+/// The most the database accepts for the spaces row.
+const SPACES_MAX: usize = 65536;
 const DAY_MS: i64 = 24 * 3600 * 1000;
 /// Feed items older than this are dropped.
 const FEED_DAYS: i64 = 90;
@@ -93,6 +95,40 @@ impl Store {
                     .ok()
                     .map(|items| StoredPage { items, stored_at })
             }))
+        })
+    }
+
+    /// Store the open spaces (one row). Callers check `may_remember` first.
+    pub fn spaces_put(&self, json: &str) -> Result<()> {
+        if json.is_empty() || json.len() > SPACES_MAX {
+            return Err(crate::StoreError::InvalidInput("spaces"));
+        }
+        let json = json.to_owned();
+        self.write(move |c| {
+            c.execute(
+                "INSERT INTO space_state (id, json, saved_at) VALUES (1, ?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET json = excluded.json, saved_at = excluded.saved_at",
+                params![json, now_ms_pub()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn spaces_get(&self) -> Result<Option<String>> {
+        self.read(|c| {
+            Ok(
+                c.query_row("SELECT json FROM space_state WHERE id = 1", [], |r| {
+                    r.get(0)
+                })
+                .optional()?,
+            )
+        })
+    }
+
+    pub fn spaces_clear(&self) -> Result<()> {
+        self.write(|c| {
+            c.execute("DELETE FROM space_state", [])?;
+            Ok(())
         })
     }
 
@@ -255,6 +291,25 @@ mod tests {
             handle: None,
             avatar_url: None,
         }
+    }
+
+    #[test]
+    fn spaces_row_is_one_checked_json() {
+        let (_t, s) = store("spaces");
+        assert_eq!(s.spaces_get().unwrap(), None);
+        s.spaces_put(r#"{"v":1}"#).unwrap();
+        s.spaces_put(r#"{"v":1,"cur":2}"#).unwrap();
+        assert_eq!(
+            s.spaces_get().unwrap().as_deref(),
+            Some(r#"{"v":1,"cur":2}"#)
+        );
+        assert!(
+            s.spaces_put("not json").is_err(),
+            "the database checks the JSON"
+        );
+        assert!(s.spaces_put(&"x".repeat(70_000)).is_err());
+        s.spaces_clear().unwrap();
+        assert_eq!(s.spaces_get().unwrap(), None);
     }
 
     /// Recent times, since feed items older than 90 days are dropped.

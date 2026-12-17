@@ -172,6 +172,17 @@ pub(crate) fn install() {
             || (ev.r#type() == NSEventType::LeftMouseDown
                 && ev.modifierFlags().contains(NSEventModifierFlags::Control));
         crate::guard(|| super::searchdrop::pressed(ev));
+        // Cmd-click and middle click on a video: a new space behind this one.
+        let mods = ev.modifierFlags();
+        let background = (ev.r#type() == NSEventType::LeftMouseDown
+            && mods.contains(NSEventModifierFlags::Command)
+            && !mods.contains(NSEventModifierFlags::Control))
+            || (ev.r#type() == NSEventType::OtherMouseDown && ev.buttonNumber() == 2);
+        if background
+            && crate::guard(|| crate::with_app_ref(|d| d.open_hit_in_space(ev)).unwrap_or(false))
+        {
+            return std::ptr::null_mut();
+        }
         if right && crate::guard(|| crate::with_app_ref(|d| d.context_menu(ev)).unwrap_or(false)) {
             return std::ptr::null_mut();
         }
@@ -180,7 +191,7 @@ pub(crate) fn install() {
     // SAFETY: the handler returns the event, or null when the menu took it.
     let m = unsafe {
         NSEvent::addLocalMonitorForEventsMatchingMask_handler(
-            NSEventMask::RightMouseDown | NSEventMask::LeftMouseDown,
+            NSEventMask::RightMouseDown | NSEventMask::LeftMouseDown | NSEventMask::OtherMouseDown,
             &block,
         )
     };
@@ -302,6 +313,13 @@ impl Delegate {
             out.push(Entry::item("Open".into(), false, move || {
                 let v = v.clone();
                 crate::with_app(move |d| d.open_item(v))
+            }));
+        }
+        {
+            let v = v.clone();
+            out.push(Entry::item("Open in new space".into(), false, move || {
+                let v = v.clone();
+                crate::with_app(move |d| d.space_background(Route::Watch(v.id), &v.title))
             }));
         }
         {
@@ -449,6 +467,17 @@ impl Delegate {
             _ => {}
         }
         eprintln!("mark: {name} {what} -> {:?}", crate::home::Lists::load());
+    }
+
+    /// A video under the pointer opens in a space behind this one; false when it is not a video.
+    pub(crate) fn open_hit_in_space(&self, ev: &NSEvent) -> bool {
+        match self.hit_at(ev) {
+            Some(Hit::Video(v)) => {
+                self.space_background(Route::Watch(v.id), &v.title);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Show the menu for what is under the pointer; false when there is nothing there.

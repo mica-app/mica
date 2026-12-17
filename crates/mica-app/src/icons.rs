@@ -34,6 +34,7 @@ pub const HELP: &str = r#"<circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2
 pub const MENU: &str = r#"<path d="M4 7h16M4 12h16M4 17h16"/>"#;
 pub const LIBRARY: &str = r#"<rect x="4" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="M16.5 5.5l3.5 14"/>"#;
 pub const REFRESH: &str = r#"<path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/>"#;
+pub const PLUS: &str = r#"<path d="M12 5v14M5 12h14"/>"#;
 pub const BACK: &str = r#"<path d="M15 5l-7 7 7 7"/>"#;
 pub const SEARCH: &str = r#"<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>"#;
 pub const CUSTOMIZE: &str = r#"<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>"#;

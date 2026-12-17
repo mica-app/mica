@@ -90,7 +90,7 @@ pub(crate) struct WatchViews {
     sort: usize,
     /// Sort the list is being replaced with.
     switching: Option<usize>,
-    page: WatchPage,
+    pub(crate) page: WatchPage,
     /// The page's own data has not arrived yet: placeholders show where it will go.
     loading: bool,
     /// The card's picture under the video until its first frame.

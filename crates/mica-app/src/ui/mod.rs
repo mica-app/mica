@@ -39,6 +39,7 @@ pub(crate) mod searchbar;
 pub(crate) mod searchdrop;
 mod shelf;
 pub(crate) mod skeleton;
+mod spaces_row;
 #[cfg(feature = "test-hooks")]
 mod spacing;
 mod thumbs;
@@ -191,6 +192,9 @@ impl Route {
 
 pub struct Ivars {
     pub(crate) window: OnceCell<Retained<NSWindow>>,
+    /// The window's content view: the page (`v.root`) under the row of spaces.
+    shell: OnceCell<Retained<FlipView>>,
+    spaces_row: RefCell<Option<spaces_row::Row>>,
     /// Rebuilt whole when the theme changes (every view takes its colours at build time).
     v: RefCell<Option<Rc<Views>>>,
     pub(crate) route: RefCell<Route>,
@@ -296,6 +300,7 @@ define_class!(
                     side_index(name).map(Route::Page)
                 });
                 self.navigate(first.unwrap_or(Route::Home));
+                self.spaces_restore();
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 test_tour();
                 #[cfg(feature = "test-hooks")]
@@ -325,6 +330,7 @@ define_class!(
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _n: &NSNotification) {
             guard(|| {
+                self.spaces_persist_now();
                 if let Some(s) = crate::startup::store()
                     && s.flush().is_err()
                 {
@@ -579,6 +585,43 @@ define_class!(
                 let Some(i) = sender.map(|b| b.tag() as usize) else { return };
                 if let Some(name) = LIBRARY_TABS.get(i) {
                     self.go_named(name);
+                }
+            })
+        }
+
+        #[unsafe(method(spaceClicked:))]
+        fn space_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = sender {
+                    self.space_goto(b.tag() as usize);
+                }
+            })
+        }
+
+        #[unsafe(method(spaceClose:))]
+        fn space_close_clicked(&self, sender: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = sender {
+                    self.space_close_at(b.tag() as usize);
+                }
+            })
+        }
+
+        #[unsafe(method(spaceNew:))]
+        fn space_new_clicked(&self, _s: Option<&AnyObject>) {
+            guard(|| self.space_new())
+        }
+
+        /// ⌘W: the shown space; with one left, or in any other window, the window closes.
+        #[unsafe(method(closeSpaceOrWindow:))]
+        fn close_space_or_window(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let key = NSApplication::sharedApplication(self.mtm()).keyWindow();
+                let ours = self.ivars().window.get();
+                match (key, ours) {
+                    (Some(k), Some(o)) if *k == **o => self.space_close_current(),
+                    (Some(k), _) => k.performClose(None),
+                    (None, _) => self.space_close_current(),
                 }
             })
         }
@@ -1018,6 +1061,8 @@ impl Delegate {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             window: OnceCell::new(),
+            shell: OnceCell::new(),
+            spaces_row: RefCell::new(None),
             v: RefCell::new(None),
             route: RefCell::new(Route::Home),
             back: RefCell::new(Vec::new()),
@@ -1280,9 +1325,20 @@ impl Delegate {
         self.home_close();
         let v = Rc::new(self.build_views(self.mtm()));
         window.setBackgroundColor(Some(&color(pal().bg)));
-        window.setContentView(Some(&v.root));
+        if let Some(shell) = self.ivars().shell.get() {
+            old.root.removeFromSuperview();
+            shell.addSubview_positioned_relativeTo(&v.root, NSWindowOrderingMode::Below, None);
+            v.root.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            v.root.setFrame(shell.bounds());
+        }
         crate::background::sync(&v.root);
         *self.ivars().v.borrow_mut() = Some(v);
+        if let Some(shell) = self.ivars().shell.get() {
+            self.build_spaces_row(shell);
+        }
         let r = self.ivars().route.borrow().clone();
         if !self.keeps_data(&r) {
             self.show(r);
@@ -1372,11 +1428,20 @@ impl Delegate {
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
 
         let v = self.build_views(mtm);
-        window.setContentView(Some(&v.root));
+        let shell = flip(mtm, None, 0.0);
+        window.setContentView(Some(&shell));
+        shell.addSubview(&v.root);
+        v.root.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        v.root.setFrame(shell.bounds());
         crate::background::sync(&v.root);
         window.setInitialFirstResponder(Some(&v.grid));
         *self.ivars().v.borrow_mut() = Some(Rc::new(v));
+        let _ = self.ivars().shell.set(shell.clone());
         let _ = self.ivars().window.set(window.clone());
+        self.build_spaces_row(&shell);
         self.watch_swipes();
         crate::hover::attach(mtm, &window);
         self.watch_settings();
@@ -1454,6 +1519,10 @@ impl Delegate {
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.
                         other if other.starts_with("wheel:") => d.test_wheel(other),
                         "switches" => d.test_switches(),
+                        // `space:new|next|prev|close|reopen|goto:N|bg:watch:ID|state`, and
+                        // `key:ctrl+tab`: a real key event, through the menu and the monitors.
+                        other if other.starts_with("space:") => d.test_space(&other[6..]),
+                        other if other.starts_with("key:") => d.test_key(&other[4..]),
                         // `intro:<script>` runs in the first-run film's page.
                         a if a.starts_with("intro:") => crate::intro::run_script(&a[6..]),
                         "replay" => crate::startup::replay_intro(d.mtm()),
@@ -1832,6 +1901,7 @@ impl Delegate {
     }
 
     pub(crate) fn relayout(&self) {
+        self.spaces_layout();
         let Some(v) = self.ivars().v.borrow().clone() else {
             return;
         };
@@ -1879,6 +1949,7 @@ impl Delegate {
             }
             self.layout_history();
         }
+        self.spaces_place_plus();
         v.status
             .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
@@ -2083,6 +2154,7 @@ impl Delegate {
         }
         crate::timed("settings leave", crate::settings::leave);
         *self.ivars().route.borrow_mut() = route.clone();
+        self.space_retitle();
         let v = self.views();
         let refreshing = self.ivars().refreshing.get();
         self.next_generation();
@@ -2540,6 +2612,7 @@ impl Delegate {
                 set_paging(generation, false, page.feed.continuation.clone());
                 crate::channel::fill_head(self, &page);
                 *self.ivars().head_page.borrow_mut() = Some(page);
+                self.space_retitle();
                 self.relayout();
                 fade_in(&self.views().head);
                 self.on_videos(generation, Ok(videos));
@@ -2577,6 +2650,7 @@ impl Delegate {
                     state::write(move |s| s.add_history(&row, 0.0));
                 }
                 self.open_watch(page);
+                self.space_retitle();
                 self.restore_scroll();
             }
             Err(e) => {
@@ -2767,9 +2841,9 @@ fn shorts_filtered(items: Vec<VideoItem>, mode: mica_core::settings::ShortsMode)
 
 /// A place in back/forward history and how far down it was scrolled.
 #[derive(Debug, PartialEq)]
-struct Visit {
-    route: Route,
-    y: f64,
+pub(crate) struct Visit {
+    pub(crate) route: Route,
+    pub(crate) y: f64,
 }
 
 /// Back and forward keep at most 100 visits each.

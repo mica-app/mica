@@ -357,6 +357,9 @@ struct Session {
     notice: Option<Notice>,
     player: Option<Player>,
     raw_master: Option<String>,
+    /// The storyboard answer that came with `raw_master`, and when both were fetched.
+    spec: Option<String>,
+    stream_at: std::time::Instant,
     /// A live stream: no resume position, the timeline is the part that can be rewound.
     live: bool,
     height: Height,
@@ -372,6 +375,9 @@ struct Session {
     ended_handled: bool,
     /// Space or a click before the stream was ready: start paused.
     hold: bool,
+    /// Held from a place part way in: it plays until its first picture, then pauses, so
+    /// the picture is the frame at that second and not the segment's start.
+    pause_after_first: bool,
     pip: Option<Pip>,
     captions_checked: bool,
     last_caption: usize,
@@ -405,6 +411,13 @@ thread_local! {
     /// Focus got to a control by Tab: then Space presses it. A mouse click clears this,
     /// and Space plays or pauses again.
     static KEYBOARD_NAV: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    /// Set by a space swap: the next `start` of this video begins at the second, paused or not.
+    static SPACE_START: RefCell<Option<(String, f64, bool)>> = const { RefCell::new(None) };
+    /// The stream answer a space kept for its video, used instead of asking again.
+    static STREAM_OFFER: RefCell<Option<crate::spaces::Stream>> = const { RefCell::new(None) };
 }
 
 thread_local!(static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) });
@@ -446,6 +459,8 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             notice: None,
             player: None,
             raw_master: None,
+            spec: None,
+            stream_at: std::time::Instant::now(),
             live: false,
             height: height_setting(),
             low_ok: false,
@@ -458,6 +473,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             hide_obs: None,
             ended_handled: false,
             hold: false,
+            pause_after_first: false,
             pip: None,
             captions_checked: false,
             last_caption: 0,
@@ -470,6 +486,16 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             mouse: (0.0, 0.0),
         });
     });
+    if let Some((sid, pos, playing)) = SPACE_START.take()
+        && sid == id
+    {
+        if pos > 1.0 {
+            RESUME_AT.set(Some((sid, pos)));
+        }
+        if !playing {
+            with(|s| s.hold = true);
+        }
+    }
     #[cfg(feature = "test-hooks")]
     if std::env::var_os("MICA_NO_PLAY").is_some() {
         return host;
@@ -498,6 +524,17 @@ fn height_setting() -> Height {
 }
 
 fn fetch(id: String) {
+    if let Some(st) = STREAM_OFFER.take().filter(|st| st.id == id && st.fresh()) {
+        crate::on_main(move |d| {
+            crate::preview::set_storyboard(&st.id, st.spec.as_deref());
+            with(|s| {
+                s.spec = st.spec.clone();
+                s.stream_at = st.at;
+            });
+            begin(d.mtm(), &st.id, Ok((st.raw, false)));
+        });
+        return;
+    }
     crate::runtime().spawn(async move {
         let r = data::playable_full(&id).await;
         let (r, spec) = match r {
@@ -507,6 +544,12 @@ fn fetch(id: String) {
         crate::on_main(move |d| {
             let mtm = d.mtm();
             crate::preview::set_storyboard(&id, spec.as_deref());
+            with(|s| {
+                if s.id == id {
+                    s.spec = spec;
+                    s.stream_at = std::time::Instant::now();
+                }
+            });
             begin(mtm, &id, r);
         });
     });
@@ -568,6 +611,8 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
             0.0
         }
     });
+    #[cfg(feature = "test-hooks")]
+    eprintln!("test: player starts at {start:.1}");
     let backing = host.window().map_or(2.0, |w| w.backingScaleFactor());
     let lines = match height {
         Height::Fixed(h) => h,
@@ -580,7 +625,11 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     let p = crate::timed("Player::new", || Player::new(mtm, master, start, lines));
     p.set_live(live);
     if with(|s| std::mem::take(&mut s.hold)).unwrap_or(false) {
-        p.toggle();
+        if start > 1.0 {
+            with(|s| s.pause_after_first = true);
+        } else {
+            p.toggle();
+        }
     }
     if let Some(root) = host.layer() {
         // SAFETY: nil clears the thumbnail.
@@ -918,7 +967,10 @@ fn on_key(ev: &NSEvent) -> bool {
     let win = ev.window(mtm);
     let responder = win.as_ref().and_then(|w| w.firstResponder());
     if ev.keyCode() == 48 {
-        KEYBOARD_NAV.set(true);
+        // Ctrl-Tab swaps space; it is not focus moving to a control.
+        if !busy {
+            KEYBOARD_NAV.set(true);
+        }
         return false;
     }
     // In full screen the key window can be one of the window's own helpers, or none.
@@ -1290,6 +1342,9 @@ fn await_first_frame() {
                 t.invalidate();
                 with(|s| {
                     if let Some(p) = &s.player {
+                        if std::mem::take(&mut s.pause_after_first) {
+                            p.pause();
+                        }
                         let l = p.layer();
                         l.setOpacity(1.0);
                         crate::ui::motion::animate(
@@ -1302,6 +1357,7 @@ fn await_first_frame() {
                     }
                 });
                 crate::navprobe::mark("first_frame");
+                crate::spaces::report("video picture, playing");
                 crate::with_app(|d| d.watch_first_frame());
             }
             Some(_) => {}
@@ -1492,6 +1548,64 @@ pub(crate) fn play_next() -> bool {
     AUTOPLAYED.set(true);
     crate::with_app(|d| d.navigate(Route::Watch(n)));
     true
+}
+
+/// What a space keeps of its video when it is left.
+pub(crate) struct Left {
+    pub pos: f64,
+    pub playing: bool,
+    pub stream: Option<crate::spaces::Stream>,
+}
+
+/// Leaving a space whose page shows video `id`: pause where it is and hand over where it
+/// was, whether it was playing, and the stream answer (live streams have none to keep).
+pub(crate) fn space_leave(id: &str) -> Option<Left> {
+    with(|s| {
+        if s.id != id {
+            return None;
+        }
+        let (pos, playing) = match &s.player {
+            Some(p) => {
+                let playing = p.is_playing();
+                p.pause();
+                (p.position(), playing)
+            }
+            None => (0.0, !s.hold),
+        };
+        let stream = match (&s.raw_master, s.live) {
+            (Some(raw), false) => Some(crate::spaces::Stream {
+                id: s.id.clone(),
+                raw: raw.clone(),
+                spec: s.spec.clone(),
+                at: s.stream_at,
+            }),
+            _ => None,
+        };
+        Some(Left {
+            pos,
+            playing,
+            stream,
+        })
+    })
+    .flatten()
+}
+
+/// Arriving in a space whose page shows video `id`: the video starts at `pos`, paused or
+/// not, from `stream` if it is still good.
+pub(crate) fn space_arrive(
+    id: &str,
+    pos: f64,
+    playing: bool,
+    stream: Option<crate::spaces::Stream>,
+) {
+    KEYBOARD_NAV.set(false);
+    #[cfg(feature = "test-hooks")]
+    eprintln!(
+        "test: space arrive pos={pos:.1} playing={playing} stream={}",
+        stream.is_some()
+    );
+    SPACE_START.set(Some((id.to_owned(), pos, playing)));
+    STREAM_OFFER.set(stream);
 }
 
 pub(crate) fn save_progress(id: &str, p: &Player) {
@@ -1742,6 +1856,8 @@ pub(crate) fn toggle_full_screen() {
     FULL_FROM.set(Some(from));
     host.removeFromSuperview();
     root.addSubview(&host);
+    // The row of spaces goes, so the video can have the whole window.
+    crate::with_app(|d| d.spaces_layout());
     host.setFrame(root.bounds());
     if let Some(l) = host.layer() {
         l.setBackgroundColor(Some(&color(0x000000).CGColor()));
@@ -1790,6 +1906,7 @@ fn leave_full(host: &NSView, window: bool) {
     }
     crate::cinema::left();
     crate::watchside::host_back(host);
+    crate::with_app(|d| d.relayout());
     crate::with_app(|d| d.layout_watch());
     relayout();
 }
@@ -2717,6 +2834,11 @@ fn p_as_calayer(l: &objc2_av_foundation::AVPlayerLayer) -> &objc2_quartz_core::C
 
 /// ANSI key codes for the keys the player answers to.
 #[cfg(feature = "test-hooks")]
+pub(crate) fn test_key_code(name: &str) -> Option<u16> {
+    key_code(name)
+}
+
+#[cfg(feature = "test-hooks")]
 fn key_code(name: &str) -> Option<u16> {
     Some(match name {
         "a" => 0,
@@ -2732,6 +2854,8 @@ fn key_code(name: &str) -> Option<u16> {
         "n" => 45,
         "p" => 35,
         "t" => 17,
+        "w" => 13,
+        "return" => 36,
         "0" => 29,
         "1" => 18,
         "5" => 23,

@@ -84,6 +84,7 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_pages", include_str!("../migrations/0002_pages.sql")),
+    ("0003_spaces", include_str!("../migrations/0003_spaces.sql")),
 ];
 
 /// The schema version this build writes.
@@ -452,7 +453,7 @@ mod tests {
         let t = TempDb::new("m1");
         let s = Store::open(&t.path()).unwrap();
         s.read(|c| {
-            assert_eq!(user_version(c)?, 2);
+            assert_eq!(user_version(c)?, 3);
             let names = tables(c);
             for want in [
                 "setting",
@@ -473,6 +474,7 @@ mod tests {
                 "http_cache",
                 "error_log",
                 "page_store",
+                "space_state",
             ] {
                 assert!(names.iter().any(|n| n == want), "missing {want}");
             }
@@ -549,7 +551,7 @@ mod tests {
             Store::open(&t.path()),
             Err(StoreError::NewerVersion {
                 found: 99,
-                known: 2
+                known: 3
             })
         ));
         assert_eq!(std::fs::read(t.path()).unwrap(), before);

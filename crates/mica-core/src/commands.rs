@@ -103,6 +103,27 @@ pub const COMMANDS: &[Command] = &[
         always
     ),
     c!(
+        "space.new",
+        "New space",
+        ["File", "New space"],
+        ["cmd+t"],
+        always
+    ),
+    c!(
+        "space.close",
+        "Close space",
+        ["File", "Close space"],
+        [],
+        always
+    ),
+    c!(
+        "space.reopen",
+        "Reopen closed space",
+        ["File", "Reopen closed space"],
+        ["cmd+shift+t"],
+        always
+    ),
+    c!(
         "file.import",
         "Import subscriptions",
         ["File", "Import subscriptions…"],
@@ -378,6 +399,20 @@ pub const COMMANDS: &[Command] = &[
         ["Playback", "Full screen video"],
         ["f"],
         playing
+    ),
+    c!(
+        "space.next",
+        "Next space",
+        ["Window", "Next space"],
+        ["ctrl+tab"],
+        always
+    ),
+    c!(
+        "space.previous",
+        "Previous space",
+        ["Window", "Previous space"],
+        ["ctrl+shift+tab"],
+        always
     ),
     c!(
         "window.minimize",

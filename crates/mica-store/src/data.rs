@@ -418,6 +418,7 @@ impl Store {
             if id.is_none() {
                 // Clearing all history also clears what was stored about it.
                 c.execute("DELETE FROM page_store", [])?;
+                c.execute("DELETE FROM space_state", [])?;
             }
             Ok(())
         })

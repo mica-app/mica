@@ -18,6 +18,11 @@ const IMPLEMENTED: &[&str] = &[
     "app.settings",
     "app.lock_in",
     "app.profiles",
+    "space.new",
+    "space.close",
+    "space.reopen",
+    "space.next",
+    "space.previous",
     "view.command_bar",
     "view.customize",
     "view.theme",
@@ -82,6 +87,11 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "app.lock_in" => crate::settings::show_section(mtm, crate::settings::Section::Lock),
         "app.profiles" => crate::settings::show_section(mtm, crate::settings::Section::Profiles),
         "file.export" => crate::settings::export(mtm),
+        "space.new" => crate::with_app(|d| d.space_new()),
+        "space.close" => crate::with_app(|d| d.space_close_current()),
+        "space.reopen" => crate::with_app(|d| d.space_reopen()),
+        "space.next" => crate::with_app(|d| d.space_step(1)),
+        "space.previous" => crate::with_app(|d| d.space_step(-1)),
         "view.command_bar" => crate::palette::toggle(mtm),
         "view.customize" => crate::customize::toggle(mtm),
         "view.theme" => crate::settings::show(mtm, Some(Pane::Appearance), Some("themes")),
@@ -135,6 +145,11 @@ fn key_equivalent(keys: &str) -> Option<(String, NSEventModifierFlags)> {
             _ => return None,
         };
     }
+    let key: &str = match (*key, mask.contains(NSEventModifierFlags::Shift)) {
+        ("tab", true) => "\u{19}",
+        ("tab", false) => "\t",
+        _ => key,
+    };
     mask.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control)
         .then(|| (key.to_string(), mask))
 }
@@ -287,7 +302,7 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
                 ("Paste", sel!(paste:), "v"),
                 ("Select all", sel!(selectAll:), "a"),
             ],
-            "Window" => &[("Close", sel!(performClose:), "w")],
+            "Window" => &[("Close", sel!(closeSpaceOrWindow:), "w")],
             _ => &[],
         };
         if !standard.is_empty() {
