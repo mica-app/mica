@@ -1448,6 +1448,8 @@ impl Delegate {
                             crate::settings::test_section(d.mtm(), &other[9..])
                         }
                         other if other.starts_with("mark:") => d.test_mark(other),
+                        "captions" => crate::playback::toggle_captions(),
+                        other if other.starts_with("cap") => crate::captions::test_step(other),
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.
                         other if other.starts_with("wheel:") => d.test_wheel(other),
                         "switches" => d.test_switches(),

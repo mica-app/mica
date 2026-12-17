@@ -2,6 +2,7 @@
 
 mod appicon;
 mod background;
+mod captions;
 mod channel;
 mod cinema;
 mod corner;

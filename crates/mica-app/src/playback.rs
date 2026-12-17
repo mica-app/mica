@@ -276,6 +276,9 @@ define_class!(
                 if let Some(b) = b {
                     let i = b.indexOfSelectedItem().max(0) as usize;
                     with(|s| {
+                        if i > s.player.as_ref().map_or(0, |p| p.captions().len()) {
+                            return;
+                        }
                         if let Some(p) = &s.player {
                             p.set_caption(i.checked_sub(1));
                             s.caption_choice = Some(i.checked_sub(1));
@@ -1531,6 +1534,9 @@ fn captions_tick() {
             c.captions.addItemWithTitle(&NSString::from_str(n));
         }
         c.captions.setEnabled(true);
+        if let Some(mtm) = MainThreadMarker::new() {
+            crate::captions::extend_menu(&c.captions, mtm);
+        }
         // The stream marks a default track that AVPlayer shows on its own; the setting decides.
         let pick = s
             .caption_choice
@@ -1540,7 +1546,7 @@ fn captions_tick() {
     show_captions();
 }
 
-fn show_captions() {
+pub(crate) fn show_captions() {
     with(|s| {
         if let (Some(p), Some(c)) = (&s.player, &s.controls)
             && c.captions.isEnabled()
@@ -2076,6 +2082,7 @@ fn auto_hide() {
             }
             crate::keyhud::fade_layer(&c.shade, if want { 1.0 } else { 0.0 }, secs);
             crate::cinema::controls_shown(&s.host, want, secs);
+            crate::captions::lift(want);
             if !want {
                 NSCursor::setHiddenUntilMouseMoves(true);
             }
@@ -2141,6 +2148,24 @@ pub(crate) fn relayout() {
             p.layer().setMasksToBounds(true);
             objc2_quartz_core::CATransaction::commit();
         }
+        let mode = if MINI.get() {
+            crate::captions::Mode::Corner
+        } else if full {
+            crate::captions::Mode::Full
+        } else {
+            crate::captions::Mode::Window
+        };
+        let vr = s.player.as_ref().map(Player::video_rect);
+        let shown = match vr {
+            Some(v) if v.size.width > 40.0 && v.size.height > 40.0 => rect(
+                pic.origin.x + v.origin.x,
+                pic.origin.y + v.origin.y,
+                v.size.width.min(pic.size.width),
+                v.size.height.min(pic.size.height),
+            ),
+            _ => pic,
+        };
+        crate::captions::layout(&s.host, shown, mode, s.shown);
         if full != s.fs {
             s.fs = full;
             s.idle = 0;
@@ -2254,6 +2279,7 @@ pub(crate) fn relayout() {
 /// (plan §7 "Releasing memory").
 pub(crate) fn stop() {
     crate::keyhud::clear();
+    crate::captions::clear();
     crate::preview::clear();
     crate::corner::clear();
     let Some(mut s) = SESSION.with_borrow_mut(Option::take) else {

@@ -386,6 +386,17 @@ choice!(SleepDefault {
     Min30,
     Min60
 });
+choice!(CaptionSizeName {
+    Small,
+    Medium,
+    Large,
+    ExtraLarge
+});
+choice!(CaptionLookName {
+    Plain,
+    Shaded,
+    Outline
+});
 choice!(StartScreen {
     Home,
     Subscriptions,
@@ -429,6 +440,11 @@ settings! {
     ResumePlayback: bool = "resume_playback", true;
     DefaultQuality: Quality = "default_quality", Quality::Auto;
     CaptionsDefault: bool = "captions_default", false;
+    CaptionSize: CaptionSizeName = "caption_size", CaptionSizeName::Medium;
+    CaptionLook: CaptionLookName = "caption_look", CaptionLookName::Shaded;
+    /// Where the person put the captions, as "x,y" fractions of the picture; empty for the
+    /// usual place (see the app's captions module).
+    CaptionPlace: String = "caption_place", String::new();
     DownloadQuality: Quality = "download_quality", Quality::P1080;
     DownloadAudioOnly: bool = "download_audio_only", false;
     /// YouTube content region: "system" or a two-letter code.

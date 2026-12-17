@@ -445,6 +445,7 @@ pub(crate) fn moved(e: &NSEvent) {
             && p.y <= f.origin.y + f.size.height;
         if over != c.shown {
             c.shown = over;
+            crate::captions::lift(over);
             crate::keyhud::set_opacity_in(&c.overlay, if over { 1.0 } else { 0.0 }, 0.14);
         }
     });

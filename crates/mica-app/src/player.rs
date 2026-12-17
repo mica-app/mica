@@ -23,7 +23,7 @@ use objc2_core_foundation::CGSize;
 use objc2_core_media::CMTime;
 use objc2_foundation::{
     NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSOperationQueue,
-    NSURL, ns_string,
+    NSRect, NSURL, ns_string,
 };
 
 /// Forward buffer (seconds): 2 at the start, +1 after each stall, never above 5 (plan §7).
@@ -273,6 +273,12 @@ impl Player {
         &self.item
     }
 
+    /// Where the picture itself lies inside the layer (the layer may be wider than the video).
+    pub fn video_rect(&self) -> NSRect {
+        // SAFETY: property read on the main thread.
+        unsafe { self.layer.videoRect() }
+    }
+
     pub fn layer(&self) -> &AVPlayerLayer {
         &self.layer
     }
@@ -453,6 +459,7 @@ impl Player {
             if i.is_none() || opt.is_some() {
                 self.item
                     .selectMediaOption_inMediaSelectionGroup(opt.as_deref(), &g);
+                crate::captions::selection(&self.item, opt.is_some());
             }
         }
     }

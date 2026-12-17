@@ -933,6 +933,13 @@ impl Controller {
             self.ivars().rows.borrow_mut().insert("themes", g);
             y += 444.0;
         }
+        if sec == Section::Playback {
+            let w = cw.min(720.0);
+            let ex = crate::captions::example(mtm, w, (w * 9.0 / 16.0 * 0.62).round());
+            ex.setFrame(rect(x0, y, w, ex.frame().size.height));
+            doc.addSubview(&ex);
+            y += ex.frame().size.height + 24.0;
+        }
         let cols = if cw >= 960.0 { 2 } else { 1 };
         let colw = (cw - COL_GAP * (cols as f64 - 1.0)) / cols as f64;
         // One pane with plenty of rows fills both columns: its rows are split in two panels.
@@ -1279,6 +1286,9 @@ impl Controller {
         let Some(value) = value else { return };
         if !write_setting(key, &value) {
             return;
+        }
+        if key.starts_with("caption_") {
+            crate::captions::settings_changed();
         }
         if key == "layout_preset" {
             // The preset changed other rows: show their new values.

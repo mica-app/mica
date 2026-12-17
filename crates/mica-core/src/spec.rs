@@ -241,6 +241,35 @@ pub const SPECS: &[SettingSpec] = &[
         Pb
     ),
     row!(
+        "caption_size",
+        Playback,
+        "Caption size",
+        "How large captions are. Drag captions on the picture to move them; double click puts them back.",
+        &["subtitles", "cc", "text size"],
+        Choice(&[
+            ("small", "Small"),
+            ("medium", "Medium"),
+            ("large", "Large"),
+            ("extra_large", "Extra large"),
+        ]),
+        Some("caption_size"),
+        Now
+    ),
+    row!(
+        "caption_look",
+        Playback,
+        "Caption look",
+        "Plain text, text on a shaded box, or text with an outline.",
+        &["subtitles", "cc", "background", "box", "outline"],
+        Choice(&[
+            ("plain", "Plain"),
+            ("shaded", "Shaded box"),
+            ("outline", "Outline")
+        ]),
+        Some("caption_look"),
+        Now
+    ),
+    row!(
         "download_quality",
         Downloads,
         "Download quality",
@@ -1683,6 +1712,7 @@ mod tests {
         "home_follows",
         "lock_in",
         "lock_auth",
+        "caption_place",
     ];
 
     #[test]
