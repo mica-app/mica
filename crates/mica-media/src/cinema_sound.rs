@@ -16,7 +16,9 @@ impl CinemaSound {
 
     /// `trim_db` is a gain in dB applied to the input first; normally <= 0, as returned by `trim_for`.
     pub fn new(_output: Output, trim_db: f32) -> Self {
-        Self { gain: 10f32.powf(trim_db / 20.0) }
+        Self {
+            gain: 10f32.powf(trim_db / 20.0),
+        }
     }
 
     /// Interleaved stereo f32, any length, in place. The result is delayed by `delay()` frames.
