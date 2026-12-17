@@ -816,6 +816,21 @@ pub const SPECS: &[SettingSpec] = &[
         Now
     ),
     row!(
+        "cinema_sound",
+        Playback,
+        "Cinema sound",
+        "Shapes the film's sound for your headphones or speakers. Works in Cinema only.",
+        &["cinema", "headphones", "speakers", "sound", "audio"],
+        Choice(&[
+            ("automatic", "Automatic"),
+            ("headphones", "Headphones"),
+            ("speakers", "Speakers"),
+            ("off", "Off")
+        ]),
+        Some("cinema_sound"),
+        Now
+    ),
+    row!(
         "hold_space_2x",
         Playback,
         "Hold Space for 2x",

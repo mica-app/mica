@@ -150,6 +150,7 @@ const PER_PROFILE: &[&str] = &[
     "background_play",
     "stable_volume",
     "fill_screen",
+    "cinema_sound",
     "hold_space_2x",
     "skip_seconds",
     "sleep_default",

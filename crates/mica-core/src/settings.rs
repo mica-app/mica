@@ -386,6 +386,12 @@ choice!(SleepDefault {
     Min30,
     Min60
 });
+choice!(CinemaSoundMode {
+    Automatic,
+    Headphones,
+    Speakers,
+    Off
+});
 choice!(CaptionSizeName {
     Small,
     Medium,
@@ -548,6 +554,7 @@ settings! {
     StableVolume: bool = "stable_volume", true;
     /// Full screen and Cinema: cut the edges a little so no black strips are left.
     FillScreen: bool = "fill_screen", true;
+    CinemaSoundSetting: CinemaSoundMode = "cinema_sound", CinemaSoundMode::Automatic;
     HoldSpace2x: bool = "hold_space_2x", true;
     SkipSeconds: u8 = "skip_seconds", 10, 5..=30;
     SleepDefaultTime: SleepDefault = "sleep_default", SleepDefault::Off;

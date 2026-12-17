@@ -190,6 +190,11 @@ impl Extractor {
         })
     }
 
+    /// Download one media segment (at most `cap` bytes).
+    pub async fn fetch_segment(&self, url: &str, cap: usize) -> Result<Vec<u8>, YtError> {
+        self.yt.get_media(url, cap).await
+    }
+
     /// Download a master playlist (for `hls::filter`).
     pub async fn fetch_master(&self, url: &str) -> Result<String, YtError> {
         self.yt.get_text(url).await

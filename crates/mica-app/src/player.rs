@@ -190,6 +190,10 @@ pub struct Player {
     gain: f32,
     /// Where playback began, to know when it has run steadily for a while.
     began: f64,
+    /// The filtered master, for the film's own sound rendition (Cinema sound).
+    master: String,
+    /// Cinema's own sound; exists only while Cinema plays it.
+    sound: std::cell::RefCell<Option<crate::soundtrack::Soundtrack>>,
     #[cfg(feature = "test-hooks")]
     probe: Retained<objc2_av_foundation::AVPlayerItemVideoOutput>,
 }
@@ -245,6 +249,7 @@ impl Player {
         } else {
             1.0
         };
+        let kept_master = master.clone();
         let loader = HlsLoader::new(master);
         let stalls = Rc::new(Cell::new(0));
         let buffer = Rc::new(Cell::new(BUFFER_START));
@@ -319,10 +324,47 @@ impl Player {
                 live: Cell::new(false),
                 gain,
                 began: start,
+                master: kept_master,
+                sound: std::cell::RefCell::new(None),
                 #[cfg(feature = "test-hooks")]
                 probe,
             }
         }
+    }
+
+    /// Cinema: play the film's sound through Mica's own player (see soundtrack.rs). Does
+    /// nothing, and leaves the ordinary sound, for a live stream or a film without an AAC
+    /// rendition. `engage` hands the sound over once ours is ready and in step.
+    pub fn sound_start(&self, mode: Option<mica_media::cinema_sound::Output>, engage: bool) {
+        if self.live.get() || self.sound.borrow().is_some() {
+            return;
+        }
+        let level = prefs().volume * self.gain;
+        let s = crate::soundtrack::Soundtrack::start(
+            &self.master,
+            &self.player,
+            &self.item,
+            level,
+            mode,
+            self.position(),
+        );
+        if let Some(s) = &s {
+            s.engage(engage);
+        }
+        *self.sound.borrow_mut() = s;
+    }
+
+    /// Hand the sound back to AVPlayer (a crossfade); `sound_stop` frees ours afterwards.
+    pub fn sound_release(&self) {
+        if let Some(s) = self.sound.borrow().as_ref() {
+            s.engage(false);
+        }
+    }
+
+    /// Back to the ordinary sound, and nothing of Cinema's stays in memory.
+    pub fn sound_stop(&self) {
+        // Dropping restores AVPlayer's volume.
+        self.sound.borrow_mut().take();
     }
 
     pub fn item(&self) -> &Retained<AVPlayerItem> {
@@ -617,8 +659,12 @@ impl Player {
     }
 
     pub fn set_volume(&self, v: f32) {
-        // SAFETY: plain call.
-        unsafe { self.player.setVolume(v.clamp(0.0, 1.0) * self.gain) };
+        let level = v.clamp(0.0, 1.0) * self.gain;
+        match self.sound.borrow().as_ref() {
+            Some(s) => s.set_volume(level),
+            // SAFETY: plain call.
+            None => unsafe { self.player.setVolume(level) },
+        }
         remember(
             |p| p.volume = v.clamp(0.0, 1.0),
             "player_volume",

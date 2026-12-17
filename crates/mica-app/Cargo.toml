@@ -36,6 +36,7 @@ objc2-core-media = "0.3"
 objc2-av-kit = "0.3"
 objc2-media-player = "0.3"
 objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
 objc2-core-video = { version = "0.3", features = ["CVPixelBuffer", "CVImageBuffer", "CVBuffer", "CVReturn"] }
 
 [dev-dependencies]

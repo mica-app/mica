@@ -904,6 +904,31 @@ impl Innertube {
         String::from_utf8(body).map_err(|_| YtError::Parse("playlist: utf8".into()))
     }
 
+    /// GET of one media segment (at most `cap` bytes) from googlevideo hosts only, also after
+    /// redirects. No cookies or identifying headers: the same client as playlists.
+    pub async fn get_media(&self, url: &str, cap: usize) -> Result<Vec<u8>, YtError> {
+        let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
+        if !self.url_allowed(&u) {
+            return Err(YtError::UntrustedUrl);
+        }
+        let resp = self
+            .media_http
+            .get(u)
+            .send()
+            .await
+            .map_err(YtError::from_reqwest)?;
+        if !(self.loopback && is_loopback(resp.url())) && !media_url_allowed(resp.url().as_str()) {
+            return Err(YtError::UntrustedUrl);
+        }
+        match resp.status().as_u16() {
+            200..=299 => {}
+            429 => return Err(YtError::RateLimited),
+            403 => return Err(YtError::StreamForbidden),
+            s => return Err(YtError::Http(s)),
+        }
+        read_capped(resp, cap).await
+    }
+
     /// GET of a JPEG, PNG or WebP (≤ 1 MB) from the image hosts only, also after redirects.
     pub async fn get_image(&self, url: &str) -> Result<Vec<u8>, YtError> {
         let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;

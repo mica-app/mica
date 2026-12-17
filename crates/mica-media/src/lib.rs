@@ -1,8 +1,12 @@
 //! mica-media — see docs/technical-plan.md §2.
 
+#[cfg(target_os = "macos")]
+pub mod aac;
+pub mod adts;
 pub mod cinema_sound;
 #[cfg(target_os = "macos")]
 pub mod mux;
+pub mod resample;
 
 #[cfg(test)]
 mod exception_tests {

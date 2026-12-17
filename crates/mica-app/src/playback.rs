@@ -1501,6 +1501,10 @@ pub(crate) fn toggle_pip() {
                 None
             }
             Some(pip) if pip.possible() => {
+                // The picture leaves the window: the ordinary sound goes with it.
+                if let Some(p) = &s.player {
+                    p.sound_stop();
+                }
                 pip.start();
                 None
             }
@@ -1658,6 +1662,11 @@ pub(crate) fn seek_to(t: f64) {
         }
     });
     refresh();
+}
+
+#[cfg(feature = "test-hooks")]
+pub(crate) fn set_quality_for_test(i: usize) {
+    set_quality(i);
 }
 
 fn set_quality(i: usize) {

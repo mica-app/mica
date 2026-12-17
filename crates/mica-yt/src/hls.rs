@@ -147,6 +147,88 @@ pub fn variants(master: &str) -> Vec<Variant> {
         .collect()
 }
 
+/// The audio rendition the best variant of a (filtered) master plays: its playlist URI and
+/// the loudness YouTube measured for it. `None` unless that variant is AAC-LC (`mp4a.40.2`)
+/// and its group has a trusted playlist.
+pub fn soundtrack_of(master: &str) -> Option<(String, Option<f32>)> {
+    let group = lines(master)
+        .filter_map(|l| l.strip_prefix("#EXT-X-STREAM-INF:"))
+        .filter_map(|l| {
+            let a = attrs(l)?;
+            let v = variant_of(&a)?;
+            (v.codecs.split(',').any(|c| c.trim() == "mp4a.40.2")).then_some(v.audio_group?)
+        })
+        .next()?;
+    lines(master)
+        .filter_map(|l| l.strip_prefix("#EXT-X-MEDIA:"))
+        .filter_map(attrs)
+        .find(|a| get(a, "TYPE") == Some("AUDIO") && get(a, "GROUP-ID") == Some(group.as_str()))
+        .and_then(|a| {
+            let uri = get(&a, "URI").filter(|u| media_url_allowed(u))?;
+            let lufs = get(&a, "YT-EXT-ABSOLUTE-LOUDNESS").and_then(|v| v.parse().ok());
+            Some((uri.to_string(), lufs))
+        })
+}
+
+/// One segment of a media playlist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaSegment {
+    pub uri: String,
+    pub secs: f64,
+}
+
+const MAX_SEGMENTS: usize = 20_000;
+
+/// A finished (VOD) media playlist of plain segments with trusted URIs. Anything else
+/// (live, encryption, byte ranges, init sections, discontinuities) is refused: the caller
+/// then keeps the ordinary sound.
+pub fn media_segments(text: &str) -> Result<Vec<MediaSegment>, YtError> {
+    let bad = |what: &str| YtError::Parse(format!("media playlist: {what}"));
+    let mut out = Vec::new();
+    let (mut first, mut ended, mut dur) = (true, false, None);
+    for l in lines(text) {
+        if !clean(l) {
+            return Err(bad("control character"));
+        }
+        if std::mem::take(&mut first) && l != "#EXTM3U" {
+            return Err(bad("not a playlist"));
+        }
+        if let Some(r) = l.strip_prefix("#EXTINF:") {
+            let d: f64 = r
+                .split(',')
+                .next()
+                .and_then(|n| n.parse().ok())
+                .filter(|d: &f64| d.is_finite() && *d > 0.0 && *d <= 30.0)
+                .ok_or_else(|| bad("duration"))?;
+            dur = Some(d);
+        } else if l == "#EXT-X-ENDLIST" {
+            ended = true;
+        } else if !l.starts_with('#') {
+            if !media_url_allowed(l) || out.len() >= MAX_SEGMENTS {
+                return Err(bad("segment address"));
+            }
+            out.push(MediaSegment {
+                uri: l.to_string(),
+                secs: dur.take().ok_or_else(|| bad("segment without duration"))?,
+            });
+        } else if [
+            "#EXT-X-KEY",
+            "#EXT-X-MAP",
+            "#EXT-X-BYTERANGE",
+            "#EXT-X-DISCONTINUITY",
+        ]
+        .iter()
+        .any(|t| l.starts_with(t))
+        {
+            return Err(bad("unsupported tag"));
+        }
+    }
+    if !ended || out.is_empty() {
+        return Err(bad("live or empty"));
+    }
+    Ok(out)
+}
+
 fn keep(v: &Variant, cap: Cap) -> bool {
     v.width.min(v.height) <= cap.max_height
         && cap
@@ -475,6 +557,39 @@ pub fn synthesize(_video: &Format, _audio: &Format) -> Result<String, YtError> {
 
 #[cfg(test)]
 mod tag_allowlist_tests {
+    #[test]
+    fn soundtrack_is_the_aac_lc_group_of_the_best_variant() {
+        let m = "#EXTM3U\n#EXT-X-MEDIA:URI=\"https://a.googlevideo.com/p/233\",TYPE=AUDIO,GROUP-ID=\"233\",NAME=\"Default\",YT-EXT-ABSOLUTE-LOUDNESS=-18.710\n#EXT-X-MEDIA:URI=\"https://a.googlevideo.com/p/234\",TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Default\",YT-EXT-ABSOLUTE-LOUDNESS=-17.5\n#EXT-X-STREAM-INF:BANDWIDTH=3,CODECS=\"avc1.4D4015,mp4a.40.5\",RESOLUTION=426x240,AUDIO=\"233\"\nhttps://a.googlevideo.com/v1\n#EXT-X-STREAM-INF:BANDWIDTH=4,CODECS=\"avc1.4D4015,mp4a.40.2\",RESOLUTION=426x240,AUDIO=\"234\"\nhttps://a.googlevideo.com/v2\n";
+        assert_eq!(
+            soundtrack_of(m),
+            Some(("https://a.googlevideo.com/p/234".into(), Some(-17.5)))
+        );
+        assert_eq!(
+            soundtrack_of(&m.replace("a.googlevideo.com/p/", "evil.example/p/")),
+            None
+        );
+    }
+
+    #[test]
+    fn media_playlist_is_strict() {
+        let ok = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:4.0333,\nhttps://a.googlevideo.com/s1\n#EXTINF:4.3,\nhttps://a.googlevideo.com/s2\n#EXT-X-ENDLIST\n";
+        let segs = media_segments(ok).unwrap();
+        assert_eq!(segs.len(), 2);
+        assert!((segs[1].secs - 4.3).abs() < 1e-9);
+        for bad in [
+            ok.replace("#EXT-X-ENDLIST\n", ""),
+            ok.replace("a.googlevideo.com/s2", "evil.example/s2"),
+            ok.replace("#EXTINF:4.3", "#EXTINF:0"),
+            ok.replace("#EXT-X-VERSION:3", "#EXT-X-KEY:METHOD=AES-128"),
+            ok.replace("#EXT-X-VERSION:3", "#EXT-X-MAP:URI=\"x\""),
+            ok.replace("#EXTM3U", "#EXTM3X"),
+            ok.replace("#EXTINF:4.0333,\n", ""),
+            "#EXTM3U\n#EXT-X-ENDLIST\n".to_string(),
+        ] {
+            assert!(media_segments(&bad).is_err(), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

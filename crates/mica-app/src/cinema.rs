@@ -357,7 +357,25 @@ fn begin(mtm: MainThreadMarker, epoch: u32, cover_view: Option<Retained<NSView>>
 }
 
 /// The sound's one place: called when the dark moment ends and the film is on screen.
-fn sound_on() {}
+/// Cinema's own sound starts quietly and takes over once it is ready and in step.
+fn sound_on() {
+    use mica_core::settings::{CinemaSoundMode as M, CinemaSoundSetting};
+    let mode = match crate::state::get::<CinemaSoundSetting>() {
+        M::Off => return,
+        M::Automatic => None,
+        M::Headphones => Some(mica_media::cinema_sound::Output::Headphones),
+        M::Speakers => Some(mica_media::cinema_sound::Output::Speakers),
+    };
+    crate::playback::with_player(|p| p.sound_start(mode, true));
+}
+
+/// Back to the ordinary sound: a crossfade, then nothing of ours is left.
+fn sound_off() {
+    crate::playback::with_player(|p| p.sound_release());
+    after(0.4, || {
+        crate::playback::with_player(|p| p.sound_stop());
+    });
+}
 
 pub(crate) fn idle_ticks() -> u32 {
     if active() { IDLE_TICKS } else { 5 }
@@ -539,6 +557,7 @@ fn exit(dark: f64, light: f64) -> bool {
     if let Some(answer) = busy {
         return answer;
     }
+    crate::playback::with_player(|p| p.sound_release());
     let (Some(mtm), Some(window)) = (MainThreadMarker::new(), root()) else {
         ST.with_borrow_mut(|s| s.leaving = false);
         return false;
@@ -564,6 +583,7 @@ fn exit(dark: f64, light: f64) -> bool {
 
 /// Full screen ended, by any way: put everything back.
 pub(crate) fn left() {
+    sound_off();
     stop_sampling();
     let (layer, shield, button) = ST.with_borrow_mut(|s| {
         let was = s.active;

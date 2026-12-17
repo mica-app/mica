@@ -1449,6 +1449,7 @@ impl Delegate {
                         }
                         other if other.starts_with("mark:") => d.test_mark(other),
                         "captions" => crate::playback::toggle_captions(),
+                        w if crate::soundtrack::is_step(w) => crate::soundtrack::test_step(w),
                         other if other.starts_with("cap") => crate::captions::test_step(other),
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.
                         other if other.starts_with("wheel:") => d.test_wheel(other),
