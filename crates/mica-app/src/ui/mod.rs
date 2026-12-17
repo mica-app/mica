@@ -274,47 +274,7 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _n: &NSNotification) {
             guard(|| {
-                self.build();
-                crate::lockin::load(self);
-                #[cfg(any(debug_assertions, feature = "test-hooks"))]
-                if let Ok(spec) = std::env::var("MICA_TEST_SET") {
-                    test_settings_later(spec);
-                }
-                #[cfg(any(debug_assertions, feature = "test-hooks"))]
-                let start = std::env::var("MICA_TEST_ROUTE").ok().and_then(|r| test_route(&r));
-                #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
-                let start = None;
-                let first = start.or_else(|| {
-                    use mica_core::settings::{OpenOn, StartScreen};
-                    let name = match state::get::<OpenOn>() {
-                        StartScreen::Subscriptions => "Subscriptions",
-                        StartScreen::WatchLater => "Watch later",
-                        _ => return None,
-                    };
-                    side_index(name).map(Route::Page)
-                });
-                self.navigate(first.unwrap_or(Route::Home));
-                #[cfg(any(debug_assertions, feature = "test-hooks"))]
-                test_tour();
-                #[cfg(feature = "test-hooks")]
-                ctxmenu::test_run();
-                if let Some(w) = self.ivars().window.get() {
-                    crate::startup::begin(self.mtm(), w);
-                }
-                // A locked app loads nothing, so the opening animation would wait for a
-                // Home that never comes: the calm page replaces it at once.
-                if crate::lockin::app_locked() {
-                    crate::launch::dismiss();
-                }
-                #[cfg(any(debug_assertions, feature = "test-hooks"))]
-                {
-                    crate::settings::test_open(self.mtm());
-                    if let Ok(spec) = std::env::var("MICA_TEST_SEARCH") {
-                        searchdrop::test_script(spec);
-                    }
-                    crate::palette::test_open(self.mtm());
-                    crate::customize::test_open(self.mtm());
-                }
+                crate::timed("build", || self.build());
             })
         }
 
@@ -1329,9 +1289,8 @@ impl Delegate {
         } else {
             NSApplicationActivationPolicy::Regular
         });
-        self.apply_theme();
-        crate::appicon::apply(mtm);
-        app.setMainMenu(Some(&crate::menus::main_menu(mtm)));
+        crate::timed("theme", || self.apply_theme());
+        crate::timed("icon", || crate::appicon::apply(mtm));
 
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
@@ -1339,7 +1298,7 @@ impl Delegate {
             | NSWindowStyleMask::Resizable
             | NSWindowStyleMask::FullSizeContentView;
         // SAFETY: a fresh window; released-when-closed is turned off just below.
-        let window = unsafe {
+        let window = crate::timed("window", || unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
                 NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1440.0, 900.0)),
@@ -1347,7 +1306,7 @@ impl Delegate {
                 NSBackingStoreType::Buffered,
                 false,
             )
-        };
+        });
         // SAFETY: the window is owned by `Ivars::window`, not released by AppKit.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(ns_string!("Mica"));
@@ -1355,24 +1314,52 @@ impl Delegate {
         window.setTitlebarAppearsTransparent(true);
         // An empty unified toolbar makes the title bar 52 pt tall, which centres the
         // traffic lights on the 56 pt top bar.
-        let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), ns_string!("main"));
-        window.setToolbar(Some(&toolbar));
-        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        crate::timed("toolbar", || {
+            let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), ns_string!("main"));
+            window.setToolbar(Some(&toolbar));
+            window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        });
         // Plan §4 / review E-4: small enough for split view on a 13-inch MacBook.
         window.setContentMinSize(NSSize::new(720.0, 480.0));
         window.setBackgroundColor(Some(&color(pal().bg)));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
+        let _ = self.ivars().window.set(window.clone());
 
-        let v = self.build_views(mtm);
-        window.setContentView(Some(&v.root));
-        crate::background::sync(&v.root);
+        // The launch runs in turns of the main loop (menu, views, the rest), so none of
+        // them blocks for a frame or more.
+        crate::on_main(move |d| {
+            crate::timed("menu", || {
+                NSApplication::sharedApplication(d.mtm())
+                    .setMainMenu(Some(&crate::menus::main_menu(d.mtm())));
+            });
+            crate::on_main(move |d| d.build_views_turn(test));
+        });
+    }
+
+    fn build_views_turn(&self, test: bool) {
+        let mtm = self.mtm();
+        let Some(window) = self.ivars().window.get().cloned() else {
+            return;
+        };
+        let v = crate::timed("views", || self.build_views(mtm));
+        crate::timed("content view", || window.setContentView(Some(&v.root)));
+        crate::timed("background", || crate::background::sync(&v.root));
         window.setInitialFirstResponder(Some(&v.grid));
         *self.ivars().v.borrow_mut() = Some(Rc::new(v));
         let _ = self.ivars().window.set(window.clone());
-        self.watch_swipes();
-        crate::hover::attach(mtm, &window);
-        self.watch_settings();
-        self.start_memory_meter();
+        crate::on_main(move |d| d.build_late(test));
+    }
+
+    fn build_late(&self, test: bool) {
+        let mtm = self.mtm();
+        let Some(window) = self.ivars().window.get().cloned() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        crate::timed("monitors", || self.watch_swipes());
+        crate::timed("hover", || crate::hover::attach(mtm, &window));
+        crate::timed("settings watch", || self.watch_settings());
+        crate::timed("meter", || self.start_memory_meter());
 
         // `MICA_TEST_REFRESH=1`: refresh the page 10 s after launch, as ⌘R does.
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -1474,7 +1461,7 @@ impl Delegate {
             {
                 window.setContentSize(NSSize::new(w, h));
             }
-            window.orderBack(None);
+            crate::timed("order back", || window.orderBack(None));
             println!("MICA_WINDOW_ID={}", window.windowNumber());
         } else {
             window.center();
@@ -1482,6 +1469,56 @@ impl Delegate {
             #[allow(deprecated)]
             app.activateIgnoringOtherApps(true);
         }
+        crate::on_main(|d| d.finish_launch());
+    }
+
+    fn finish_launch(&self) {
+        guard(|| {
+            crate::timed("lockin", || crate::lockin::load(self));
+            #[cfg(any(debug_assertions, feature = "test-hooks"))]
+            if let Ok(spec) = std::env::var("MICA_TEST_SET") {
+                test_settings_later(spec);
+            }
+            #[cfg(any(debug_assertions, feature = "test-hooks"))]
+            let start = std::env::var("MICA_TEST_ROUTE")
+                .ok()
+                .and_then(|r| test_route(&r));
+            #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+            let start = None;
+            let first = start.or_else(|| {
+                use mica_core::settings::{OpenOn, StartScreen};
+                let name = match state::get::<OpenOn>() {
+                    StartScreen::Subscriptions => "Subscriptions",
+                    StartScreen::WatchLater => "Watch later",
+                    _ => return None,
+                };
+                side_index(name).map(Route::Page)
+            });
+            crate::timed("first navigate", || {
+                self.navigate(first.unwrap_or(Route::Home))
+            });
+            #[cfg(any(debug_assertions, feature = "test-hooks"))]
+            test_tour();
+            #[cfg(feature = "test-hooks")]
+            ctxmenu::test_run();
+            if let Some(w) = self.ivars().window.get() {
+                crate::timed("startup", || crate::startup::begin(self.mtm(), w));
+            }
+            // A locked app loads nothing, so the opening animation would wait for a
+            // Home that never comes: the calm page replaces it at once.
+            if crate::lockin::app_locked() {
+                crate::launch::dismiss();
+            }
+            #[cfg(any(debug_assertions, feature = "test-hooks"))]
+            {
+                crate::settings::test_open(self.mtm());
+                if let Ok(spec) = std::env::var("MICA_TEST_SEARCH") {
+                    searchdrop::test_script(spec);
+                }
+                crate::palette::test_open(self.mtm());
+                crate::customize::test_open(self.mtm());
+            }
+        })
     }
 
     fn show_toolbar(&self, on: bool) {
@@ -2091,14 +2128,14 @@ impl Delegate {
         if matches!(route, Route::Home) && locked.is_none() {
             crate::timed("home open", || self.home_open());
         } else {
-            self.home_leave(&route_now);
+            crate::timed("home leave", || self.home_leave(&route_now));
         }
         v.head
             .setHidden(!(matches!(route, Route::Channel(_)) || self.page_head(&route)));
         v.scroll
             .setHidden(matches!(route_now, Route::Home | Route::Settings));
-        self.style_nav();
-        self.refresh_subs_new();
+        crate::timed("style nav", || self.style_nav());
+        crate::timed("subs new", || self.refresh_subs_new());
         crate::timed("relayout", || self.relayout());
         if let Some(what) = locked {
             v.scroll.setHidden(true);
@@ -2115,8 +2152,8 @@ impl Delegate {
             Route::Channel(id) => self.load_channel(id),
             Route::Watch(id) => {
                 v.scroll.setHidden(true);
-                self.open_watch_shell(&id);
-                self.load_watch(id);
+                crate::timed("watch shell", || self.open_watch_shell(&id));
+                crate::timed("load watch", || self.load_watch(id));
             }
             Route::Shorts(id) => {
                 v.scroll.setHidden(true);
@@ -2541,14 +2578,14 @@ impl Delegate {
         });
         match r {
             Ok(mut page) => {
-                crate::lockin::strip_page(&mut page);
+                crate::timed("strip", || crate::lockin::strip_page(&mut page));
                 self.show_status("", false);
                 if state::may_remember() {
                     let row = video_row(&page);
                     state::write(move |s| s.add_history(&row, 0.0));
                 }
-                self.open_watch(page);
-                self.restore_scroll();
+                crate::timed("open watch", || self.open_watch(page));
+                crate::timed("restore scroll", || self.restore_scroll());
             }
             Err(e) => {
                 self.close_watch();

@@ -152,7 +152,12 @@ pub fn timed<R>(what: &str, f: impl FnOnce() -> R) -> R {
     let t = std::time::Instant::now();
     let r = f();
     let ms = t.elapsed().as_secs_f64() * 1e3;
-    if ms > 4.0 {
+    if ms
+        > std::env::var("MICA_TIMED_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4.0)
+    {
         eprintln!("mica:   step {what} {ms:.1}ms");
     }
     r
