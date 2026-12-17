@@ -16,7 +16,7 @@ use objc2_foundation::*;
 use crate::profiles::{self, COLOURS, Profile};
 use crate::theme::{color, pal};
 use crate::ui::{Delegate, Entry, FlipView, flip, label, pill_button, rect, wrapping};
-use crate::{guard, lockin, state};
+use crate::{guard, lockin};
 
 const PAD: f64 = 24.0;
 const ROW_H: f64 = 64.0;
@@ -221,7 +221,8 @@ fn confirm_remove(mtm: MainThreadMarker, p: &Profile) -> bool {
     )));
     a.setInformativeText(&NSString::from_str(
         "Its history, searches, subscriptions, playlists, Watch later, Home rows, look, Lock in \
-         and saved pictures move to the Trash. Nothing of the other profiles changes.",
+         and saved pictures move to the Trash. They stay readable there until the Trash is emptied. \
+         Nothing of the other profiles changes.",
     ));
     a.addButtonWithTitle(&NSString::from_str("Remove profile"));
     a.addButtonWithTitle(&NSString::from_str("Cancel"));
@@ -242,7 +243,11 @@ fn say(text: &str) {
 
 /// Add a profile. From the bar's menu (`enter`) the person is taken into it at once.
 fn add(mtm: MainThreadMarker, enter: bool) {
-    if enter && !switching_allowed() {
+    if !unlocked(if enter {
+        "switching profiles"
+    } else {
+        "adding a profile"
+    }) {
         return;
     }
     let Some(name) = ask_name(mtm, "Add profile", "Add", "") else {
@@ -265,6 +270,9 @@ fn add(mtm: MainThreadMarker, enter: bool) {
 }
 
 fn rename(mtm: MainThreadMarker, id: &str) {
+    if !unlocked("renaming a profile") {
+        return;
+    }
     let Some(old) = listed().get(id).map(|p| p.name.clone()) else {
         return;
     };
@@ -283,6 +291,9 @@ fn rename(mtm: MainThreadMarker, id: &str) {
 }
 
 fn set_colour(id: &str, colour: &str) {
+    if !unlocked("changing a profile") {
+        return;
+    }
     let mut reg = profiles::registry();
     if reg.set_colour(id, colour).is_ok() && profiles::commit(&reg).is_ok() {
         crate::with_app(changed);
@@ -290,6 +301,9 @@ fn set_colour(id: &str, colour: &str) {
 }
 
 fn remove(mtm: MainThreadMarker, id: &str) {
+    if !unlocked("removing a profile") {
+        return;
+    }
     let Some(p) = listed().get(id).cloned() else {
         return;
     };
@@ -322,14 +336,22 @@ fn remove(mtm: MainThreadMarker, id: &str) {
 /// lock over the whole app shows its own page, and a partial one has to be ended the way
 /// it is always ended (Settings > Lock in).
 fn switching_allowed() -> bool {
+    unlocked("switching profiles")
+}
+
+/// Every change to profiles waits for the lock too: someone locked in must not be able to
+/// remove another person's profile, and the way out is the same.
+fn unlocked(what: &str) -> bool {
     crate::with_app_ref(|d| {
         if lockin::app_locked() {
             crate::lockpage::applied(d);
-            d.toast("Locked in: switching profiles is off until the lock ends");
+            d.toast(&format!("Locked in: {what} is off until the lock ends"));
             return false;
         }
         if lockin::active() {
-            d.toast("Locked in: end the lock in Settings > Lock in to switch profiles");
+            d.toast(&format!(
+                "Locked in: end the lock in Settings > Lock in before {what}"
+            ));
             return false;
         }
         true
@@ -337,8 +359,7 @@ fn switching_allowed() -> bool {
     .unwrap_or(false)
 }
 
-/// Leave this profile for `id`: stop what plays, end a private session, make sure what
-/// was written has reached the disk, carry the shared settings over, then start again.
+/// Leave this profile for `id`: stop what plays, make sure what was written has reached the disk, carry the shared settings over, then start again.
 pub(crate) fn switch_to(id: &str) {
     if id == profiles::active_id() || !profiles::valid_id(id) || !switching_allowed() {
         return;
@@ -352,8 +373,6 @@ pub(crate) fn switch_to(id: &str) {
     crate::playback::stop();
     crate::playback::end_held_now();
     crate::shorts::stop();
-    // A private session ends when the person leaves the profile it was in.
-    state::settings().set::<mica_core::settings::PrivateSession>(false);
     let id = id.to_owned();
     crate::runtime().spawn(async move {
         // The progress of what was playing is written by tasks that are still queued.
@@ -396,6 +415,14 @@ fn finish(d: &Delegate, id: &str) {
     match profiles::relaunch(id) {
         Ok(()) => {
             eprintln!("mica: switching profile");
+            // If the quit is cancelled or the new copy gives up, switching works again.
+            crate::runtime().spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(35)).await;
+                crate::on_main(|d| {
+                    SWITCHING.store(false, Ordering::Release);
+                    d.toast("Could not switch profiles");
+                });
+            });
             NSApplication::sharedApplication(d.mtm()).terminate(None);
         }
         Err(_) => {
@@ -447,24 +474,23 @@ pub(crate) fn build(mtm: MainThreadMarker, w: f64) -> (Retained<NSView>, f64) {
         av.setFrame(rect(PAD, y + 14.0, 36.0, 36.0));
         root.addSubview(&av);
 
-        // Buttons from the right edge.
-        let mut x = w - PAD;
-        let mut button = |title: &str, action, bw: f64| {
-            x -= bw;
-            let b = pill_button(mtm, title, Some(me), action, false);
-            b.setTag(tag);
-            b.setFrame(rect(x, y + 16.0, bw, 32.0));
-            b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title} {}", pr.name))));
-            root.addSubview(&b);
-            x -= 8.0;
-        };
+        // Fixed columns from the right edge, so every row lines up: Remove, Rename, Switch.
         let can_remove = pr.id != profiles::FIRST && pr.id != active;
-        if can_remove {
-            button("Remove", sel!(removeProfile:), 84.0);
-        }
-        button("Rename", sel!(renameProfile:), 84.0);
-        if pr.id != active {
-            button("Switch", sel!(switchTo:), 80.0);
+        let mut x = w - PAD;
+        for (title, action, bw, shown) in [
+            ("Remove", sel!(removeProfile:), 84.0, can_remove),
+            ("Rename", sel!(renameProfile:), 84.0, true),
+            ("Switch", sel!(switchTo:), 80.0, pr.id != active),
+        ] {
+            x -= bw;
+            if shown {
+                let b = pill_button(mtm, title, Some(me), action, false);
+                b.setTag(tag);
+                b.setFrame(rect(x, y + 16.0, bw, 32.0));
+                b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title} {}", pr.name))));
+                root.addSubview(&b);
+            }
+            x -= 8.0;
         }
         let name_x = PAD + 48.0;
         let (dots_x, dots_y) = if narrow {
@@ -501,9 +527,6 @@ pub(crate) fn build(mtm: MainThreadMarker, w: f64) -> (Retained<NSView>, f64) {
         } else {
             (dots_x - 14.0 - name_x).max(60.0)
         };
-        let n = label(mtm, &pr.name, 15.0, true, p.ink);
-        n.setFrame(rect(name_x, y + 14.0, text_w, 20.0));
-        root.addSubview(&n);
         let sub = if pr.id == active {
             "In use now"
         } else if pr.id == profiles::FIRST {
@@ -511,6 +534,14 @@ pub(crate) fn build(mtm: MainThreadMarker, w: f64) -> (Retained<NSView>, f64) {
         } else {
             ""
         };
+        let n = label(mtm, &pr.name, 15.0, true, p.ink);
+        let ny = if sub.is_empty() && !narrow {
+            y + 22.0
+        } else {
+            y + 14.0
+        };
+        n.setFrame(rect(name_x, ny, text_w, 20.0));
+        root.addSubview(&n);
         let s = label(mtm, sub, 12.0, false, p.mute);
         s.setFrame(rect(name_x, y + 34.0, text_w, 16.0));
         root.addSubview(&s);

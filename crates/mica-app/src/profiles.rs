@@ -176,6 +176,9 @@ pub struct Registry {
     pub profiles: Vec<Profile>,
     /// The profile entered when none is asked for.
     pub last: String,
+    /// False when this is a fallback or a list from a newer Mica: reading it is fine, but
+    /// writing it back at launch would lose what it held.
+    pub intact: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -248,10 +251,18 @@ pub fn dir_of(top: &Path, id: &str) -> Option<PathBuf> {
 /// A name as it is kept: trimmed, no control characters, at most [`MAX_NAME`] characters;
 /// `None` when nothing is left.
 pub fn clean_name(raw: &str) -> Option<String> {
-    let s: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let s: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !invisible(*c))
+        .collect();
     let s: String = s.trim().chars().take(MAX_NAME).collect();
     let s = s.trim().to_owned();
     (!s.is_empty()).then_some(s)
+}
+
+/// Zero-width and direction-changing marks: a name with one could show reversed or hidden.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// The letter in the circle.
@@ -281,6 +292,7 @@ impl Registry {
         Registry {
             profiles: vec![first_profile()],
             last: FIRST.into(),
+            intact: true,
         }
     }
 
@@ -291,7 +303,14 @@ impl Registry {
         let path = top.join(FILE);
         let text = match fs::read_to_string(&path) {
             Ok(t) => t,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Registry::only_first(),
+            // Folders without a list (the file was deleted or lost in a restore) are found again.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return if top.join("profiles").is_dir() {
+                    Registry::broken(top)
+                } else {
+                    Registry::only_first()
+                };
+            }
             Err(_) => return Registry::broken(top),
         };
         Registry::parse(&text).unwrap_or_else(|| {
@@ -305,6 +324,7 @@ impl Registry {
 
     fn broken(top: &Path) -> Registry {
         let mut r = Registry::only_first();
+        r.intact = false;
         let found = fs::read_dir(top.join("profiles"))
             .into_iter()
             .flatten()
@@ -371,7 +391,12 @@ impl Registry {
             .filter(|l| profiles.iter().any(|p| p.id == *l))
             .unwrap_or(FIRST)
             .to_owned();
-        Some(Registry { profiles, last })
+        let intact = v.get("version").and_then(Value::as_i64).unwrap_or(1) <= 1;
+        Some(Registry {
+            profiles,
+            last,
+            intact,
+        })
     }
 
     pub fn get(&self, id: &str) -> Option<&Profile> {
@@ -576,7 +601,7 @@ pub fn active() -> Option<&'static Active> {
             let id = choose(&reg, profile_flag(&args)).to_owned();
             let dir = dir_of(&top, &id)?;
             // Only a person who has made profiles has a list to keep up to date.
-            if top.join(FILE).exists() {
+            if reg.intact && top.join(FILE).exists() {
                 reg.last.clone_from(&id);
                 let t = now_ms();
                 if let Some(p) = reg.profiles.iter_mut().find(|p| p.id == id) {
@@ -750,6 +775,23 @@ mod tests {
         );
         assert_eq!(initial("sam"), "S");
         assert_eq!(initial("  -x"), "X");
+    }
+
+    #[test]
+    fn a_lost_list_finds_the_folders_and_a_newer_list_is_not_written_back() {
+        let top = tmp("lost");
+        fs::create_dir_all(top.join("profiles/p0123456789ab")).expect("folder");
+        let r = Registry::load(&top);
+        assert_eq!(r.profiles.len(), 2);
+        assert!(!r.intact);
+        let top = tmp("newer");
+        fs::write(
+            top.join(FILE),
+            r#"{"version":2,"profiles":[{"id":"main","name":"A"}]}"#,
+        )
+        .expect("write");
+        assert!(!Registry::load(&top).intact);
+        assert_eq!(clean_name("a\u{202E}b\u{200B}c").as_deref(), Some("abc"));
     }
 
     #[test]
