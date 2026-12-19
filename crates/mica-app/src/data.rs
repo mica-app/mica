@@ -73,7 +73,7 @@ pub async fn search(q: &str) -> Result<Feed, YtError> {
 
 /// `params` is one of YouTube's search filter codes ([`crate::ui::SEARCH_FILTERS`]).
 pub async fn search_with(q: &str, params: Option<&str>) -> Result<Feed, YtError> {
-    if q == "#shorts" {
+    if q.ends_with("#shorts") {
         allowed(What::Shorts)?;
     }
     let body = match params {

@@ -41,6 +41,7 @@ pub struct ImportedHistory {
     pub channel_id: Option<String>,
     pub channel_title: String,
     pub watched_at_ms: i64,
+    pub is_short: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -732,6 +733,7 @@ pub fn takeout_watch_history_json(bytes: &[u8]) -> Result<HistoryImportPlan> {
                 channel_id,
                 channel_title,
                 watched_at_ms,
+                is_short: false,
             });
             entries.len() < MAX_HISTORY_ENTRIES
         },
@@ -1008,6 +1010,7 @@ pub fn takeout_watch_history_html(bytes: &[u8]) -> Result<HistoryImportPlan> {
                 channel_id: e.channel_id,
                 channel_title: e.channel_title,
                 watched_at_ms: cursor.max(0),
+                is_short: false,
             }
         })
         .collect();
@@ -1293,12 +1296,17 @@ pub fn parse_account_import_json(json: &str) -> Result<AccountImportPlan> {
                 .and_then(|v| v.as_str())
                 .map(|t| clean_text(t, MAX_TITLE_CHARS))
                 .unwrap_or_default();
+            let is_short = obj
+                .get("is_short")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             plan.history.push(ImportedHistory {
                 video_id: video_id.to_owned(),
                 title,
                 channel_id,
                 channel_title,
                 watched_at_ms,
+                is_short,
             });
         }
     }

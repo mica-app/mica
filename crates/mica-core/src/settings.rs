@@ -531,6 +531,8 @@ settings! {
     /// Lock in (see `lock`); "" for none.
     /// Home shows rows worked out from the local watch history ("New from ...").
     HomeFollows: bool = "home_follows", true;
+    /// The "Bring your YouTube with you" card on Home was closed (per profile).
+    HomeImportDismissed: bool = "home_import_dismissed", false;
     LockIn: String = "lock_in", String::new();
     /// The lock above asks for Touch ID or the Mac password to end early (waiting a minute
     /// always works too).

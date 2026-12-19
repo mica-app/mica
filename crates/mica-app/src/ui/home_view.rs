@@ -59,11 +59,37 @@ pub(crate) struct HomeUi {
     loaded: HashSet<String>,
     /// One category request at a time.
     loading: bool,
+    /// Failed requests per category: one retry, then the row goes.
+    tries: std::collections::HashMap<String, u8>,
     /// Each category's whole answer, for Refresh.
     pools: std::collections::HashMap<String, home::Pool>,
+    /// The personal rows' answers: pool, the turn they were shown at, what they show.
+    ppools: std::collections::HashMap<String, (home::Pool, usize, Vec<VideoItem>)>,
+    /// Keys of the personal rows in the order they appear.
+    personal_order: Vec<String>,
+    /// Videos already watched, left out of personal rows and Shorts.
+    watched: HashSet<String>,
+    /// Shorts from the history's channels and subjects, by source, and the generic feed.
+    shorts_srcs: std::collections::HashMap<String, Vec<VideoItem>>,
+    shorts_order: Vec<String>,
+    shorts_generic: Vec<VideoItem>,
+    shorts_turn: usize,
     /// Refresh and remove buttons at the end of each category's heading.
     cat_tools: Vec<(String, Retained<FlipView>)>,
+    card: Option<ImportCard>,
 }
+
+/// The quiet card under the large picture while a profile has no history.
+struct ImportCard {
+    view: Retained<FlipView>,
+    title: Retained<NSTextField>,
+    line: Retained<NSTextField>,
+    buttons: [Retained<NSButton>; 2],
+    close: Retained<NSButton>,
+}
+
+const CARD_H: f64 = 64.0;
+const CARD_GAP: f64 = 12.0;
 
 /// Rows the person removed last: for Undo.
 struct Removed {
@@ -220,10 +246,20 @@ impl Delegate {
             mix_seen: HashSet::new(),
             loaded: HashSet::new(),
             loading: false,
+            tries: Default::default(),
             pools: Default::default(),
+            ppools: Default::default(),
+            personal_order: Vec::new(),
+            watched: HashSet::new(),
+            shorts_srcs: Default::default(),
+            shorts_order: Vec::new(),
+            shorts_generic: Vec::new(),
+            shorts_turn: 0,
             cat_tools: Vec::new(),
+            card: None,
         });
         v.scroll.setHidden(true);
+        self.home_import_card();
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         if let Some(i) = std::env::var("MICA_TEST_HOME_LENGTH")
             .ok()
@@ -359,7 +395,17 @@ impl Delegate {
                 at: std::time::Instant::now(),
                 input: std::mem::take(&mut ui.input),
                 feeds: std::mem::take(&mut ui.feeds),
-                loaded: std::mem::take(&mut ui.loaded),
+                // A row still waiting for its videos (its request was cut off) is asked
+                // again on the way back; it must not count as loaded.
+                loaded: std::mem::take(&mut ui.loaded)
+                    .into_iter()
+                    .filter(|n| {
+                        ui.input
+                            .topics
+                            .iter()
+                            .any(|t| t.0 == *n && !is_placeholder(&t.1))
+                    })
+                    .collect(),
             };
             KEPT.set(Some(kept));
         }
@@ -402,6 +448,111 @@ impl Delegate {
         }
     }
 
+    /// Show the import card when this profile has no history yet and it was not closed.
+    fn home_import_card(&self) {
+        if state::get::<mica_core::settings::HomeImportDismissed>() || !state::may_remember() {
+            return;
+        }
+        state::with_store(
+            |s| Ok(s.history_profile(1)?.is_empty()),
+            |d, empty| {
+                if empty == Some(true) {
+                    d.home_import_card_show();
+                }
+            },
+        );
+    }
+
+    fn home_import_card_show(&self) {
+        let mtm = self.mtm();
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            if ui.card.is_some() {
+                return;
+            }
+            let view = flip(mtm, Some(pal().soft), 14.0);
+            let title = label(mtm, "Bring your YouTube with you", 15.0, true, pal().ink);
+            let line = label(
+                mtm,
+                "Import your subscriptions and history and Home starts to fit you.",
+                13.0,
+                false,
+                pal().mute,
+            );
+            let google = pill_button(
+                mtm,
+                "Import from Google",
+                self.target(),
+                sel!(importGoogleAccount:),
+                true,
+            );
+            let file = pill_button(
+                mtm,
+                "Import a Takeout file",
+                self.target(),
+                sel!(importSubscriptions:),
+                false,
+            );
+            let close = text_button(mtm, "", self.target(), sel!(homeImportDismiss:));
+            close.setImage(
+                NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                    &NSString::from_str("xmark"),
+                    Some(&NSString::from_str("Hide this")),
+                )
+                .as_deref(),
+            );
+            close.setContentTintColor(Some(&color_a(pal().ink, 0.7)));
+            close.setToolTip(Some(&NSString::from_str("Hide this")));
+            close.setAccessibilityLabel(Some(&NSString::from_str("Hide this")));
+            for v in [&title, &line] {
+                view.addSubview(v);
+            }
+            for b in [&google, &file, &close] {
+                view.addSubview(b);
+            }
+            ui.header.addSubview(&view);
+            ui.card = Some(ImportCard {
+                view,
+                title,
+                line,
+                buttons: [google, file],
+                close,
+            });
+        }
+        self.home_layout_now();
+    }
+
+    pub(crate) fn home_import_dismissed(&self) {
+        state::settings().set::<mica_core::settings::HomeImportDismissed>(true);
+        if let Some(c) = self
+            .ivars()
+            .home
+            .borrow_mut()
+            .as_mut()
+            .and_then(|u| u.card.take())
+        {
+            c.view.removeFromSuperview();
+        }
+        self.home_layout_now();
+    }
+
+    /// One row: the words on the left, the two buttons and the close mark on the right.
+    fn layout_card(c: &ImportCard, w: f64, y: f64) {
+        let cw = w - PAD * 2.0;
+        c.view.setFrame(rect(PAD, y, cw, CARD_H));
+        let mut x = cw - 14.0 - 28.0;
+        c.close.setFrame(rect(x, (CARD_H - 28.0) / 2.0, 28.0, 28.0));
+        for b in c.buttons.iter().rev() {
+            let bw = b.attributedTitle().size().width.ceil() + 32.0;
+            x -= 8.0 + bw;
+            b.setFrame(rect(x, (CARD_H - 36.0) / 2.0, bw, 36.0));
+        }
+        let tw = (x - 16.0 - 20.0).max(60.0);
+        c.title.setFrame(rect(20.0, 11.0, tw, 20.0));
+        c.line.setFrame(rect(20.0, 33.0, tw, 18.0));
+    }
+
     fn home_size(&self) -> (f64, f64) {
         let s = self.views().root.bounds().size;
         ((s.width - CONTENT_X).max(100.0), s.height)
@@ -434,8 +585,13 @@ impl Delegate {
         ui.hero.borrow().layout(w, hh);
         ui.hero.borrow().view().setFrame(rect(0.0, 0.0, w, hh));
         ui.search.place(0.0, w);
-        ui.header.setFrame(rect(0.0, 0.0, w, hh + FIELD_H));
-        ui.rows.set_header(&ui.header, hh + FIELD_H);
+        let mut head_h = hh + FIELD_H;
+        if let Some(c) = &ui.card {
+            Self::layout_card(c, w, head_h);
+            head_h += CARD_H + CARD_GAP;
+        }
+        ui.header.setFrame(rect(0.0, 0.0, w, head_h));
+        ui.rows.set_header(&ui.header, head_h);
         Self::size_chips(ui);
     }
 
@@ -659,6 +815,7 @@ impl Delegate {
             ui.reload = true;
             ui.fresh = true;
             ui.loaded.clear();
+            ui.tries.clear();
             ui.before = ui.input.topics.clone();
             let shown = ui.input.mix.iter().take(home::ROW_N * 2);
             let shown: Vec<String> = shown.map(|v| v.id.clone()).collect();
@@ -933,7 +1090,7 @@ impl Delegate {
             .home
             .borrow()
             .as_ref()
-            .is_some_and(|u| u.input.shorts.is_empty());
+            .is_some_and(|u| u.input.shorts.len() < 4);
         if hide || !need {
             self.home_apply();
             return;
@@ -952,7 +1109,8 @@ impl Delegate {
         match r {
             Ok(items) => {
                 if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
-                    ui.input.shorts = items;
+                    ui.shorts_generic = items;
+                    Self::combine_shorts(ui);
                 }
                 self.home_apply();
             }
@@ -1225,7 +1383,14 @@ impl Delegate {
         };
         let Some(name) = name else { return };
         crate::runtime().spawn(async move {
-            let r = data::search(&name).await.map(|f| f.videos);
+            // A request that never answers must not hold the other rows back.
+            let r =
+                match tokio::time::timeout(std::time::Duration::from_secs(20), data::search(&name))
+                    .await
+                {
+                    Ok(r) => r.map(|f| f.videos),
+                    Err(_) => Err(YtError::Timeout),
+                };
             crate::on_main(move |d| d.home_category_loaded(generation, name, r));
         });
     }
@@ -1236,18 +1401,50 @@ impl Delegate {
         name: String,
         r: Result<Vec<VideoItem>, YtError>,
     ) {
-        if generation != self.ivars().generation.get() {
-            return;
-        }
-        if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
+        // Whatever the answer, this request is over: the next row may be asked for. (It used
+        // to be reset only for the current page, so a request cut off by leaving Home kept
+        // every later row waiting for good.)
+        let stale = generation != self.ivars().generation.get();
+        let retry = {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
             ui.loading = false;
+            if stale || r.is_err() {
+                // Its row still shows the skeleton: not loaded until it has an answer.
+                ui.loaded.remove(&name);
+            }
+            let failed = r.is_err() && !stale;
+            let n = if failed {
+                let n = ui.tries.entry(name.clone()).or_insert(0);
+                *n += 1;
+                *n
+            } else {
+                0
+            };
+            failed && n <= 1
+        };
+        if stale {
+            self.home_check_visible();
+            return;
         }
         match r {
             Ok(items) => self.home_source(generation, Some(name), false, Ok(items)),
             Err(e) => {
                 eprintln!("mica: Home category: {}", data::err_kind(&e));
-                // The row goes quietly; refresh tries it again.
+                if retry {
+                    // One more try in a moment; a second failure removes the row.
+                    crate::runtime().spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                        crate::on_main(move |d| {
+                            if generation == d.ivars().generation.get() {
+                                d.home_check_visible();
+                            }
+                        });
+                    });
+                    return;
+                }
                 if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
+                    ui.loaded.insert(name.clone());
                     if mica_core::categories::has(&ui.input.keep, &name) {
                         if let Some(t) = ui.input.topics.iter_mut().find(|t| t.0 == name) {
                             t.1.clear();
@@ -1278,153 +1475,363 @@ fn placeholders(name: &str) -> Vec<VideoItem> {
 
 // ---- Category rows on Home: refresh, remove with Undo, follow the settings ----
 
+/// A stored personal page is asked for again after this long.
+const PICK_FRESH_MS: i64 = 6 * 3_600_000;
+/// Shorts sources asked for at most (channels first), and Shorts kept in the shelf.
+const SHORTS_SOURCES: usize = 3;
+const SHORTS_SHELF: usize = 12;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_millis() as i64)
+}
+
+/// One personal row's source answered: the answer, tried twice, `Err` when both failed.
+async fn fetch_pick(kind: mica_core::personal::PickKind) -> Result<Vec<VideoItem>, YtError> {
+    use mica_core::personal::PickKind;
+    let mut last = YtError::Timeout;
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        let ask = async {
+            match &kind {
+                PickKind::Channel(id) => {
+                    data::home_videos(&data::HomeSource::Channel(id.clone())).await
+                }
+                PickKind::Subject(q) => data::search(q).await.map(|f| f.videos),
+            }
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(20), ask).await {
+            Ok(Ok(v)) if !v.is_empty() => return Ok(v),
+            Ok(Ok(_)) => last = YtError::Parse("empty".into()),
+            Ok(Err(e)) => last = e,
+            Err(_) => last = YtError::Timeout,
+        }
+    }
+    Err(last)
+}
+
+/// A Shorts source's answer: its Shorts, only the channel's own when it is a channel.
+async fn fetch_shorts_source(
+    src: &mica_core::personal::ShortsSource,
+) -> Result<Vec<VideoItem>, YtError> {
+    let f = data::search(&src.query).await?;
+    let own = |v: &VideoItem| {
+        src.channel
+            .as_ref()
+            .is_none_or(|c| v.channel.eq_ignore_ascii_case(c))
+    };
+    Ok(f.shorts
+        .into_iter()
+        .chain(f.videos.into_iter().filter(|v| v.short))
+        .filter(own)
+        .take(8)
+        .collect())
+}
+
+struct PickStore {
+    plan: mica_core::personal::HomePlan,
+    pages: Vec<(String, Option<mica_store::StoredPage>)>,
+    watched: HashSet<String>,
+    account: Option<mica_store::StoredPage>,
+}
+
 impl Delegate {
-    /// Rows from the local history: the channels watched most lately, and the newest
-    /// videos of each, read from the stored subscription feed. Nothing leaves the Mac.
+    /// Rows made from what this person watches: "Picked for you" from the account import,
+    /// "More from <channel>" for the channels watched most and a row for each subject their
+    /// titles share. Stored answers show at once; anything missing or older than six hours
+    /// is fetched in the background, one at a time, and its row appears when it arrives. A
+    /// row that cannot be fetched is simply not there (never a skeleton). The Shorts shelf
+    /// leans on the same history. Nothing here runs while private or with history paused.
     fn home_load_personal(&self) {
         if !state::get::<mica_core::settings::HomeFollows>() || !state::may_remember() {
             if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
                 ui.input.personal.clear();
+                ui.personal_order.clear();
+                ui.shorts_srcs.clear();
+                ui.shorts_order.clear();
+                Self::combine_shorts(ui);
             }
             return;
         }
         let generation = self.ivars().generation.get();
+        let turn = self
+            .ivars()
+            .home
+            .borrow()
+            .as_ref()
+            .map_or(0, |u| u.input.hero_pick);
         state::with_store(
-            |s| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |t| t.as_millis() as i64);
-                let hist: Vec<(String, i64)> = s
-                    .history(800)?
+            move |s| {
+                let now = now_ms();
+                let hist = s.history_profile(1500)?;
+                let watched = hist.iter().map(|h| h.video_id.clone()).collect();
+                let watches: Vec<mica_core::personal::Watch> = hist
                     .into_iter()
-                    .map(|h| (h.channel, h.watched_at))
+                    .map(|h| mica_core::personal::Watch {
+                        title: h.title,
+                        channel: h.channel,
+                        channel_id: h.channel_id,
+                        at: h.watched_at,
+                        short: h.is_short,
+                    })
                     .collect();
-                let top = mica_core::personal::top_channels_decayed(&hist, now, 3);
-                let ids = s.channel_ids_by_name(&top)?;
-                Ok((top, ids, s.feed(300)?, s.page_get("account:for_you")?))
+                let chips: Vec<String> = s
+                    .page_get("account:topics")?
+                    .map(|p| p.items.into_iter().map(|i| i.title).collect())
+                    .unwrap_or_default();
+                let plan = mica_core::personal::plan(&watches, &chips, now, turn);
+                let mut pages = Vec::new();
+                let keys = plan
+                    .rows
+                    .iter()
+                    .map(|p| &p.key)
+                    .chain(plan.shorts.iter().take(SHORTS_SOURCES).map(|p| &p.key));
+                for k in keys {
+                    pages.push((k.clone(), s.page_get(&format!("home:pick:{k}"))?));
+                }
+                Ok(PickStore {
+                    plan,
+                    pages,
+                    watched,
+                    account: s.page_get("account:for_you")?,
+                })
             },
             move |d, r| {
                 if generation != d.ivars().generation.get() {
                     return;
                 }
-                let Some((top, ids, feed, account_page)) = r else {
-                    return;
-                };
-                let of = |name: &str| -> Vec<(String, Option<String>, VideoItem)> {
-                    feed.iter()
-                        .filter(|(v, _)| {
-                            v.channel_title
-                                .as_deref()
-                                .is_some_and(|c| c.to_lowercase() == name)
-                        })
-                        .map(|(v, _)| {
-                            (
-                                v.channel_title.clone().unwrap_or_default(),
-                                v.channel_id.clone(),
-                                crate::pages::item_from_row(v),
-                            )
-                        })
-                        .collect()
-                };
-                let mut rows = Vec::new();
-                if let Some(page) = account_page {
-                    let mut items: Vec<VideoItem> = page
-                        .items
-                        .into_iter()
-                        .map(crate::pages::item_from_page)
-                        .collect();
-                    crate::playlists::drop_hidden(&mut items);
-                    items.truncate(home::ROW_N);
-                    if !items.is_empty() {
-                        rows.push((
-                            "personal:account".to_owned(),
-                            "Picked for you".to_owned(),
-                            None,
-                            items,
-                        ));
-                    }
-                }
-                if top.len() >= 2 {
-                    let mut all: Vec<(i64, VideoItem)> = Vec::new();
-                    for (v, _) in &feed {
-                        if v.channel_title
-                            .as_deref()
-                            .is_some_and(|c| top.contains(&c.to_lowercase()))
-                        {
-                            all.push((v.published_at.unwrap_or(0), crate::pages::item_from_row(v)));
-                        }
-                    }
-                    all.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
-                    let items: Vec<VideoItem> =
-                        all.into_iter().map(|(_, v)| v).take(home::ROW_N).collect();
-                    if items.len() >= 4 {
-                        rows.push((
-                            "personal:mix".to_owned(),
-                            "Channels you keep coming back to".to_owned(),
-                            None,
-                            items,
-                        ));
-                    }
-                }
-                // Top channels the subscription feed hasn't got enough of: fetch their own videos.
-                let mut fetch: Vec<(String, String, String)> = Vec::new();
-                for name in &top {
-                    let found = of(name);
-                    if found.len() < 3 {
-                        if let Some((_, id, title)) = ids.iter().find(|i| i.0 == *name) {
-                            fetch.push((name.clone(), id.clone(), title.clone()));
-                        }
-                        continue;
-                    }
-                    let (title, id) = (found[0].0.clone(), found[0].1.clone());
-                    let items = found.into_iter().map(|f| f.2).take(home::ROW_N).collect();
-                    rows.push((
-                        format!("personal:{name}"),
-                        format!("New from {title}"),
-                        id.map(|i| format!("channel:{i}")),
-                        items,
-                    ));
-                }
-                if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
-                    ui.input.personal = rows;
-                }
-                d.home_apply();
-                if fetch.is_empty() {
-                    return;
-                }
-                crate::runtime().spawn(async move {
-                    for (name, id, title) in fetch {
-                        let Ok(mut items) =
-                            data::home_videos(&data::HomeSource::Channel(id.clone())).await
-                        else {
-                            continue;
-                        };
-                        items.truncate(home::ROW_N);
-                        if items.len() < 3 {
-                            continue;
-                        }
-                        crate::on_main(move |d| {
-                            if generation != d.ivars().generation.get() {
-                                return;
-                            }
-                            let key = format!("personal:{name}");
-                            if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
-                                if ui.input.personal.iter().any(|r| r.0 == key) {
-                                    return;
-                                }
-                                ui.input.personal.push((
-                                    key,
-                                    format!("New from {title}"),
-                                    Some(format!("channel:{id}")),
-                                    items,
-                                ));
-                            }
-                            d.home_apply();
-                        });
-                    }
-                });
+                let Some(r) = r else { return };
+                d.home_personal_loaded(generation, turn, r);
             },
         );
+    }
+
+    fn home_personal_loaded(&self, generation: u64, turn: usize, r: PickStore) {
+        let now = now_ms();
+        let mut stale_rows = Vec::new();
+        let mut stale_shorts = Vec::new();
+        {
+            let mut g = self.ivars().home.borrow_mut();
+            let Some(ui) = g.as_mut() else { return };
+            ui.watched = r.watched;
+            ui.personal_order = std::iter::once("account".to_owned())
+                .chain(r.plan.rows.iter().map(|p| p.key.clone()))
+                .collect();
+            // Rows no longer picked go; rows that stay keep what they show until new answers.
+            let order = ui.personal_order.clone();
+            ui.input
+                .personal
+                .retain(|row| order.iter().any(|k| row.0 == format!("personal:{k}")));
+            if let Some(page) = r.account {
+                let mut items: Vec<VideoItem> = page
+                    .items
+                    .into_iter()
+                    .map(crate::pages::item_from_page)
+                    .collect();
+                crate::playlists::drop_hidden(&mut items);
+                items.truncate(home::ROW_N);
+                Self::set_personal_row(ui, "account", "Picked for you", None, items);
+            } else {
+                ui.input.personal.retain(|row| row.0 != "personal:account");
+            }
+            for pick in &r.plan.rows {
+                let page = r
+                    .pages
+                    .iter()
+                    .find(|p| p.0 == pick.key)
+                    .and_then(|p| p.1.as_ref());
+                if page.is_none_or(|p| now - p.stored_at > PICK_FRESH_MS) {
+                    stale_rows.push(pick.clone());
+                }
+                if let Some(page) = page {
+                    let items = page
+                        .items
+                        .iter()
+                        .cloned()
+                        .map(crate::pages::item_from_page)
+                        .collect();
+                    Self::show_pick(ui, pick, items, turn);
+                }
+            }
+            for src in r.plan.shorts.iter().take(SHORTS_SOURCES) {
+                let page = r
+                    .pages
+                    .iter()
+                    .find(|p| p.0 == src.key)
+                    .and_then(|p| p.1.as_ref());
+                if page.is_none_or(|p| now - p.stored_at > PICK_FRESH_MS) {
+                    stale_shorts.push(src.clone());
+                }
+                if let Some(page) = page {
+                    let items = page
+                        .items
+                        .iter()
+                        .cloned()
+                        .map(crate::pages::item_from_page)
+                        .collect();
+                    ui.shorts_srcs.insert(src.key.clone(), items);
+                }
+            }
+            ui.shorts_order = r
+                .plan
+                .shorts
+                .iter()
+                .take(SHORTS_SOURCES)
+                .map(|s| s.key.clone())
+                .collect();
+            ui.shorts_srcs.retain(|k, _| ui.shorts_order.contains(k));
+            ui.shorts_turn = turn;
+            Self::combine_shorts(ui);
+        }
+        self.home_apply();
+        if stale_rows.is_empty() && stale_shorts.is_empty() {
+            return;
+        }
+        crate::runtime().spawn(async move {
+            for pick in stale_rows {
+                let Ok(items) = fetch_pick(pick.kind.clone()).await else {
+                    eprintln!("mica: Home personal row not available");
+                    continue;
+                };
+                let rows: Vec<_> = items
+                    .iter()
+                    .take(40)
+                    .map(crate::pages::page_from_item)
+                    .collect();
+                let key = format!("home:pick:{}", pick.key);
+                state::write(move |s| s.page_put(&key, &rows));
+                crate::on_main(move |d| {
+                    if generation != d.ivars().generation.get() {
+                        return;
+                    }
+                    if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
+                        Self::show_pick(ui, &pick, items, turn);
+                    }
+                    d.home_apply();
+                });
+            }
+            for src in stale_shorts {
+                let Ok(items) = fetch_shorts_source(&src).await else {
+                    continue;
+                };
+                if items.is_empty() {
+                    continue;
+                }
+                let rows: Vec<_> = items.iter().map(crate::pages::page_from_item).collect();
+                let key = format!("home:pick:{}", src.key);
+                state::write(move |s| s.page_put(&key, &rows));
+                crate::on_main(move |d| {
+                    if generation != d.ivars().generation.get() {
+                        return;
+                    }
+                    if let Some(ui) = d.ivars().home.borrow_mut().as_mut()
+                        && ui.shorts_order.contains(&src.key)
+                    {
+                        ui.shorts_srcs.insert(src.key.clone(), items);
+                        Self::combine_shorts(ui);
+                    }
+                    d.home_apply();
+                });
+            }
+        });
+    }
+
+    /// Put (or replace) a personal row, keeping the rows in the order they were picked.
+    fn set_personal_row(
+        ui: &mut HomeUi,
+        key: &str,
+        title: &str,
+        target: Option<String>,
+        items: Vec<VideoItem>,
+    ) {
+        let id = format!("personal:{key}");
+        ui.input.personal.retain(|r| r.0 != id);
+        if items.is_empty() {
+            return;
+        }
+        ui.input
+            .personal
+            .push((id, title.to_owned(), target, items));
+        let order = ui.personal_order.clone();
+        ui.input.personal.sort_by_key(|r| {
+            order
+                .iter()
+                .position(|k| r.0 == format!("personal:{k}"))
+                .unwrap_or(usize::MAX)
+        });
+    }
+
+    /// An answer for a picked row: the videos not watched yet (unless that leaves too few),
+    /// eight at a time; each Refresh shows the next eight.
+    fn show_pick(
+        ui: &mut HomeUi,
+        pick: &mica_core::personal::Pick,
+        items: Vec<VideoItem>,
+        turn: usize,
+    ) {
+        let mut items: Vec<VideoItem> = items.into_iter().filter(|v| !v.short).collect();
+        crate::playlists::drop_hidden(&mut items);
+        let fresh: Vec<VideoItem> = items
+            .iter()
+            .filter(|v| !ui.watched.contains(&v.id))
+            .cloned()
+            .collect();
+        if fresh.len() >= 4 {
+            items = fresh;
+        }
+        let shown = match ui.ppools.get_mut(&pick.key) {
+            Some((pool, at, shown)) => {
+                pool.merge(items);
+                if *at != turn {
+                    *shown = pool.take(home::ROW_N);
+                    *at = turn;
+                }
+                shown.clone()
+            }
+            None => {
+                let mut pool = home::Pool::renew(None, items);
+                let shown = pool.take(home::ROW_N);
+                ui.ppools
+                    .insert(pick.key.clone(), (pool, turn, shown.clone()));
+                shown
+            }
+        };
+        let target = match &pick.kind {
+            mica_core::personal::PickKind::Channel(id) => Some(format!("channel:{id}")),
+            mica_core::personal::PickKind::Subject(s) => Some(s.clone()),
+        };
+        Self::set_personal_row(ui, &pick.key, &pick.title, target, shown);
+    }
+
+    /// The Shorts shelf: Shorts from the channels and subjects in the history first,
+    /// alternating, then the generic feed only to fill what is left.
+    fn combine_shorts(ui: &mut HomeUi) {
+        let lists: Vec<Vec<VideoItem>> = ui
+            .shorts_order
+            .iter()
+            .filter_map(|k| ui.shorts_srcs.get(k))
+            .map(|l| {
+                let mut l: Vec<VideoItem> = l
+                    .iter()
+                    .filter(|v| !ui.watched.contains(&v.id))
+                    .cloned()
+                    .collect();
+                if !l.is_empty() {
+                    let by = (ui.shorts_turn * 4) % l.len();
+                    l.rotate_left(by);
+                }
+                l
+            })
+            .collect();
+        let mut out = data::interleave(lists);
+        out.truncate(SHORTS_SHELF);
+        let have: HashSet<String> = out.iter().map(|v| v.id.clone()).collect();
+        let fill = ui.shorts_generic.iter().filter(|v| !have.contains(&v.id));
+        out.extend(fill.take(SHORTS_SHELF - out.len()).cloned());
+        ui.input.shorts = out;
     }
 }
 
