@@ -1013,6 +1013,36 @@ pub const SPECS: &[SettingSpec] = &[
         key
     ),
     row!(
+        "sync_youtube",
+        Privacy,
+        "Keep Mica up to date with YouTube",
+        "Mica only reads your account, never posts, and the sign-in stays in this Mac's Keychain.",
+        &["sync", "youtube", "account", "subscriptions", "history", "keychain"],
+        Toggle,
+        Some("sync_youtube"),
+        Now
+    ),
+    row!(
+        "sync_now",
+        Privacy,
+        "Sync now",
+        "Read what is new in your YouTube account.",
+        &["sync", "youtube", "refresh", "update"],
+        Button("Sync now"),
+        None,
+        Now
+    ),
+    row!(
+        "sync_forget",
+        Privacy,
+        "Sign out and forget",
+        "Deletes the saved sign-in from the Keychain and stops syncing at once.",
+        &["sync", "youtube", "sign out", "keychain", "forget"],
+        Button("Sign out and forget"),
+        None,
+        Now
+    ),
+    row!(
         "history_retention",
         Privacy,
         "Keep watch history",
@@ -1747,6 +1777,8 @@ mod tests {
         "picture_text",
         "home_follows",
         "home_import_dismissed",
+        "sync_last",
+        "sync_expired",
         "lock_in",
         "lock_auth",
         "caption_place",

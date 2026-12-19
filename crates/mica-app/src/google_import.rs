@@ -9,7 +9,7 @@ pub const GOOGLE_SIGN_IN_URL: &str =
     "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/";
 
 /// Standard macOS Safari user-agent so Google Sign-In allows the embedded WebView.
-const SAFARI_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+pub(crate) const SAFARI_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 /// Returns the lowercased host for a valid `https://` URL with no userinfo and no port.
 fn https_host(url: &str) -> Option<String> {
@@ -95,435 +95,20 @@ fn is_youtube_page(url: &str) -> bool {
 /// Extracts subscriptions (`FEchannels`), watch history (`FEhistory`), home feed and topics
 /// (`FEwhat_to_watch`), and watch later (`VLWL`), then posts the JSON string (or `{error}`)
 /// back to `window.webkit.messageHandlers.micaGoogleImport`.
+/// The tiny page the import script runs on: same site as YouTube, so its requests carry
+/// the sign-in, but with nothing to render.
+const EXTRACT_PAGE: &str = "https://www.youtube.com/robots.txt";
+
 /// The progress screen shown over the Google page while importing.
 const PROGRESS_HTML: &str = include_str!("../resources/import/progress.html");
 
-const EXTRACT_JS: &str = r#"(async () => {
-  const post = (obj) => {
-    try {
-      window.webkit.messageHandlers.micaGoogleImport.postMessage(JSON.stringify(obj));
-    } catch (_) {}
-  };
-  try {
-    const host = (window.location.hostname || '').toLowerCase();
-    if (host !== 'www.youtube.com' && host !== 'm.youtube.com') {
-      post({ error: 'Open YouTube home first, then click Import.' });
-      return;
-    }
-
-    const getCookie = (name) => {
-      const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '=([^;]*)'));
-      return m ? decodeURIComponent(m[1]) : null;
-    };
-
-    const sapisid = getCookie('SAPISID') || getCookie('__Secure-3PAPISID') || getCookie('__Secure-1PAPISID');
-    if (!sapisid) {
-      post({ error: 'Sign in to Google on YouTube first, then click Import.' });
-      return;
-    }
-
-    const sha1Hex = async (text) => {
-      const buf = new TextEncoder().encode(text);
-      const digest = await crypto.subtle.digest('SHA-1', buf);
-      return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
-    };
-
-    const makeAuth = async () => {
-      const ts = Math.floor(Date.now() / 1000);
-      const hash = await sha1Hex(ts + ' ' + sapisid + ' https://www.youtube.com');
-      return 'SAPISIDHASH ' + ts + '_' + hash;
-    };
-
-    let ytcfg = window.ytcfg;
-    let context = ytcfg && typeof ytcfg.get === 'function' ? ytcfg.get('INNERTUBE_CONTEXT') : null;
-    let apiKey = ytcfg && typeof ytcfg.get === 'function' ? ytcfg.get('INNERTUBE_API_KEY') : null;
-    let clientName = ytcfg && typeof ytcfg.get === 'function' ? ytcfg.get('INNERTUBE_CLIENT_NAME') : null;
-    let clientVersion = ytcfg && typeof ytcfg.get === 'function' ? ytcfg.get('INNERTUBE_CLIENT_VERSION') : null;
-
-    if (!context || !apiKey) {
-      const res = await fetch('https://www.youtube.com/', { credentials: 'include' });
-      const html = await res.text();
-      if (!apiKey) {
-        const km = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
-        if (km) apiKey = km[1];
-      }
-      if (!context) {
-        const cm = html.match(/"INNERTUBE_CONTEXT":(\{.*?\}),"INNERTUBE_/);
-        if (cm) {
-          try { context = JSON.parse(cm[1]); } catch (_) {}
-        }
-      }
-      if (!clientVersion && context && context.client && context.client.clientVersion) {
-        clientVersion = context.client.clientVersion;
-      }
-    }
-
-    if (!context || !apiKey) {
-      post({ error: 'Open YouTube home first, then click Import.' });
-      return;
-    }
-
-    context = JSON.parse(JSON.stringify(context));
-    context.client = Object.assign({}, context.client, { hl: 'en' });
-    const auth = await makeAuth();
-    const browse = async (body) => {
-      const url = 'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false&key=' + encodeURIComponent(apiKey);
-      const headers = {
-        'Content-Type': 'application/json',
-        'Authorization': auth,
-        'X-Origin': 'https://www.youtube.com',
-        'X-Goog-AuthUser': '0',
-        'X-YouTube-Client-Name': String(clientName || '1'),
-        'X-YouTube-Client-Version': String(clientVersion || (context.client && context.client.clientVersion) || '2.20250101.00.00'),
-      };
-      const res = await fetch(url, {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify(Object.assign({ context }, body)),
-      });
-      if (!res.ok) {
-        throw new Error('YouTube returned HTTP ' + res.status);
-      }
-      return res.json();
-    };
-
-    const textOf = (node) => {
-      if (!node) return '';
-      if (typeof node === 'string') return node;
-      if (typeof node.simpleText === 'string') return node.simpleText;
-      if (Array.isArray(node.runs)) return node.runs.map((r) => (r && r.text) || '').join('');
-      return '';
-    };
-
-    const parseDuration = (str) => {
-      if (!str || typeof str !== 'string') return null;
-      const parts = str.trim().split(':').map((p) => Number(p));
-      if (!parts.length || parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
-      return parts.reduce((acc, n) => acc * 60 + n, 0);
-    };
-
-    const walk = (root, visit) => {
-      const stack = [root];
-      while (stack.length) {
-        const cur = stack.pop();
-        if (!cur || typeof cur !== 'object') continue;
-        visit(cur);
-        if (Array.isArray(cur)) {
-          for (let i = cur.length - 1; i >= 0; i--) stack.push(cur[i]);
-        } else {
-          const vals = Object.values(cur);
-          for (let i = vals.length - 1; i >= 0; i--) stack.push(vals[i]);
-        }
-      }
-    };
-
-    const nextContinuation = (data) => {
-      let token = null;
-      walk(data, (o) => {
-        if (token) return;
-        const c = o.continuationItemRenderer;
-        if (c && c.continuationEndpoint && c.continuationEndpoint.continuationCommand && typeof c.continuationEndpoint.continuationCommand.token === 'string') {
-          token = c.continuationEndpoint.continuationCommand.token;
-        }
-      });
-      return token;
-    };
-
-    const bestThumb = (thumbs) => {
-      if (!thumbs || !Array.isArray(thumbs.thumbnails) || !thumbs.thumbnails.length) return '';
-      const last = thumbs.thumbnails[thumbs.thumbnails.length - 1];
-      let url = (last && last.url) || '';
-      if (url.startsWith('//')) url = 'https:' + url;
-      return url;
-    };
-
-    const channelInfoFromVideo = (v) => {
-      let channel_id = '';
-      let channel_title = '';
-      const owner = v.ownerText || v.longBylineText || v.shortBylineText;
-      if (owner) {
-        channel_title = textOf(owner);
-        const run = Array.isArray(owner.runs) ? owner.runs[0] : null;
-        const browseEp = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint;
-        if (browseEp && typeof browseEp.browseId === 'string') {
-          channel_id = browseEp.browseId;
-        }
-      }
-      return { channel_id, channel_title };
-    };
-
-    // YouTube's newer layout: a lockup whose channel link and duration sit in nested parts.
-    const videoFromLockup = (l) => {
-      if (!l || typeof l.contentId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(l.contentId)) return null;
-      if (l.contentType && l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO') return null;
-      const meta = l.metadata && l.metadata.lockupMetadataViewModel;
-      const title = meta && meta.title && meta.title.content;
-      if (!title) return null;
-      let channel_id = '';
-      let channel_title = '';
-      let duration_s = null;
-      walk(meta, (o) => {
-        if (channel_id || !o.text || !Array.isArray(o.text.commandRuns)) return;
-        for (const run of o.text.commandRuns) {
-          const be = run && run.onTap && run.onTap.innertubeCommand && run.onTap.innertubeCommand.browseEndpoint;
-          if (be && typeof be.browseId === 'string' && be.browseId.startsWith('UC')) {
-            channel_id = be.browseId;
-            channel_title = o.text.content || '';
-            return;
-          }
-        }
-      });
-      // In history the channel is often plain text, not a link: then it is the first part
-      // of the first metadata row.
-      if (!channel_title) {
-        const rows = meta && meta.metadata && meta.metadata.contentMetadataViewModel
-          && meta.metadata.contentMetadataViewModel.metadataRows;
-        const part = Array.isArray(rows) && rows[0] && Array.isArray(rows[0].metadataParts) && rows[0].metadataParts[0];
-        const text = part && part.text && part.text.content;
-        if (typeof text === 'string' && text.trim() && !/\b(views?|watching|ago)\b/i.test(text)) {
-          channel_title = text.trim();
-        }
-      }
-      walk(l.contentImage, (o) => {
-        if (duration_s === null && o.thumbnailBadgeViewModel && typeof o.thumbnailBadgeViewModel.text === 'string') {
-          duration_s = parseDuration(o.thumbnailBadgeViewModel.text);
-        }
-      });
-      let avatar_url = '';
-      walk(meta && meta.image, (o) => {
-        if (avatar_url || !o.avatarViewModel) return;
-        const src = o.avatarViewModel.image && o.avatarViewModel.image.sources;
-        if (Array.isArray(src) && src.length) avatar_url = src[src.length - 1].url || '';
-      });
-      return { id: l.contentId, title, channel_id, channel_title, duration_s, is_short: false, avatar_url };
-    };
-
-    const videoFromShort = (o) => {
-      const r = o.reelItemRenderer;
-      if (r && typeof r.videoId === 'string') {
-        const title = textOf(r.headline) || textOf(r.accessibility && r.accessibility.accessibilityData && r.accessibility.accessibilityData.label);
-        return title ? { id: r.videoId, title, channel_id: '', channel_title: '', duration_s: null, is_short: true } : null;
-      }
-      const s = o.shortsLockupViewModel;
-      const ep = s && s.onTap && s.onTap.innertubeCommand && s.onTap.innertubeCommand.reelWatchEndpoint;
-      if (ep && typeof ep.videoId === 'string') {
-        const pm = s.overlayMetadata && s.overlayMetadata.primaryText;
-        const title = (pm && pm.content) || s.accessibilityText || '';
-        return title ? { id: ep.videoId, title, channel_id: '', channel_title: '', duration_s: null, is_short: true } : null;
-      }
-      return null;
-    };
-
-    // Any video item in a browse response, old layout, new layout or Short.
-    const videoFromAny = (o) => {
-      const v = o.videoRenderer || o.playlistVideoRenderer || o.compactVideoRenderer;
-      if (v) return videoFromRenderer(v);
-      if (o.lockupViewModel) return videoFromLockup(o.lockupViewModel);
-      return videoFromShort(o);
-    };
-
-    const videoFromRenderer = (v) => {
-      if (!v || typeof v.videoId !== 'string' || !v.videoId) return null;
-      const title = textOf(v.title);
-      if (!title) return null;
-      const { channel_id, channel_title } = channelInfoFromVideo(v);
-      const durText = textOf(v.lengthText);
-      const durSec = v.lengthSeconds ? Number(v.lengthSeconds) : parseDuration(durText);
-      return {
-        id: v.videoId,
-        title,
-        channel_id,
-        channel_title,
-        duration_s: Number.isFinite(durSec) ? durSec : null,
-        is_short: false,
-        avatar_url: bestThumb(
-          v.channelThumbnailSupportedRenderers
-            && v.channelThumbnailSupportedRenderers.channelThumbnailWithLinkRenderer
-            && v.channelThumbnailSupportedRenderers.channelThumbnailWithLinkRenderer.thumbnail,
-        ),
-      };
-    };
-
-    const channels = [];
-    const seenChannels = new Set();
-    const collectChannels = (data) => {
-      walk(data, (o) => {
-        const r = o.channelRenderer || o.gridChannelRenderer || o.compactChannelRenderer;
-        if (!r || typeof r.channelId !== 'string' || !r.channelId) return;
-        if (seenChannels.has(r.channelId)) return;
-        seenChannels.add(r.channelId);
-        let handle = '';
-        const nav = r.navigationEndpoint && r.navigationEndpoint.browseEndpoint;
-        if (nav && typeof nav.canonicalBaseUrl === 'string') {
-          handle = nav.canonicalBaseUrl.replace(/^\//, '');
-        }
-        channels.push({
-          id: r.channelId,
-          title: textOf(r.title),
-          handle,
-          avatar_url: bestThumb(r.thumbnail),
-        });
-      });
-    };
-
-    const collectVideos = (data, out, seen) => {
-      walk(data, (o) => {
-        const item = videoFromAny(o);
-        if (!item || seen.has(item.id)) return;
-        seen.add(item.id);
-        out.push(item);
-      });
-    };
-
-    // History sections are headed "Today", "Yesterday", "Monday", "Dec 12" or "Dec 12, 2024".
-    const DAY = 86400000;
-    const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
-    const dayOf = (label) => {
-      const t = (label || '').trim();
-      if (!t) return null;
-      const today = startOfToday();
-      if (/^today$/i.test(t)) return today;
-      if (/^yesterday$/i.test(t)) return today - DAY;
-      const wd = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(t.toLowerCase());
-      if (wd >= 0) {
-        const back = ((new Date(today).getDay() - wd) + 7) % 7 || 7;
-        return today - back * DAY;
-      }
-      const year = new Date(today).getFullYear();
-      let ms = Date.parse(/\d{4}/.test(t) ? t : t + ', ' + year);
-      if (!Number.isFinite(ms)) return null;
-      if (ms > today + DAY) ms = Date.parse(t + ', ' + (year - 1));
-      return Number.isFinite(ms) ? ms : null;
-    };
-    const sectionTitle = (sec) => {
-      const h = sec && sec.header;
-      if (!h) return '';
-      return textOf(h.itemSectionHeaderRenderer && h.itemSectionHeaderRenderer.title)
-        || (h.sectionHeaderViewModel && h.sectionHeaderViewModel.headline && h.sectionHeaderViewModel.headline.content)
-        || '';
-    };
-
-    const fetchPages = async (browseId, maxPages, onPage) => {
-      let data = await browse({ browseId });
-      onPage(data);
-      let cont = nextContinuation(data);
-      for (let page = 1; page < maxPages && cont; page++) {
-        data = await browse({ continuation: cont });
-        if (onPage(data) === false) return;
-        cont = nextContinuation(data);
-      }
-    };
-    const progress = (text, more) => post(Object.assign({ progress: text }, more || {}));
-
-    const history = [];
-    const seenHistory = new Set();
-    const watch_later = [];
-    const seenWatchLater = new Set();
-    const home_videos = [];
-    const seenHome = new Set();
-    const home_topics = [];
-    const seenTopics = new Set();
-
-    let anyOk = false;
-    let firstError = null;
-    const run = async (fn) => {
-      try {
-        await fn();
-        anyOk = true;
-      } catch (e) {
-        if (!firstError) firstError = e;
-      }
-    };
-
-    // Everything but history is read alongside it: history pages can only come one after
-    // another (each names the next), so it sets the pace. Each part is saved as soon as it
-    // is read (`batch`), so Home works within seconds and the rest of the history keeps
-    // coming in the background.
-    const others = Promise.all([
-      run(() => fetchPages('FEchannels', 40, collectChannels)),
-      run(() => fetchPages('FEwhat_to_watch', 4, (data) => {
-        collectVideos(data, home_videos, seenHome);
-        walk(data, (o) => {
-          const chip = o.chipCloudChipRenderer;
-          if (!chip) return;
-          const label = textOf(chip.text).trim();
-          if (label && !seenTopics.has(label)) {
-            seenTopics.add(label);
-            home_topics.push(label);
-          }
-        });
-      })),
-      run(() => fetchPages('VLWL', 50, (data) => collectVideos(data, watch_later, seenWatchLater))),
-    ]).then(() => {
-      post({ batch: true, announce: true, channels, watch_later, home_videos, home_topics });
-      progress('Reading your history…', { subs: channels.length, recs: home_videos.length, wl: watch_later.length });
-    });
-    let sent = 0;
-    // History, newest first, up to Mica's import limit. Each video gets its
-    // section's day, spaced a minute apart so the order inside a day is kept.
-    let day = null;
-    let inDay = 0;
-    let lastTs = Date.now();
-    const seenAt = new Set();
-    await run(() => fetchPages('FEhistory', 2000, (data) => {
-      walk(data, (o) => {
-        if (o.itemSectionRenderer) {
-          const d = dayOf(sectionTitle(o.itemSectionRenderer));
-          if (d !== null && d !== day) { day = d; inDay = 0; }
-          return;
-        }
-        const v = videoFromAny(o);
-        if (!v) return;
-        let ts = day !== null ? day + Math.max(0, DAY - 60000 * (++inDay)) : lastTs - 60000;
-        if (ts > lastTs) ts = lastTs - 1000;
-        lastTs = ts;
-        const key = v.id + '@' + Math.floor(ts / DAY);
-        if (seenAt.has(key)) return;
-        seenAt.add(key);
-        history.push({
-          video_id: v.id,
-          title: v.title,
-          channel_id: v.channel_id,
-          channel_title: v.channel_title,
-          watched_at_ms: ts,
-          is_short: v.is_short,
-        });
-      });
-      progress('Reading your history… ' + history.length.toLocaleString('en') + ' videos', {
-        read: history.length,
-        back: new Date(lastTs).toLocaleDateString('en', { month: 'long', year: 'numeric' }),
-      });
-      if (history.length - sent >= 400) {
-        post({ batch: true, history: history.slice(sent) });
-        sent = history.length;
-      }
-      return history.length < 200000;
-    }));
-    await others;
-
-    if (!anyOk) {
-      post({ error: String((firstError && firstError.message) || 'Failed to read YouTube data.') });
-      return;
-    }
-
-    post({
-      batch: true,
-      last: true,
-      history: history.slice(sent),
-      summary: 'Your YouTube history is in Mica: ' + history.length.toLocaleString('en') + ' videos, '
-        + channels.length.toLocaleString('en') + ' channels, ' + watch_later.length.toLocaleString('en') + ' in Watch later.',
-    });
-  } catch (err) {
-    post({ error: String((err && err.message) || err || 'Import failed.') });
-  }
-})();"#;
+pub(crate) const EXTRACT_JS: &str = include_str!("../resources/import/extract.js");
 
 #[cfg(target_os = "macos")]
-pub use mac::show;
+pub use mac::{is_open, show};
 #[cfg(all(target_os = "macos", test))]
 #[allow(unused_imports)]
-pub use mac::{is_open, teardown};
+pub use mac::teardown;
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -571,6 +156,8 @@ mod mac {
         /// The progress screen over the Google page while importing.
         overlay: RefCell<Option<Retained<WKWebView>>>,
         done: Cell<bool>,
+        /// Import was pressed: the script runs once the tiny page below has loaded.
+        pending_extract: Cell<bool>,
     }
 
     define_class!(
@@ -641,6 +228,17 @@ mod mac {
 
             #[unsafe(method(webView:didFinishNavigation:))]
             fn did_finish(&self, web_view: &WKWebView, _n: Option<&WKNavigation>) {
+                if self.ivars().pending_extract.get() {
+                    let on_page = unsafe { web_view.URL() }
+                        .and_then(|u| u.absoluteString())
+                        .is_some_and(|s| s.to_string() == EXTRACT_PAGE);
+                    if on_page {
+                        self.ivars().pending_extract.set(false);
+                        let js = NSString::from_str(EXTRACT_JS);
+                        unsafe { web_view.evaluateJavaScript_completionHandler(&js, None) };
+                    }
+                    return;
+                }
                 self.sync_navigation_state(web_view);
             }
 
@@ -692,8 +290,15 @@ mod mac {
                 self.set_import_enabled(false);
                 self.set_status(STATUS_IMPORTING);
                 self.show_overlay();
-                let js = NSString::from_str(EXTRACT_JS);
-                unsafe { web.evaluateJavaScript_completionHandler(&js, None) };
+                // The progress screen covers the page, so the heavy YouTube page is not
+                // needed: a tiny page on the same site gives the script its origin and
+                // cookies, and WebKit stays small. The script runs once it has loaded.
+                self.ivars().pending_extract.set(true);
+                if let Some(url) = NSURL::URLWithString(&NSString::from_str(EXTRACT_PAGE)) {
+                    unsafe {
+                        let _ = web.loadRequest(&NSURLRequest::requestWithURL(&url));
+                    }
+                }
             }
 
             #[unsafe(method(cancelClicked:))]
@@ -800,6 +405,19 @@ mod mac {
             }
         }
 
+        /// The line on the done screen: keep this session in the Keychain, or not.
+        fn keep_synced(&self, on: bool) {
+            if !on {
+                crate::ytsync::opt_out();
+                return;
+            }
+            let Some(web) = self.ivars().webview.borrow().clone() else {
+                return;
+            };
+            let store = unsafe { web.configuration().websiteDataStore().httpCookieStore() };
+            crate::ytsync::cookies_of(&store, crate::ytsync::opt_in);
+        }
+
         fn import_failed(&self, message: &str) {
             if let Some(o) = self.ivars().overlay.borrow_mut().take() {
                 unsafe {
@@ -832,6 +450,14 @@ mod mac {
             {
                 Some("hide") => return self.hide_window(),
                 Some("close") => return schedule_teardown(),
+                Some("keep_sync") => {
+                    let on = parsed
+                        .as_ref()
+                        .and_then(|v| v.get("on"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true);
+                    return self.keep_synced(on);
+                }
                 _ => {}
             }
             if self.ivars().done.get() {
@@ -970,6 +596,7 @@ mod mac {
             hidden: Cell::new(false),
             overlay: RefCell::new(None),
             done: Cell::new(false),
+            pending_extract: Cell::new(false),
         });
         let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
 

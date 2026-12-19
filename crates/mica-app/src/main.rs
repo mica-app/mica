@@ -15,6 +15,7 @@ mod feedsync;
 mod fonts;
 mod gallery;
 mod google_import;
+mod ytsync;
 mod hires;
 mod history;
 mod home;
