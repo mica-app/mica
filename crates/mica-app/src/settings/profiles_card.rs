@@ -226,7 +226,12 @@ fn ask_name(mtm: MainThreadMarker, title: &str, ok: &str, initial: &str) -> Opti
     a.window().setInitialFirstResponder(Some(&f));
     #[cfg(feature = "test-hooks")]
     test_modal(&a, Some(&f));
-    if a.runModal() != NSAlertFirstButtonReturn {
+    #[cfg(feature = "test-hooks")]
+    eprintln!("test: name dialog opening");
+    let answer = a.runModal();
+    #[cfg(feature = "test-hooks")]
+    eprintln!("test: name dialog closed with {answer:?}");
+    if answer != NSAlertFirstButtonReturn {
         return None;
     }
     profiles::clean_name(&f.stringValue().to_string())

@@ -128,8 +128,9 @@ fn build(
 pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NSPoint) {
     // A menu shows even from a hidden test window, so tests print it.
     #[cfg(feature = "test-hooks")]
-    if std::env::var_os("MICA_TEST_WINDOW").is_some()
-        || std::env::var_os("MICA_TEST_PICK").is_some()
+    if (std::env::var_os("MICA_TEST_WINDOW").is_some()
+        || std::env::var_os("MICA_TEST_PICK").is_some())
+        && std::env::var_os("MICA_TEST_CHOOSE").is_none()
     {
         let mut out = Vec::new();
         Entry::titles(list, &mut out);
@@ -166,19 +167,49 @@ pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NS
     let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
     let mut acts = Vec::new();
     let menu = build(mtm, list, &target, &mut acts);
+    // Test builds: MICA_TEST_CHOOSE=<title> picks that item from the real, open menu.
+    #[cfg(feature = "test-hooks")]
+    if let Ok(want) = std::env::var("MICA_TEST_CHOOSE") {
+        let m = menu.clone();
+        let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
+            for i in 0..m.numberOfItems() {
+                if m.itemAtIndex(i)
+                    .is_some_and(|it| it.title().to_string() == want)
+                {
+                    eprintln!("test: choosing {want:?} from the open menu");
+                    m.performActionForItemAtIndex(i);
+                    break;
+                }
+            }
+            m.cancelTracking();
+        });
+        // SAFETY: a one-shot timer that also fires while the menu tracks.
+        let t = unsafe { NSTimer::timerWithTimeInterval_repeats_block(0.4, false, &block) };
+        unsafe {
+            objc2_foundation::NSRunLoop::currentRunLoop()
+                .addTimer_forMode(&t, objc2_foundation::NSRunLoopCommonModes)
+        };
+    }
     menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(view));
     let i = target.ivars().0.get();
     if let Some(act) = usize::try_from(i).ok().and_then(|i| acts.get(i)).cloned() {
         // Run the choice on the next turn of the run loop, once the menu has fully closed:
         // a dialog (NSAlert) opened while AppKit is still finishing the menu's screen update
         // raises an exception, which took Mica down on "New profile…".
-        let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| act());
-        // SAFETY: a one-shot timer on the main run loop; the block owns what it runs.
-        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.0, false, &block) };
+        // The main queue runs in every run-loop mode, also while AppKit still tracks the
+        // click that opened the menu (a default-mode timer could wait there).
+        PENDING.with_borrow_mut(|p| *p = Some(act));
+        crate::on_main(|_| {
+            if let Some(act) = PENDING.with_borrow_mut(Option::take) {
+                act();
+            }
+        });
     }
 }
 
 thread_local! {
+    /// The chosen menu action, run once the menu has closed.
+    static PENDING: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     static SEEN: RefCell<HashMap<String, VideoItem>> = RefCell::new(HashMap::new());
 }

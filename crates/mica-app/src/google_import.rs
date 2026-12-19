@@ -411,9 +411,26 @@ const EXTRACT_JS: &str = r#"(async () => {
       }
     };
 
-    progress('Reading your subscriptions…');
-    await run(() => fetchPages('FEchannels', 40, collectChannels));
-    // The whole history, newest first, up to Mica's import limit. Each video gets its
+    // Everything but history is read alongside it: history pages can only come one after
+    // another (each names the next), so it sets the pace.
+    const others = Promise.all([
+      run(() => fetchPages('FEchannels', 40, collectChannels)),
+      run(() => fetchPages('FEwhat_to_watch', 4, (data) => {
+        collectVideos(data, home_videos, seenHome);
+        walk(data, (o) => {
+          const chip = o.chipCloudChipRenderer;
+          if (!chip) return;
+          const label = textOf(chip.text).trim();
+          if (label && !seenTopics.has(label)) {
+            seenTopics.add(label);
+            home_topics.push(label);
+          }
+        });
+      })),
+      run(() => fetchPages('VLWL', 50, (data) => collectVideos(data, watch_later, seenWatchLater))),
+    ]);
+    // The newest 3,000 (about a year for most people: plenty to learn from; a Takeout
+    // file brings the rest). History, newest first, up to Mica's import limit. Each video gets its
     // section's day, spaced a minute apart so the order inside a day is kept.
     let day = null;
     let inDay = 0;
@@ -443,24 +460,10 @@ const EXTRACT_JS: &str = r#"(async () => {
           is_short: v.is_short,
         });
       });
-      progress('Reading your history… ' + history.length.toLocaleString('en') + ' videos');
-      return history.length < 20000;
+      progress('Reading your history… ' + history.length.toLocaleString('en') + ' of up to 3,000 videos');
+      return history.length < 3000;
     }));
-    progress('Reading what YouTube recommends for you…');
-    await run(() => fetchPages('FEwhat_to_watch', 4, (data) => {
-      collectVideos(data, home_videos, seenHome);
-      walk(data, (o) => {
-        const chip = o.chipCloudChipRenderer;
-        if (!chip) return;
-        const label = textOf(chip.text).trim();
-        if (label && !seenTopics.has(label)) {
-          seenTopics.add(label);
-          home_topics.push(label);
-        }
-      });
-    }));
-    progress('Reading Watch later…');
-    await run(() => fetchPages('VLWL', 50, (data) => collectVideos(data, watch_later, seenWatchLater)));
+    await others;
     progress('Saving…');
 
     if (!anyOk) {
