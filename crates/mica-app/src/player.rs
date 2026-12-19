@@ -555,6 +555,11 @@ impl Player {
         self.sound.borrow_mut().take();
     }
 
+    /// The filtered HLS master this player plays.
+    pub fn master_text(&self) -> &str {
+        &self.master
+    }
+
     pub fn item(&self) -> &Retained<AVPlayerItem> {
         &self.item
     }

@@ -16,6 +16,8 @@ const MAX_EVENTS: usize = 50_000;
 const MAX_TEXT: usize = 400;
 /// Longest automatic line before a new one starts.
 pub const LINE_CHARS: usize = 42;
+/// Longest line in Japanese or Chinese (each character is about twice as wide).
+pub const LINE_CHARS_CJK: usize = 22;
 /// How long an automatic line stays after its last word.
 const HOLD_MS: u32 = 3_000;
 
@@ -77,6 +79,32 @@ fn ms(v: u64) -> Option<u32> {
     u32::try_from(v).ok().filter(|v| *v < 86_400_000)
 }
 
+/// The longest a line may be, by what is in it.
+fn limit(text: &str) -> usize {
+    if text.chars().any(is_cjk) {
+        LINE_CHARS_CJK
+    } else {
+        LINE_CHARS
+    }
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ff66}'..='\u{ff9f}')
+}
+
+/// No space between two Japanese or Chinese characters (automatic captions put one between
+/// every word they cut out).
+fn join_cjk(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    c.iter()
+        .enumerate()
+        .filter(|(i, ch)| {
+            !(**ch == ' ' && *i > 0 && c.get(i + 1).is_some_and(|n| is_cjk(*n)) && is_cjk(c[i - 1]))
+        })
+        .map(|(_, ch)| *ch)
+        .collect()
+}
+
 /// Parse a json3 file. `auto` is true for YouTube's speech-recognition tracks.
 pub fn parse_json3(body: &[u8], auto: bool) -> Result<Vec<Cue>, YtError> {
     let file: File = serde_json::from_slice(body).map_err(|_| YtError::Parse("captions".into()))?;
@@ -99,7 +127,9 @@ pub fn parse_json3(body: &[u8], auto: bool) -> Result<Vec<Cue>, YtError> {
                     continue;
                 }
                 let at = start.saturating_add(s.t_offset_ms.and_then(ms).unwrap_or(0));
-                if !cur.is_empty() && cur.chars().count() + 1 + w.chars().count() > LINE_CHARS {
+                if !cur.is_empty()
+                    && cur.chars().count() + 1 + w.chars().count() > limit(&format!("{cur}{w}"))
+                {
                     lines.push((first, last, std::mem::take(&mut cur)));
                 }
                 if cur.is_empty() {
@@ -130,6 +160,9 @@ pub fn parse_json3(body: &[u8], auto: bool) -> Result<Vec<Cue>, YtError> {
         lines.sort_by_key(|l| l.0);
         // The same line can come twice when a window repeats it.
         lines.dedup_by(|b, a| a.2 == b.2 && b.0 < a.1.saturating_add(HOLD_MS));
+        for l in &mut lines {
+            l.2 = join_cjk(&l.2);
+        }
         for i in 0..lines.len() {
             let (start, last, text) = &lines[i];
             let held = last.saturating_add(HOLD_MS);
@@ -146,6 +179,73 @@ pub fn parse_json3(body: &[u8], auto: bool) -> Result<Vec<Cue>, YtError> {
         return Err(YtError::Parse("captions: no lines".into()));
     }
     Ok(cues)
+}
+
+/// One spoken word (or short run) with its times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    pub start_ms: u32,
+    pub end_ms: u32,
+    pub text: String,
+}
+
+/// Lines of at most [`LINE_CHARS`] characters from one phrase of timed words (text kept as
+/// given: words carry their own spaces). A line shows from its first word, stays until the
+/// line after next begins (two lines at most) and goes [`HOLD_MS`] after its last word.
+pub fn lines_from_words(words: &[Word]) -> Vec<Cue> {
+    let mut lines: Vec<(u32, u32, String)> = Vec::new();
+    let mut cur = String::new();
+    let (mut first, mut last) = (0, 0);
+    for w in words {
+        let piece = clean(&w.text).replace('\n', " ");
+        if piece.is_empty() {
+            continue;
+        }
+        let space = w.text.starts_with(char::is_whitespace);
+        let joined = cur.chars().count() + usize::from(space) + piece.chars().count();
+        if !cur.is_empty() && joined > limit(&format!("{cur}{piece}")) {
+            // Japanese has no spaces: break after the last comma or full stop if there is one.
+            let at = cur
+                .char_indices()
+                .filter(|(_, c)| matches!(c, '、' | '。' | '，' | '？' | '！'))
+                .map(|(i, c)| i + c.len_utf8())
+                .next_back()
+                .filter(|i| *i < cur.len() && cur[..*i].chars().count() * 3 >= cur.chars().count());
+            match at {
+                Some(i) => {
+                    let tail = cur.split_off(i);
+                    lines.push((first, last, std::mem::replace(&mut cur, tail)));
+                    first = w.start_ms;
+                }
+                None => lines.push((first, last, std::mem::take(&mut cur))),
+            }
+        }
+        if cur.is_empty() {
+            first = w.start_ms;
+        } else if space {
+            cur.push(' ');
+        }
+        cur.push_str(&piece);
+        last = w.end_ms.max(w.start_ms);
+    }
+    if !cur.is_empty() {
+        lines.push((first, last, cur));
+    }
+    for l in &mut lines {
+        l.2 = join_cjk(&l.2);
+    }
+    (0..lines.len())
+        .map(|i| {
+            let (start, last, text) = &lines[i];
+            let held = last.saturating_add(HOLD_MS);
+            let end = lines.get(i + 2).map_or(held, |n| n.0.min(held));
+            Cue {
+                start_ms: *start,
+                end_ms: end.max(start.saturating_add(500)),
+                text: text.chars().take(MAX_TEXT).collect(),
+            }
+        })
+        .collect()
 }
 
 /// What shows at `t_ms`: the lines of the cues that are on, the last two lines at most.
@@ -236,6 +336,72 @@ mod tests {
             },
         ];
         assert_eq!(text_at(&c, 200), "c\nd");
+    }
+
+    #[test]
+    fn spoken_words_become_lines_that_keep_their_spaces() {
+        let w = |a: u32, t: &str| Word {
+            start_ms: a,
+            end_ms: a + 200,
+            text: t.into(),
+        };
+        let words = [
+            w(0, "Hello"),
+            w(300, " and"),
+            w(600, " welcome."),
+            w(900, " Today"),
+            w(1200, " we"),
+            w(1500, " are"),
+            w(1800, " going"),
+            w(2100, " to"),
+            w(2400, " talk"),
+        ];
+        let c = lines_from_words(&words);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].text, "Hello and welcome. Today we are going to");
+        assert_eq!(c[1].text, "talk");
+        assert_eq!(c[0].start_ms, 0);
+        assert_eq!(c[1].start_ms, 2400);
+        assert!(c.iter().all(|c| c.text.chars().count() <= LINE_CHARS));
+        assert!(lines_from_words(&[]).is_empty());
+    }
+
+    #[test]
+    fn japanese_words_lose_the_spaces_between_them_and_english_keeps_them() {
+        assert_eq!(join_cjk("なれ たら 口 から 出 て"), "なれたら口から出て");
+        assert_eq!(join_cjk("私 は Mac を 使う"), "私は Mac を使う");
+        assert_eq!(join_cjk("two words"), "two words");
+    }
+
+    #[test]
+    fn japanese_lines_are_shorter() {
+        let w = |a: u32, t: &str| Word {
+            start_ms: a,
+            end_ms: a + 200,
+            text: t.into(),
+        };
+        let words: Vec<Word> = (0..12).map(|i| w(i * 300, "こんにちは")).collect();
+        let c = lines_from_words(&words);
+        assert!(c.len() >= 3);
+        assert!(c.iter().all(|c| c.text.chars().count() <= LINE_CHARS_CJK));
+    }
+
+    #[test]
+    fn a_japanese_line_breaks_after_a_comma_when_it_can() {
+        let w = |a: u32, t: &str| Word {
+            start_ms: a,
+            end_ms: a + 200,
+            text: t.into(),
+        };
+        let words = [
+            w(0, "今日はどうぞ"),
+            w(300, "よろしく、"),
+            w(600, "お願いいたします"),
+            w(900, "僕は大学卒業後"),
+        ];
+        let c = lines_from_words(&words);
+        assert_eq!(c[0].text, "今日はどうぞよろしく、");
+        assert!(c[1].text.starts_with("お願い"));
     }
 
     #[test]

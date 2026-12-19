@@ -235,6 +235,7 @@ fn stop_output() {
 
 /// Leaving the video: the output and the view go.
 pub(crate) fn clear() {
+    crate::macsub::clear();
     crate::captions_yt::clear();
     stop_output();
     TEXT.take();

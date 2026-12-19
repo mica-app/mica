@@ -1350,6 +1350,7 @@ impl Controller {
                 ) {
                     crate::state::write(|s| s.delete_history(None));
                     crate::picstore::clear();
+                    crate::macsub::clear_files();
                 }
             }
             "clear_searches" => {

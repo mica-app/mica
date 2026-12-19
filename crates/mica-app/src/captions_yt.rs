@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
+use std::sync::{Arc, Mutex};
 
 use mica_yt::innertube::CaptionTrack;
 use mica_yt::timedtext::{Cue, text_at};
@@ -17,6 +18,8 @@ use crate::data;
 const KEEP: usize = 4;
 /// How often the line on screen is looked up (a seek shows its line within this).
 const TICK_SECS: f64 = 0.1;
+/// How long a line of our own ("no sound to caption") stays.
+const NOTICE_MS: u32 = 4_000;
 
 thread_local! {
     static OFFERED: RefCell<Vec<(String, Vec<CaptionTrack>)>> = const { RefCell::new(Vec::new()) };
@@ -24,6 +27,9 @@ thread_local! {
     static TRACKS: RefCell<Vec<CaptionTrack>> = const { RefCell::new(Vec::new()) };
     static SELECTED: Cell<Option<usize>> = const { Cell::new(None) };
     static CUES: RefCell<Vec<Cue>> = const { RefCell::new(Vec::new()) };
+    /// Lines somebody else keeps adding to (captions made on this Mac, a notice).
+    static SHARED: RefCell<Option<Arc<Mutex<Vec<Cue>>>>> = const { RefCell::new(None) };
+    static MAC: Cell<bool> = const { Cell::new(false) };
     static TIMER: RefCell<Option<Retained<NSTimer>>> = const { RefCell::new(None) };
     /// Bumped on every pick and on leaving, so a late answer is dropped.
     static EPOCH: Cell<u32> = const { Cell::new(0) };
@@ -40,7 +46,8 @@ pub(crate) fn offer(id: &str, tracks: Vec<CaptionTrack>) {
     });
 }
 
-/// "English (Automatic)": the track's own name without YouTube's "(auto-generated)".
+/// "English, auto": short, because it is also the closed menu's title. The track's own
+/// name without YouTube's "(auto-generated)".
 fn label(t: &CaptionTrack) -> String {
     let base = t
         .name
@@ -55,7 +62,7 @@ fn label(t: &CaptionTrack) -> String {
         base
     };
     if t.auto {
-        format!("{base} (Automatic)")
+        format!("{base}, auto")
     } else {
         base
     }
@@ -140,6 +147,54 @@ fn apply_cues(epoch: u32, r: Result<Vec<Cue>, mica_yt::YtError>) {
     }
 }
 
+/// A short line of our own over the picture ("could not load"), gone after a few seconds.
+pub(crate) fn notice(text: &str) {
+    let now = (crate::playback::position().unwrap_or(0.0) * 1000.0) as u32;
+    let cue = Cue {
+        start_ms: now,
+        end_ms: now + NOTICE_MS,
+        text: text.into(),
+    };
+    SELECTED.set(None);
+    CUES.take();
+    SHARED.set(Some(Arc::new(Mutex::new(vec![cue]))));
+    MAC.set(false);
+    start_timer();
+    tick();
+}
+
+/// Draw the lines in `cues`, which the caller goes on filling. `mac`: they come from
+/// `macsub`, which wants the playhead.
+pub(crate) fn show_shared(cues: Arc<Mutex<Vec<Cue>>>, mac: bool) {
+    stop();
+    SHARED.set(Some(cues));
+    MAC.set(mac);
+    start_timer();
+    tick();
+}
+
+/// `macsub` is done with its lines.
+pub(crate) fn release_shared() {
+    if SELECTED.get().is_none() {
+        stop();
+    } else {
+        SHARED.take();
+        MAC.set(false);
+    }
+}
+
+/// The language the video's own automatic captions were made from: what is spoken in it.
+pub(crate) fn spoken_language(id: &str) -> Option<String> {
+    OFFERED.with_borrow(|o| {
+        o.iter()
+            .find(|(i, _)| i == id)?
+            .1
+            .iter()
+            .find(|t| t.auto)
+            .map(|t| t.language_code.clone())
+    })
+}
+
 fn start_timer() {
     if TIMER.with_borrow(Option::is_some) {
         return;
@@ -152,7 +207,8 @@ fn start_timer() {
 }
 
 fn tick() {
-    if SELECTED.get().is_none() {
+    let shared = SHARED.with_borrow(Clone::clone);
+    if SELECTED.get().is_none() && shared.is_none() {
         stop();
         return;
     }
@@ -160,7 +216,26 @@ fn tick() {
         return;
     };
     let t = (pos * 1000.0) as u32;
-    let text = CUES.with_borrow(|c| text_at(c, t));
+    let text = match shared {
+        Some(c) => text_at(
+            &c.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            t,
+        ),
+        None => CUES.with_borrow(|c| text_at(c, t)),
+    };
+    if MAC.get() {
+        crate::macsub::position(pos);
+    }
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("MICA_TEST_CAPLOG").is_some() {
+        thread_local!(static LAST: RefCell<String> = const { RefCell::new(String::new()) });
+        LAST.with_borrow_mut(|l| {
+            if *l != text {
+                eprintln!("captions at {pos:.1}s: {}", text.replace('\n', " | "));
+                l.clone_from(&text);
+            }
+        });
+    }
     crate::captions::set_text(text);
 }
 
@@ -169,6 +244,8 @@ fn stop() {
     EPOCH.set(EPOCH.get().wrapping_add(1));
     SELECTED.set(None);
     CUES.take();
+    SHARED.take();
+    MAC.set(false);
     if let Some(t) = TIMER.take() {
         t.invalidate();
     }
@@ -198,9 +275,9 @@ mod tests {
     fn automatic_tracks_are_marked_and_named_plainly() {
         assert_eq!(
             label(&t("en", "English (auto-generated)", true)),
-            "English (Automatic)"
+            "English, auto"
         );
-        assert_eq!(label(&t("ko", "Korean - ", true)), "Korean (Automatic)");
+        assert_eq!(label(&t("ko", "Korean - ", true)), "Korean, auto");
         assert_eq!(label(&t("de-DE", "German", false)), "German");
         assert_eq!(label(&t("hi", "", false)), "hi");
     }
