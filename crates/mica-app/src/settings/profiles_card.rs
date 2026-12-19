@@ -124,12 +124,9 @@ fn nth(i: isize) -> Option<Profile> {
         .and_then(|i| listed().profiles.get(i).cloned())
 }
 
-/// The profile in use, when there is more than one (the bar shows its button then).
+/// The profile in use. The bar always shows its button, so "New profile…" can be found.
 pub(crate) fn bar_profile() -> Option<Profile> {
-    let r = listed();
-    (r.profiles.len() > 1)
-        .then(|| r.get(profiles::active_id()).cloned())
-        .flatten()
+    listed().get(profiles::active_id()).cloned()
 }
 
 fn accent(colour: &str) -> (u32, u32) {
@@ -166,7 +163,7 @@ fn menu(mtm: MainThreadMarker, button: &NSButton) {
         })
         .collect();
     list.push(Entry::Sep);
-    list.push(Entry::item("Add profile…".into(), false, move || {
+    list.push(Entry::item("New profile…".into(), false, move || {
         add(mtm, true)
     }));
     list.push(Entry::item("Manage profiles…".into(), false, move || {
