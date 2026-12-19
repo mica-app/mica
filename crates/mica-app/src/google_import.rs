@@ -160,6 +160,8 @@ const EXTRACT_JS: &str = r#"(async () => {
       return;
     }
 
+    context = JSON.parse(JSON.stringify(context));
+    context.client = Object.assign({}, context.client, { hl: 'en' });
     const auth = await makeAuth();
     const browse = async (body) => {
       const url = 'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false&key=' + encodeURIComponent(apiKey);
@@ -248,6 +250,59 @@ const EXTRACT_JS: &str = r#"(async () => {
       return { channel_id, channel_title };
     };
 
+    // YouTube's newer layout: a lockup whose channel link and duration sit in nested parts.
+    const videoFromLockup = (l) => {
+      if (!l || typeof l.contentId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(l.contentId)) return null;
+      if (l.contentType && l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO') return null;
+      const meta = l.metadata && l.metadata.lockupMetadataViewModel;
+      const title = meta && meta.title && meta.title.content;
+      if (!title) return null;
+      let channel_id = '';
+      let channel_title = '';
+      let duration_s = null;
+      walk(meta, (o) => {
+        if (channel_id || !o.text || !Array.isArray(o.text.commandRuns)) return;
+        for (const run of o.text.commandRuns) {
+          const be = run && run.onTap && run.onTap.innertubeCommand && run.onTap.innertubeCommand.browseEndpoint;
+          if (be && typeof be.browseId === 'string' && be.browseId.startsWith('UC')) {
+            channel_id = be.browseId;
+            channel_title = o.text.content || '';
+            return;
+          }
+        }
+      });
+      walk(l.contentImage, (o) => {
+        if (duration_s === null && o.thumbnailBadgeViewModel && typeof o.thumbnailBadgeViewModel.text === 'string') {
+          duration_s = parseDuration(o.thumbnailBadgeViewModel.text);
+        }
+      });
+      return { id: l.contentId, title, channel_id, channel_title, duration_s, is_short: false };
+    };
+
+    const videoFromShort = (o) => {
+      const r = o.reelItemRenderer;
+      if (r && typeof r.videoId === 'string') {
+        const title = textOf(r.headline) || textOf(r.accessibility && r.accessibility.accessibilityData && r.accessibility.accessibilityData.label);
+        return title ? { id: r.videoId, title, channel_id: '', channel_title: '', duration_s: null, is_short: true } : null;
+      }
+      const s = o.shortsLockupViewModel;
+      const ep = s && s.onTap && s.onTap.innertubeCommand && s.onTap.innertubeCommand.reelWatchEndpoint;
+      if (ep && typeof ep.videoId === 'string') {
+        const pm = s.overlayMetadata && s.overlayMetadata.primaryText;
+        const title = (pm && pm.content) || s.accessibilityText || '';
+        return title ? { id: ep.videoId, title, channel_id: '', channel_title: '', duration_s: null, is_short: true } : null;
+      }
+      return null;
+    };
+
+    // Any video item in a browse response, old layout, new layout or Short.
+    const videoFromAny = (o) => {
+      const v = o.videoRenderer || o.playlistVideoRenderer || o.compactVideoRenderer;
+      if (v) return videoFromRenderer(v);
+      if (o.lockupViewModel) return videoFromLockup(o.lockupViewModel);
+      return videoFromShort(o);
+    };
+
     const videoFromRenderer = (v) => {
       if (!v || typeof v.videoId !== 'string' || !v.videoId) return null;
       const title = textOf(v.title);
@@ -261,6 +316,7 @@ const EXTRACT_JS: &str = r#"(async () => {
         channel_id,
         channel_title,
         duration_s: Number.isFinite(durSec) ? durSec : null,
+        is_short: false,
       };
     };
 
@@ -288,12 +344,39 @@ const EXTRACT_JS: &str = r#"(async () => {
 
     const collectVideos = (data, out, seen) => {
       walk(data, (o) => {
-        const v = o.videoRenderer || o.playlistVideoRenderer || (o.richItemRenderer && o.richItemRenderer.content && o.richItemRenderer.content.videoRenderer);
-        const item = videoFromRenderer(v);
+        const item = videoFromAny(o);
         if (!item || seen.has(item.id)) return;
         seen.add(item.id);
         out.push(item);
       });
+    };
+
+    // History sections are headed "Today", "Yesterday", "Monday", "Dec 12" or "Dec 12, 2024".
+    const DAY = 86400000;
+    const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
+    const dayOf = (label) => {
+      const t = (label || '').trim();
+      if (!t) return null;
+      const today = startOfToday();
+      if (/^today$/i.test(t)) return today;
+      if (/^yesterday$/i.test(t)) return today - DAY;
+      const wd = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(t.toLowerCase());
+      if (wd >= 0) {
+        const back = ((new Date(today).getDay() - wd) + 7) % 7 || 7;
+        return today - back * DAY;
+      }
+      const year = new Date(today).getFullYear();
+      let ms = Date.parse(/\d{4}/.test(t) ? t : t + ', ' + year);
+      if (!Number.isFinite(ms)) return null;
+      if (ms > today + DAY) ms = Date.parse(t + ', ' + (year - 1));
+      return Number.isFinite(ms) ? ms : null;
+    };
+    const sectionTitle = (sec) => {
+      const h = sec && sec.header;
+      if (!h) return '';
+      return textOf(h.itemSectionHeaderRenderer && h.itemSectionHeaderRenderer.title)
+        || (h.sectionHeaderViewModel && h.sectionHeaderViewModel.headline && h.sectionHeaderViewModel.headline.content)
+        || '';
     };
 
     const fetchPages = async (browseId, maxPages, onPage) => {
@@ -302,10 +385,11 @@ const EXTRACT_JS: &str = r#"(async () => {
       let cont = nextContinuation(data);
       for (let page = 1; page < maxPages && cont; page++) {
         data = await browse({ continuation: cont });
-        onPage(data);
+        if (onPage(data) === false) return;
         cont = nextContinuation(data);
       }
     };
+    const progress = (text) => post({ progress: text });
 
     const history = [];
     const seenHistory = new Set();
@@ -327,22 +411,43 @@ const EXTRACT_JS: &str = r#"(async () => {
       }
     };
 
-    await run(() => fetchPages('FEchannels', 8, collectChannels));
-    await run(() => fetchPages('FEhistory', 5, (data) => {
-      const tmp = [];
-      collectVideos(data, tmp, seenHistory);
-      for (const v of tmp) {
+    progress('Reading your subscriptions…');
+    await run(() => fetchPages('FEchannels', 40, collectChannels));
+    // The whole history, newest first, up to Mica's import limit. Each video gets its
+    // section's day, spaced a minute apart so the order inside a day is kept.
+    let day = null;
+    let inDay = 0;
+    let lastTs = Date.now();
+    const seenAt = new Set();
+    await run(() => fetchPages('FEhistory', 2000, (data) => {
+      walk(data, (o) => {
+        if (o.itemSectionRenderer) {
+          const d = dayOf(sectionTitle(o.itemSectionRenderer));
+          if (d !== null && d !== day) { day = d; inDay = 0; }
+          return;
+        }
+        const v = videoFromAny(o);
+        if (!v) return;
+        let ts = day !== null ? day + Math.max(0, DAY - 60000 * (++inDay)) : lastTs - 60000;
+        if (ts > lastTs) ts = lastTs - 1000;
+        lastTs = ts;
+        const key = v.id + '@' + Math.floor(ts / DAY);
+        if (seenAt.has(key)) return;
+        seenAt.add(key);
         history.push({
           video_id: v.id,
           title: v.title,
           channel_id: v.channel_id,
           channel_title: v.channel_title,
-          watched_at_ms: null,
+          watched_at_ms: ts,
+          is_short: v.is_short,
         });
-      }
+      });
+      progress('Reading your history… ' + history.length.toLocaleString('en') + ' videos');
+      return history.length < 20000;
     }));
-    await run(async () => {
-      const data = await browse({ browseId: 'FEwhat_to_watch' });
+    progress('Reading what YouTube recommends for you…');
+    await run(() => fetchPages('FEwhat_to_watch', 4, (data) => {
       collectVideos(data, home_videos, seenHome);
       walk(data, (o) => {
         const chip = o.chipCloudChipRenderer;
@@ -353,8 +458,10 @@ const EXTRACT_JS: &str = r#"(async () => {
           home_topics.push(label);
         }
       });
-    });
-    await run(() => fetchPages('VLWL', 2, (data) => collectVideos(data, watch_later, seenWatchLater)));
+    }));
+    progress('Reading Watch later…');
+    await run(() => fetchPages('VLWL', 50, (data) => collectVideos(data, watch_later, seenWatchLater)));
+    progress('Saving…');
 
     if (!anyOk) {
       post({ error: String((firstError && firstError.message) || 'Failed to read YouTube data.') });
@@ -602,11 +709,15 @@ mod mac {
             if self.ivars().done.get() {
                 return;
             }
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&json)
-                && let Some(err) = value.get("error").and_then(|e| e.as_str())
-            {
-                self.import_failed(err);
-                return;
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) {
+                if let Some(err) = value.get("error").and_then(|e| e.as_str()) {
+                    self.import_failed(err);
+                    return;
+                }
+                if let Some(text) = value.get("progress").and_then(|e| e.as_str()) {
+                    self.set_status(text);
+                    return;
+                }
             }
             self.ivars().done.set(true);
             let on_imported = self.ivars().on_imported.clone();
