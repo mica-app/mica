@@ -6,6 +6,7 @@
 
 use crate::error::YtError;
 use crate::innertube::{Format, media_url_allowed};
+use crate::sidx::SidxBox;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy)]
@@ -541,6 +542,114 @@ fn strip_attr(line: &str, key: &str) -> String {
     format!("{head}:{}", kept.join(","))
 }
 
+/// Synthesized HLS master and separate video/audio VOD media playlists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SynthesizedHls {
+    pub master: String,
+    pub video_playlist: String,
+    pub audio_playlist: String,
+}
+
+fn media_playlist_from_sidx(format: &Format, sidx: &SidxBox) -> Result<String, YtError> {
+    let url = format.url.as_deref().ok_or(YtError::NoPlayableFormat)?;
+    if !media_url_allowed(url) {
+        return Err(YtError::UntrustedUrl);
+    }
+    let init = format
+        .init_range
+        .as_ref()
+        .ok_or(YtError::NoPlayableFormat)?;
+    let index = format
+        .index_range
+        .as_ref()
+        .ok_or(YtError::NoPlayableFormat)?;
+    let init_len = init
+        .end
+        .checked_sub(init.start)
+        .and_then(|d| d.checked_add(1))
+        .ok_or(YtError::NoPlayableFormat)?;
+    let segments = sidx.segments(index.end);
+    if segments.is_empty() {
+        return Err(YtError::NoPlayableFormat);
+    }
+
+    let target_duration = segments
+        .iter()
+        .map(|s| s.duration_s)
+        .fold(0.0_f64, f64::max)
+        .ceil()
+        .max(1.0) as u64;
+
+    let mut out = String::new();
+    out.push_str("#EXTM3U\n");
+    out.push_str("#EXT-X-VERSION:7\n");
+    out.push_str(&format!("#EXT-X-TARGETDURATION:{target_duration}\n"));
+    out.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
+    out.push_str(&format!(
+        "#EXT-X-MAP:URI=\"{url}\",BYTERANGE=\"{init_len}@{}\"\n",
+        init.start
+    ));
+    for seg in &segments {
+        out.push_str(&format!(
+            "#EXTINF:{:.3},\n#EXT-X-BYTERANGE:{}@{}\n{url}\n",
+            seg.duration_s, seg.length, seg.offset
+        ));
+    }
+    out.push_str("#EXT-X-ENDLIST\n");
+    Ok(out)
+}
+
+/// Synthesize a local HLS master and VOD media playlists from DASH-style adaptive formats
+/// and their parsed `sidx` boxes.
+pub fn synthesize_from_sidx(
+    video: &Format,
+    video_sidx: &SidxBox,
+    audio: &Format,
+    audio_sidx: &SidxBox,
+    video_media_uri: &str,
+    audio_media_uri: &str,
+) -> Result<SynthesizedHls, YtError> {
+    let video_playlist = media_playlist_from_sidx(video, video_sidx)?;
+    let audio_playlist = media_playlist_from_sidx(audio, audio_sidx)?;
+
+    let mut stream_attrs = vec![format!(
+        "BANDWIDTH={}",
+        video.bitrate.saturating_add(audio.bitrate)
+    )];
+    if let (Some(w), Some(h)) = (video.width, video.height) {
+        stream_attrs.push(format!("RESOLUTION={w}x{h}"));
+    }
+    if let Some(fps) = video.fps {
+        stream_attrs.push(format!("FRAME-RATE={fps}"));
+    }
+    let codecs: Vec<&str> = [video.codecs(), audio.codecs()]
+        .into_iter()
+        .filter(|c| !c.is_empty())
+        .collect();
+    if !codecs.is_empty() {
+        stream_attrs.push(format!("CODECS=\"{}\"", codecs.join(",")));
+    }
+    stream_attrs.push("AUDIO=\"aud\"".into());
+
+    let mut master = String::new();
+    master.push_str("#EXTM3U\n");
+    master.push_str("#EXT-X-VERSION:7\n");
+    master.push_str("#EXT-X-INDEPENDENT-SEGMENTS\n");
+    master.push_str(&format!(
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Default\",DEFAULT=YES,AUTOSELECT=YES,URI=\"{audio_media_uri}\"\n"
+    ));
+    master.push_str(&format!(
+        "#EXT-X-STREAM-INF:{}\n{video_media_uri}\n",
+        stream_attrs.join(",")
+    ));
+
+    Ok(SynthesizedHls {
+        master,
+        video_playlist,
+        audio_playlist,
+    })
+}
+
 /// Synthesize a local HLS master and media playlists from DASH-style adaptive formats
 /// (`EXT-X-MAP` for `initRange`, one `EXT-X-BYTERANGE` per `sidx` reference).
 ///
@@ -600,5 +709,146 @@ mod tag_allowlist_tests {
         assert!(!f.text.contains("EXT-X-DEFINE"));
         assert!(f.text.contains("#EXT-X-INDEPENDENT-SEGMENTS"));
         assert!(f.text.contains("googlevideo.com/v.m3u8"));
+    }
+
+    fn sample_video_audio() -> (Format, SidxBox, Format, SidxBox) {
+        use crate::innertube::Range;
+        use crate::sidx::SidxRef;
+        let video = Format {
+            itag: 137,
+            mime_type: "video/mp4; codecs=\"avc1.640028\"".into(),
+            bitrate: 2_500_000,
+            width: Some(1920),
+            height: Some(1080),
+            fps: Some(30),
+            url: Some("https://rr1---sn-test.googlevideo.com/videoplayback?v=1".into()),
+            init_range: Some(Range { start: 0, end: 739 }),
+            index_range: Some(Range {
+                start: 740,
+                end: 1000,
+            }),
+            ..Default::default()
+        };
+        let video_sidx = SidxBox {
+            timescale: 1000,
+            first_offset: 0,
+            references: vec![
+                SidxRef {
+                    referenced_size: 5000,
+                    subsegment_duration: 4200,
+                },
+                SidxRef {
+                    referenced_size: 6000,
+                    subsegment_duration: 3100,
+                },
+            ],
+        };
+        let audio = Format {
+            itag: 140,
+            mime_type: "audio/mp4; codecs=\"mp4a.40.2\"".into(),
+            bitrate: 128_000,
+            url: Some("https://rr1---sn-test.googlevideo.com/videoplayback?a=1".into()),
+            init_range: Some(Range { start: 0, end: 639 }),
+            index_range: Some(Range {
+                start: 640,
+                end: 800,
+            }),
+            ..Default::default()
+        };
+        let audio_sidx = SidxBox {
+            timescale: 1000,
+            first_offset: 10,
+            references: vec![SidxRef {
+                referenced_size: 2000,
+                subsegment_duration: 5000,
+            }],
+        };
+        (video, video_sidx, audio, audio_sidx)
+    }
+
+    #[test]
+    fn synthesize_from_sidx_builds_master_and_vod_playlists() {
+        let (video, video_sidx, audio, audio_sidx) = sample_video_audio();
+        let hls = synthesize_from_sidx(
+            &video,
+            &video_sidx,
+            &audio,
+            &audio_sidx,
+            "mica-hls://video.m3u8",
+            "mica-hls://audio.m3u8",
+        )
+        .unwrap();
+
+        assert!(hls.master.starts_with("#EXTM3U\n"));
+        assert!(hls.master.contains(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Default\",DEFAULT=YES,AUTOSELECT=YES,URI=\"mica-hls://audio.m3u8\""
+        ));
+        assert!(hls.master.contains(
+            "#EXT-X-STREAM-INF:BANDWIDTH=2628000,RESOLUTION=1920x1080,FRAME-RATE=30,CODECS=\"avc1.640028,mp4a.40.2\",AUDIO=\"aud\"\nmica-hls://video.m3u8\n"
+        ));
+
+        assert!(hls.video_playlist.contains("#EXT-X-VERSION:7\n"));
+        assert!(hls.video_playlist.contains("#EXT-X-TARGETDURATION:5\n"));
+        assert!(hls.video_playlist.contains("#EXT-X-PLAYLIST-TYPE:VOD\n"));
+        assert!(hls.video_playlist.contains(
+            "#EXT-X-MAP:URI=\"https://rr1---sn-test.googlevideo.com/videoplayback?v=1\",BYTERANGE=\"740@0\"\n"
+        ));
+        assert!(hls.video_playlist.contains(
+            "#EXTINF:4.200,\n#EXT-X-BYTERANGE:5000@1001\nhttps://rr1---sn-test.googlevideo.com/videoplayback?v=1\n"
+        ));
+        assert!(hls.video_playlist.contains(
+            "#EXTINF:3.100,\n#EXT-X-BYTERANGE:6000@6001\nhttps://rr1---sn-test.googlevideo.com/videoplayback?v=1\n"
+        ));
+        assert!(hls.video_playlist.ends_with("#EXT-X-ENDLIST\n"));
+
+        assert!(hls.audio_playlist.contains("#EXT-X-TARGETDURATION:5\n"));
+        assert!(hls.audio_playlist.contains(
+            "#EXT-X-MAP:URI=\"https://rr1---sn-test.googlevideo.com/videoplayback?a=1\",BYTERANGE=\"640@0\"\n"
+        ));
+        assert!(hls.audio_playlist.contains(
+            "#EXTINF:5.000,\n#EXT-X-BYTERANGE:2000@811\nhttps://rr1---sn-test.googlevideo.com/videoplayback?a=1\n"
+        ));
+        assert!(hls.audio_playlist.ends_with("#EXT-X-ENDLIST\n"));
+    }
+
+    #[test]
+    fn synthesize_from_sidx_rejects_untrusted_urls() {
+        let (mut video, video_sidx, audio, audio_sidx) = sample_video_audio();
+        video.url = Some("https://evil.example/video.mp4".into());
+        assert_eq!(
+            synthesize_from_sidx(&video, &video_sidx, &audio, &audio_sidx, "v.m3u8", "a.m3u8"),
+            Err(YtError::UntrustedUrl)
+        );
+
+        let (video, video_sidx, mut audio, audio_sidx) = sample_video_audio();
+        audio.url = Some("http://rr1---sn-test.googlevideo.com/audio.mp4".into());
+        assert_eq!(
+            synthesize_from_sidx(&video, &video_sidx, &audio, &audio_sidx, "v.m3u8", "a.m3u8"),
+            Err(YtError::UntrustedUrl)
+        );
+    }
+
+    #[test]
+    fn synthesize_from_sidx_rejects_missing_ranges_or_segments() {
+        let (mut video, video_sidx, audio, audio_sidx) = sample_video_audio();
+        video.init_range = None;
+        assert_eq!(
+            synthesize_from_sidx(&video, &video_sidx, &audio, &audio_sidx, "v.m3u8", "a.m3u8"),
+            Err(YtError::NoPlayableFormat)
+        );
+
+        let (video, video_sidx, mut audio, audio_sidx) = sample_video_audio();
+        audio.index_range = None;
+        assert_eq!(
+            synthesize_from_sidx(&video, &video_sidx, &audio, &audio_sidx, "v.m3u8", "a.m3u8"),
+            Err(YtError::NoPlayableFormat)
+        );
+
+        let (video, mut video_sidx, audio, audio_sidx) = sample_video_audio();
+        video_sidx.references.clear();
+        assert_eq!(
+            synthesize_from_sidx(&video, &video_sidx, &audio, &audio_sidx, "v.m3u8", "a.m3u8"),
+            Err(YtError::NoPlayableFormat)
+        );
     }
 }

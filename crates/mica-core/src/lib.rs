@@ -4,6 +4,7 @@
 pub mod addons;
 pub mod categories;
 pub mod commands;
+pub mod downloads;
 pub mod filter;
 pub mod http;
 pub mod lock;

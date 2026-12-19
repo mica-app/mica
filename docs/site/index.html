@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mica — Native, low-memory video watching for macOS</title>
+  <meta name="description" content="Mica is a free, open-source native macOS app for watching YouTube with near-zero memory, no ads, no tracking, and local-only data.">
+  <meta name="color-scheme" content="dark">
+  <style>
+    :root {
+      --bg: #0B0B0B;
+      --surface: #161616;
+      --surface-hover: #1E1E1E;
+      --line: #262626;
+      --ink: #F5F5F5;
+      --muted: #BCBCBC;
+      --accent: #E8A33D;
+      --on-accent: #0B0B0B;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --radius-pill: 999px;
+      --max-width: 960px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      font-optical-sizing: auto;
+      font-size: 16px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+    }
+
+    a {
+      color: inherit;
+    }
+
+    a:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-width);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Header */
+    header {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .nav-links a {
+      text-decoration: none;
+    }
+
+    .nav-links a:hover {
+      color: var(--ink);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 56px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .hero h1 {
+      margin: 0 0 16px;
+      font-size: clamp(32px, 5vw, 48px);
+      font-weight: 600;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      max-width: 18ch;
+    }
+
+    .hero p {
+      margin: 0 0 28px;
+      font-size: 18px;
+      line-height: 1.5;
+      color: var(--muted);
+      max-width: 56ch;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 24px;
+      border-radius: var(--radius-pill);
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 15px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: opacity 0.16s ease;
+    }
+
+    .btn-primary:hover {
+      opacity: 0.9;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 22px;
+      border-radius: var(--radius-pill);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 15px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background-color 0.16s ease;
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-hover);
+    }
+
+    .hero-note {
+      margin-top: 16px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Sections */
+    section {
+      padding: 56px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    section:last-of-type {
+      border-bottom: none;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 24px;
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+
+    .section-lead {
+      margin: 0 0 28px;
+      color: var(--muted);
+      max-width: 62ch;
+      font-size: 15px;
+    }
+
+    /* Memory comparison */
+    .ram-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .ram-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 20px;
+    }
+
+    .ram-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .ram-value {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 14px;
+    }
+
+    .ram-card.highlight .ram-value {
+      color: var(--accent);
+    }
+
+    .bar-track {
+      height: 8px;
+      border-radius: var(--radius-pill);
+      background: #242424;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: var(--radius-pill);
+      background: var(--accent);
+    }
+
+    .bar-fill.muted {
+      background: #6E6E6E;
+    }
+
+    .ram-detail {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    /* Feature cards */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 20px;
+    }
+
+    .feature-card h3 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .feature-card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* Gatekeeper steps */
+    .steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 12px;
+    }
+
+    .step {
+      display: grid;
+      grid-template-columns: 32px 1fr;
+      gap: 16px;
+      align-items: start;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+    }
+
+    .step-num {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: #242424;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .step h3 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .step p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* Privacy list */
+    .privacy-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 12px;
+    }
+
+    .privacy-list li {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .privacy-list strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    /* FAQ */
+    .faq-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    details {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+    }
+
+    summary {
+      cursor: pointer;
+      font-size: 15px;
+      font-weight: 600;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    summary::-webkit-details-marker {
+      display: none;
+    }
+
+    summary::after {
+      content: "+";
+      color: var(--accent);
+      font-size: 18px;
+      font-weight: 400;
+      line-height: 1;
+    }
+
+    details[open] summary::after {
+      content: "−";
+    }
+
+    details p {
+      margin: 12px 0 0;
+      font-size: 14px;
+      color: var(--muted);
+      max-width: 68ch;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 32px 0 48px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    @media (max-width: 760px) {
+      .ram-grid,
+      .features-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .hero {
+        padding: 48px 0 40px;
+      }
+
+      section {
+        padding: 40px 0;
+      }
+
+      .nav-links {
+        gap: 14px;
+        font-size: 13px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#top" aria-label="Mica home">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+          <rect width="26" height="26" rx="7" fill="#1C1C1C" stroke="#2D2D2D" stroke-width="1"/>
+          <path d="M13 5.5L19.5 9.25V16.75L13 20.5L6.5 16.75V9.25L13 5.5Z" stroke="#E8A33D" stroke-width="1.6" stroke-linejoin="round"/>
+          <circle cx="13" cy="13" r="3" fill="#E8A33D"/>
+        </svg>
+        <span>Mica</span>
+      </a>
+      <nav class="nav-links" aria-label="Page sections">
+        <a href="#memory">Memory</a>
+        <a href="#features">Features</a>
+        <a href="#install">First open</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="container">
+      <div class="hero">
+        <h1>Watch YouTube on Mac without the browser overhead.</h1>
+        <p>Mica is a free, open-source native macOS app built in Rust, AppKit, and AVPlayer. No ads, no tracking, no web view, and a fraction of a browser tab's memory.</p>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/mica-app/mica/releases/latest">Download for macOS</a>
+          <a class="btn-secondary" href="#install">First-open instructions</a>
+        </div>
+        <p class="hero-note">Apple Silicon and macOS 15+. Free under GPL-3.0. Always self-signed.</p>
+      </div>
+
+      <section id="memory">
+        <h2>Measured memory use</h2>
+        <p class="section-lead">Every feature in Mica has to earn its memory. Here is how Mica compares to watching the same video in a browser tab.</p>
+        <div class="ram-grid">
+          <div class="ram-card highlight">
+            <div class="ram-label">Mica idle</div>
+            <div class="ram-value">~40 MB</div>
+            <div class="bar-track" aria-hidden="true">
+              <div class="bar-fill" style="width: 4%;"></div>
+            </div>
+            <p class="ram-detail">Native AppKit shell waiting with no video loaded.</p>
+          </div>
+          <div class="ram-card highlight">
+            <div class="ram-label">Mica playing 1080p</div>
+            <div class="ram-value">~103 MB</div>
+            <div class="bar-track" aria-hidden="true">
+              <div class="bar-fill" style="width: 10.3%;"></div>
+            </div>
+            <p class="ram-detail">Hardware-decoded 1080p playback via AVPlayer, steady over long videos.</p>
+          </div>
+          <div class="ram-card">
+            <div class="ram-label">Browser tab (typical)</div>
+            <div class="ram-value">~500 MB–1 GB</div>
+            <div class="bar-track" aria-hidden="true">
+              <div class="bar-fill muted" style="width: 85%;"></div>
+            </div>
+            <p class="ram-detail">Full web engine, scripts, trackers, and tab overhead for one video.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="features">
+        <h2>Built for long sessions</h2>
+        <p class="section-lead">Familiar layout, native macOS speed, and the everyday extras built in instead of bolted on with extensions.</p>
+        <div class="features-grid">
+          <div class="feature-card">
+            <h3>Ad-free native AppKit + AVPlayer</h3>
+            <p>Real AppKit controls and hardware video decoding through AVPlayer. Fast scrolling, keyboard-driven navigation, a command bar, and picture in picture with no web view.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Cinema mode and Cinema sound</h3>
+            <p>Step into a distraction-free theatre layout with tuned audio filtering built right into the playback engine for long videos, talks, and music.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Incognito mode</h3>
+            <p>Watch anything without adding it to your local watch history or search history. Clear temporary state in one step when you close the session.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Google account and Takeout import</h3>
+            <p>Bring your subscriptions, playlists, and watch history via Google Takeout import, or connect a Google account when you want it.</p>
+          </div>
+          <div class="feature-card">
+            <h3>SponsorBlock and DeArrow (opt-in)</h3>
+            <p>Both integrations are off until you turn them on. Skip sponsor segments with an Undo toast, or replace clickbait titles and thumbnails with community alternatives.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Local-only data</h3>
+            <p>Your history, playlists, subscriptions, and settings live in a local SQLite database on your Mac. No telemetry, no analytics, and no Mica backend.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="install">
+        <h2>Opening Mica for the first time</h2>
+        <p class="section-lead">Mica is permanently self-signed and open source under GPL-3.0 rather than distributed through a paid Apple Developer account. macOS asks for one-time approval the first time you open it.</p>
+        <ol class="steps">
+          <li class="step">
+            <div class="step-num" aria-hidden="true">1</div>
+            <div>
+              <h3>Drag Mica into Applications and open it once</h3>
+              <p>macOS will pause the first launch with a Gatekeeper notice because the app uses a self-signed certificate. Click Done to close the dialog.</p>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step-num" aria-hidden="true">2</div>
+            <div>
+              <h3>Open System Settings → Privacy &amp; Security</h3>
+              <p>Scroll to the Security section where macOS notes that Mica was blocked from opening.</p>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step-num" aria-hidden="true">3</div>
+            <div>
+              <h3>Click Open Anyway and confirm</h3>
+              <p>Enter your Mac password or use Touch ID once. After that, Mica opens normally every time.</p>
+            </div>
+          </li>
+        </ol>
+      </section>
+
+      <section id="privacy">
+        <h2>Privacy and network commitments</h2>
+        <p class="section-lead">Nothing leaves your Mac unless it is needed for what you asked Mica to do.</p>
+        <ul class="privacy-list">
+          <li><strong>No telemetry or analytics:</strong> Mica has no crash reporter, usage tracker, or telemetry server.</li>
+          <li><strong>Direct requests only:</strong> When you browse or play a video, Mica connects directly to the video service. There is no Mica proxy or account server in the middle.</li>
+          <li><strong>Opt-in third-party add-ons:</strong> SponsorBlock and DeArrow make network requests only after you enable them in Settings.</li>
+          <li><strong>Local storage by default:</strong> Subscriptions, Watch later, playlists, history, and preferences stay on your disk in SQLite.</li>
+        </ul>
+      </section>
+
+      <section id="faq">
+        <h2>Questions</h2>
+        <div class="faq-list">
+          <details>
+            <summary>Why is Mica not notarized by Apple?</summary>
+            <p>Mica is a free, open-source GPL-3.0 project maintained without an Apple Developer account. It is signed with one permanent self-signed certificate, and you can inspect the source code and build it yourself at any time.</p>
+          </details>
+          <details>
+            <summary>Does Mica really avoid using a browser engine?</summary>
+            <p>Yes. The interface is native AppKit written in Rust via objc2, video playback uses Apple's AVPlayer with hardware decoding, and local storage uses SQLite. There is no Electron, Chromium, or WebKit window powering the app.</p>
+          </details>
+          <details>
+            <summary>Do I need an account to use Mica?</summary>
+            <p>No. You can search, watch, subscribe, and organize Watch later and playlists completely locally without signing in. You can also import your data from Google Takeout.</p>
+          </details>
+          <details>
+            <summary>Will SponsorBlock or DeArrow run without my permission?</summary>
+            <p>No. Both features are opt-in and explain what data leaves your Mac before you turn them on.</p>
+          </details>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>Mica — Free and open-source software under GPL-3.0.</span>
+      <a href="https://github.com/mica-app/mica/releases/latest">Latest release on GitHub</a>
+    </div>
+  </footer>
+</body>
+</html>
