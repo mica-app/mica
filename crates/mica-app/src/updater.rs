@@ -746,8 +746,21 @@ pub fn parse_message(json: &str) -> Result<UiMessage, MessageError> {
 /// Skip the network check in unit tests and hidden test-window runs.
 pub fn should_skip_check() -> bool {
     cfg!(test)
-        || std::env::var_os("MICA_TEST_WINDOW").is_some()
+        || (std::env::var_os("MICA_TEST_WINDOW").is_some() && test_tag().is_none())
         || std::env::var_os("MICA_SKIP_UPDATER").is_some()
+}
+
+/// Test builds only: `MICA_UPDATE_TAG=<tag>` checks that one release of this repo, even a
+/// pre-release, so the whole update can be tried without anyone else's Mica seeing it.
+fn test_tag() -> Option<String> {
+    if !cfg!(feature = "test-hooks") {
+        return None;
+    }
+    std::env::var("MICA_UPDATE_TAG").ok().filter(|t| {
+        !t.is_empty()
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    })
 }
 
 /// Trigger a non-blocking GitHub Releases check at launch.
@@ -823,10 +836,22 @@ mod mac {
     }
 
     async fn fetch_latest_release() -> Result<Option<ReleaseInfo>, UpdateError> {
-        let bytes =
-            tokio::task::spawn_blocking(|| http_get_bytes(LATEST_RELEASE_URL, MAX_API_BYTES, true))
+        let tag = test_tag();
+        let url = tag.as_ref().map_or_else(
+            || LATEST_RELEASE_URL.to_string(),
+            |t| format!("https://api.github.com/repos/mica-app/mica/releases/tags/{t}"),
+        );
+        let mut bytes =
+            tokio::task::spawn_blocking(move || http_get_bytes(&url, MAX_API_BYTES, true))
                 .await
                 .map_err(|e| UpdateError::Network(e.to_string()))??;
+        if tag.is_some() {
+            // The test release is a GitHub pre-release; treat it as published.
+            let mut v: Value =
+                serde_json::from_slice(&bytes).map_err(|_| UpdateError::InvalidMetadata)?;
+            v["prerelease"] = Value::Bool(false);
+            bytes = serde_json::to_vec(&v).map_err(|_| UpdateError::InvalidMetadata)?;
+        }
         parse_latest_release(&bytes, env!("CARGO_PKG_VERSION"), std::env::consts::ARCH)
     }
 
@@ -1550,7 +1575,13 @@ mod mac {
         *delegate.ivars().window.borrow_mut() = Some(window.clone());
         *delegate.ivars().webview.borrow_mut() = Some(web.clone());
         window.center();
-        window.makeKeyAndOrderFront(None);
+        if std::env::var_os("MICA_TEST_WINDOW").is_some() {
+            window.setLevel(crate::TEST_LEVEL);
+            window.setIgnoresMouseEvents(true);
+            window.orderBack(None);
+        } else {
+            window.makeKeyAndOrderFront(None);
+        }
 
         let load_web = web.clone();
         let load_controller = controller.clone();
@@ -1701,6 +1732,12 @@ mod mac {
 
     fn relaunch_and_quit(mtm: MainThreadMarker, bundle: &Path) {
         teardown();
+        if test_tag().is_some() {
+            // A test run only swaps the bundle; reopening would show a visible window.
+            eprintln!("mica: update installed at {}, quitting", bundle.display());
+            NSApplication::sharedApplication(mtm).terminate(None);
+            return;
+        }
         let _ = std::process::Command::new("/usr/bin/open")
             .arg("-n")
             .arg(bundle)

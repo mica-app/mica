@@ -84,7 +84,8 @@ fn io<T>(what: &str, r: std::io::Result<T>) -> Result<T> {
 }
 
 fn bundle() -> Result<PathBuf> {
-    build("")
+    // MICA_FEATURES=test-hooks makes a bundle for hidden tests; releases leave it unset.
+    build(&std::env::var("MICA_FEATURES").unwrap_or_default())
 }
 
 fn build(features: &str) -> Result<PathBuf> {
