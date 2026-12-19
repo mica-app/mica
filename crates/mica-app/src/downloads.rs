@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mica_core::downloads::{
@@ -19,6 +21,7 @@ use crate::ui::Delegate;
 const STORAGE_LIMIT_ERR: &str = "storage_limit";
 const STORAGE_LIMIT_TOAST: &str =
     "Storage limit reached. Remove a download or raise the limit in Settings.";
+const MAX_DIRECT_BYTES: usize = 250 * 1024 * 1024;
 
 #[derive(Clone)]
 struct Entry {
@@ -33,6 +36,13 @@ struct Entry {
 thread_local! {
     static STATUS: RefCell<HashMap<String, Entry>> = RefCell::new(HashMap::new());
     static TASKS: RefCell<HashMap<String, tokio::task::AbortHandle>> = RefCell::new(HashMap::new());
+}
+
+static DL_SEQ: AtomicU64 = AtomicU64::new(0);
+static RESERVED: OnceLock<Mutex<HashMap<String, (u64, u64)>>> = OnceLock::new();
+
+fn reserved_map() -> &'static Mutex<HashMap<String, (u64, u64)>> {
+    RESERVED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 struct PartCleanup(Option<PathBuf>);
@@ -51,6 +61,17 @@ impl Drop for PartCleanup {
     }
 }
 
+struct ReserveGuard(String);
+
+impl Drop for ReserveGuard {
+    fn drop(&mut self) {
+        let mut map = reserved_map()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.remove(&self.0);
+    }
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -63,9 +84,27 @@ fn downloads_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-fn part_path(dest: &Path) -> PathBuf {
+fn saved_file_name(title: &str, vid: &str, ext: &str) -> String {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return safe_file_name(vid, ext);
+    }
+    const MAX_TITLE_BYTES: usize = 170;
+    let short = if trimmed.len() > MAX_TITLE_BYTES {
+        let mut end = MAX_TITLE_BYTES;
+        while !trimmed.is_char_boundary(end) {
+            end -= 1;
+        }
+        trimmed[..end].trim_end()
+    } else {
+        trimmed
+    };
+    safe_file_name(&format!("{short} [{vid}]"), ext)
+}
+
+fn part_path(dest: &Path, dl_id: &str) -> PathBuf {
     let mut part_os = dest.as_os_str().to_os_string();
-    part_os.push(".part");
+    part_os.push(format!(".{dl_id}.part"));
     PathBuf::from(part_os)
 }
 
@@ -79,6 +118,38 @@ fn storage_limit_bytes(limit: StorageLimit) -> Option<u64> {
     }
 }
 
+fn reserve_quota(
+    store: &mica_store::Store,
+    dl_id: &str,
+    needed: u64,
+    limit: Option<u64>,
+) -> Result<u64, String> {
+    let mut map = reserved_map()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let db_used = u64::try_from(store.total_download_bytes().unwrap_or(0)).unwrap_or(0);
+    let other_pending: u64 = map
+        .iter()
+        .filter(|(k, _)| k.as_str() != dl_id)
+        .map(|(_, &(total, done))| total.saturating_sub(done))
+        .fold(0u64, u64::saturating_add);
+    let effective_used = db_used.saturating_add(other_pending);
+    check_storage_limit(effective_used, needed, limit).map_err(|_| STORAGE_LIMIT_ERR.to_owned())?;
+    if needed > 0 && !dl_id.is_empty() {
+        map.insert(dl_id.to_owned(), (needed, 0));
+    }
+    Ok(effective_used)
+}
+
+fn update_reserved_done(dl_id: &str, done: u64) {
+    let mut map = reserved_map()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(slot) = map.get_mut(dl_id) {
+        slot.1 = done;
+    }
+}
+
 fn matches_dl(video_id: &str, dl_id: &str) -> bool {
     STATUS.with_borrow(|map| {
         map.get(video_id)
@@ -87,47 +158,69 @@ fn matches_dl(video_id: &str, dl_id: &str) -> bool {
     })
 }
 
+fn cleanup_stale_rows_on_launch(store: &mica_store::Store) -> mica_store::Result<Vec<DownloadRow>> {
+    let mut rows = store.list_downloads()?;
+    for r in &mut rows {
+        if matches!(
+            DownloadState::parse(&r.state),
+            Some(DownloadState::Queued | DownloadState::Fetching | DownloadState::Joining)
+        ) {
+            r.state = DownloadState::Failed.as_str().to_owned();
+            r.bytes_done = 0;
+            r.error = Some("interrupted".to_owned());
+            let _ = store.update_download_progress(&r.id, 0, 0);
+            let _ = store.set_download_state(
+                &r.id,
+                DownloadState::Failed.as_str(),
+                Some("interrupted"),
+                None,
+            );
+            if let Some(p) = r.part_paths.as_deref() {
+                let _ = fs::remove_file(part_path(Path::new(p), &r.id));
+            }
+        }
+    }
+    Ok(rows)
+}
+
 /// Populate the in-memory download status cache from the store at launch.
 pub(crate) fn load_cache() {
-    crate::state::with_store(
-        |s| s.list_downloads(),
-        |d, rows| {
-            let Some(rows) = rows else { return };
-            STATUS.with_borrow_mut(|map| {
-                for r in rows {
-                    let state = DownloadState::parse(&r.state).unwrap_or(DownloadState::Failed);
-                    let path = r.part_paths.map(PathBuf::from);
-                    let ready =
-                        state == DownloadState::Done && path.as_ref().is_some_and(|p| p.is_file());
-                    let replace = match map.get(&r.video_id) {
-                        None => true,
-                        Some(cur) => {
-                            let cur_ready = cur.state == DownloadState::Done
-                                && cur.path.as_ref().is_some_and(|p| p.is_file());
-                            !cur.active && !cur_ready && ready
-                        }
-                    };
-                    if replace {
-                        map.insert(
-                            r.video_id,
-                            Entry {
-                                dl_id: Some(r.id),
-                                state,
-                                bytes_done: r.bytes_done,
-                                bytes_total: r.bytes_total,
-                                path,
-                                active: false,
-                            },
-                        );
+    crate::state::with_store(cleanup_stale_rows_on_launch, |d, rows| {
+        let Some(rows) = rows else { return };
+        STATUS.with_borrow_mut(|map| {
+            for r in rows {
+                let state = DownloadState::parse(&r.state).unwrap_or(DownloadState::Failed);
+                let path = r.part_paths.map(PathBuf::from);
+                let ready =
+                    state == DownloadState::Done && path.as_ref().is_some_and(|p| p.is_file());
+                let replace = match map.get(&r.video_id) {
+                    None => true,
+                    Some(cur) => {
+                        let cur_ready = cur.state == DownloadState::Done
+                            && cur.path.as_ref().is_some_and(|p| p.is_file());
+                        !cur.active && !cur_ready && ready
                     }
+                };
+                if replace {
+                    map.insert(
+                        r.video_id,
+                        Entry {
+                            dl_id: Some(r.id),
+                            state,
+                            bytes_done: r.bytes_done,
+                            bytes_total: r.bytes_total,
+                            path,
+                            active: false,
+                        },
+                    );
                 }
-            });
-            let current = d.ivars().watch.borrow().as_ref().map(|w| w.page.id.clone());
-            if let Some(vid) = current {
-                d.sync_download_pill(&vid);
             }
-        },
-    );
+        });
+        let current = d.ivars().watch.borrow().as_ref().map(|w| w.page.id.clone());
+        if let Some(vid) = current {
+            d.sync_download_pill(&vid);
+        }
+    });
 }
 
 /// Current cached download state for a video, if any.
@@ -180,21 +273,37 @@ fn update_entry(
     });
 }
 
-fn remove_files_for_path(path: &Path, include_saved: bool) {
-    let _ = fs::remove_file(part_path(path));
+fn remove_files_for_row(path: &Path, dl_id: &str, include_saved: bool) {
+    let _ = fs::remove_file(part_path(path, dl_id));
     if include_saved {
         let _ = fs::remove_file(path);
     }
+}
+
+fn cancel_download_by_id(store: &mica_store::Store, dl_id: &str, cached_path: Option<PathBuf>) {
+    if let Some(p) = cached_path.as_deref() {
+        remove_files_for_row(p, dl_id, false);
+    }
+    if let Ok(rows) = store.list_downloads()
+        && let Some(r) = rows.into_iter().find(|r| r.id == dl_id)
+        && let Some(p) = r.part_paths.as_deref()
+    {
+        remove_files_for_row(Path::new(p), dl_id, false);
+    }
+    let _ = store.remove_download(dl_id);
 }
 
 fn remove_video_downloads(
     store: &mica_store::Store,
     video_id: &str,
     cached_path: Option<PathBuf>,
+    cached_dl_id: Option<&str>,
     include_saved: bool,
 ) {
-    if let Some(p) = cached_path.as_deref() {
-        remove_files_for_path(p, include_saved);
+    if let (Some(p), Some(id)) = (cached_path.as_deref(), cached_dl_id) {
+        remove_files_for_row(p, id, include_saved);
+    } else if include_saved && let Some(p) = cached_path.as_deref() {
+        let _ = fs::remove_file(p);
     }
     if let Ok(rows) = store.list_downloads() {
         for r in rows {
@@ -202,9 +311,8 @@ fn remove_video_downloads(
                 continue;
             }
             if let Some(p) = r.part_paths.as_deref() {
-                let path = Path::new(p);
                 let del_saved = include_saved || r.state != DownloadState::Done.as_str();
-                remove_files_for_path(path, del_saved);
+                remove_files_for_row(Path::new(p), &r.id, del_saved);
             }
             let _ = store.remove_download(&r.id);
         }
@@ -221,13 +329,16 @@ pub(crate) fn cancel(video_id: &str) {
     if !aborted && entry.is_none() {
         return;
     }
-    let cached_path = entry.and_then(|e| e.path);
+    let (dl_id, cached_path) = match entry {
+        Some(e) => (e.dl_id, e.path),
+        None => (None, None),
+    };
     crate::with_app(|d| d.sync_download_pill(video_id));
 
     let vid = video_id.to_owned();
     let Some(store) = crate::startup::store().cloned() else {
-        if let Some(p) = cached_path.as_deref() {
-            remove_files_for_path(p, false);
+        if let (Some(p), Some(id)) = (cached_path.as_deref(), dl_id.as_deref()) {
+            remove_files_for_row(p, id, false);
         }
         crate::with_app(|d| {
             d.toast("Download cancelled.");
@@ -239,7 +350,11 @@ pub(crate) fn cancel(video_id: &str) {
     crate::runtime().spawn(async move {
         let vid_db = vid.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            remove_video_downloads(&store, &vid_db, cached_path, false);
+            if let Some(id) = dl_id.as_deref() {
+                cancel_download_by_id(&store, id, cached_path);
+            } else {
+                remove_video_downloads(&store, &vid_db, cached_path, None, false);
+            }
         })
         .await;
         crate::on_main(move |d| {
@@ -256,13 +371,20 @@ pub(crate) fn remove(video_id: &str) {
         h.abort();
     }
     let entry = STATUS.with_borrow_mut(|m| m.remove(video_id));
-    let cached_path = entry.and_then(|e| e.path);
+    let (dl_id, cached_path) = match entry {
+        Some(e) => (e.dl_id, e.path),
+        None => (None, None),
+    };
     crate::with_app(|d| d.sync_download_pill(video_id));
 
     let vid = video_id.to_owned();
     let Some(store) = crate::startup::store().cloned() else {
         if let Some(p) = cached_path.as_deref() {
-            remove_files_for_path(p, true);
+            if let Some(id) = dl_id.as_deref() {
+                remove_files_for_row(p, id, true);
+            } else {
+                let _ = fs::remove_file(p);
+            }
         }
         crate::with_app(|d| {
             d.toast("Download removed.");
@@ -274,7 +396,7 @@ pub(crate) fn remove(video_id: &str) {
     crate::runtime().spawn(async move {
         let vid_db = vid.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            remove_video_downloads(&store, &vid_db, cached_path, true);
+            remove_video_downloads(&store, &vid_db, cached_path, dl_id.as_deref(), true);
         })
         .await;
         crate::on_main(move |d| {
@@ -292,8 +414,11 @@ pub(crate) fn remove_all() {
             h.abort();
         }
     });
-    let cached_paths: Vec<PathBuf> =
-        STATUS.with_borrow_mut(|m| m.drain().filter_map(|(_, e)| e.path).collect());
+    let cached: Vec<(Option<String>, PathBuf)> = STATUS.with_borrow_mut(|m| {
+        m.drain()
+            .filter_map(|(_, e)| e.path.map(|p| (e.dl_id, p)))
+            .collect()
+    });
     crate::with_app(|d| {
         let current = d.ivars().watch.borrow().as_ref().map(|w| w.page.id.clone());
         if let Some(vid) = current {
@@ -302,8 +427,12 @@ pub(crate) fn remove_all() {
     });
 
     let Some(store) = crate::startup::store().cloned() else {
-        for p in &cached_paths {
-            remove_files_for_path(p, true);
+        for (id, p) in &cached {
+            if let Some(id) = id.as_deref() {
+                remove_files_for_row(p, id, true);
+            } else {
+                let _ = fs::remove_file(p);
+            }
         }
         crate::with_app(|d| {
             d.toast("Downloads removed.");
@@ -314,13 +443,17 @@ pub(crate) fn remove_all() {
 
     crate::runtime().spawn(async move {
         let _ = tokio::task::spawn_blocking(move || {
-            for p in &cached_paths {
-                remove_files_for_path(p, true);
+            for (id, p) in &cached {
+                if let Some(id) = id.as_deref() {
+                    remove_files_for_row(p, id, true);
+                } else {
+                    let _ = fs::remove_file(p);
+                }
             }
             if let Ok(rows) = store.list_downloads() {
                 for r in rows {
                     if let Some(p) = r.part_paths.as_deref() {
-                        remove_files_for_path(Path::new(p), true);
+                        remove_files_for_row(Path::new(p), &r.id, true);
                     }
                     let _ = store.remove_download(&r.id);
                 }
@@ -369,15 +502,15 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
     };
 
     let limit = storage_limit_bytes(crate::state::get::<Storage>());
-    let used = u64::try_from(store.total_download_bytes().unwrap_or(0)).unwrap_or(0);
-    if check_storage_limit(used, 0, limit).is_err() {
+    if reserve_quota(&store, "", 0, limit).is_err() {
         d.toast(STORAGE_LIMIT_TOAST);
         return;
     }
 
     let audio_only = crate::state::get::<DownloadAudioOnly>();
     let created_at = now_ms();
-    let dl_id = format!("dl-{}-{created_at}", row.id);
+    let seq = DL_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dl_id = format!("dl-{}-{created_at}-{seq}", row.id);
     let vid = row.id.clone();
     let title_fallback = row.title.clone();
     let vrow = row.clone();
@@ -485,6 +618,7 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
                 });
             }
             Err(err) => {
+                let _ = store.update_download_progress(&dl_id, 0, 0);
                 let _ = store.set_download_state(
                     &dl_id,
                     DownloadState::Failed.as_str(),
@@ -524,22 +658,21 @@ async fn run_download(
     dir: PathBuf,
     limit: Option<u64>,
 ) -> Result<(PathBuf, i64), String> {
+    let _reserve_guard = ReserveGuard(dl_id.to_owned());
     let src = crate::data::download_source(vid, audio_only)
         .await
         .map_err(|e| crate::data::err_kind(&e).to_owned())?;
 
-    let used = u64::try_from(store.total_download_bytes().unwrap_or(0)).unwrap_or(0);
-    let next = src.content_length.unwrap_or(0);
-    check_storage_limit(used, next, limit).map_err(|_| STORAGE_LIMIT_ERR.to_owned())?;
+    let effective_used = reserve_quota(store, dl_id, src.content_length.unwrap_or(0), limit)?;
 
     let title = if src.title.trim().is_empty() {
         title_fallback
     } else {
         src.title.as_str()
     };
-    let name = safe_file_name(title, src.ext);
+    let name = saved_file_name(title, vid, src.ext);
     let dest = dir.join(name);
-    let part = part_path(&dest);
+    let part = part_path(&dest, dl_id);
     let _ = fs::remove_file(&part);
     let mut cleanup = PartCleanup(Some(part.clone()));
 
@@ -591,6 +724,7 @@ async fn run_download(
             .await
             .map_err(|e| e.to_string())??;
             done += write_len;
+            update_reserved_done(dl_id, done);
             let done_i64 = i64::try_from(done).unwrap_or(total_i64);
             let _ = store.update_download_progress(dl_id, done_i64, total_i64);
             let vid_ui = vid.to_owned();
@@ -610,12 +744,23 @@ async fn run_download(
         }
         total_i64
     } else {
-        const MAX_DIRECT_BYTES: usize = 250 * 1024 * 1024;
-        let bytes = crate::data::fetch_media(&src.url, MAX_DIRECT_BYTES)
-            .await
-            .map_err(|e| crate::data::err_kind(&e).to_owned())?;
-        check_storage_limit(used, bytes.len() as u64, limit)
-            .map_err(|_| STORAGE_LIMIT_ERR.to_owned())?;
+        let remaining_cap = limit
+            .map(|l| l.saturating_sub(effective_used))
+            .unwrap_or(MAX_DIRECT_BYTES as u64)
+            .min(MAX_DIRECT_BYTES as u64) as usize;
+        if remaining_cap == 0 {
+            return Err(STORAGE_LIMIT_ERR.to_owned());
+        }
+        let bytes = match crate::data::fetch_media(&src.url, remaining_cap).await {
+            Ok(b) => b,
+            Err(mica_yt::YtError::TooLarge)
+                if limit.is_some() && remaining_cap < MAX_DIRECT_BYTES =>
+            {
+                return Err(STORAGE_LIMIT_ERR.to_owned());
+            }
+            Err(e) => return Err(crate::data::err_kind(&e).to_owned()),
+        };
+        reserve_quota(store, dl_id, bytes.len() as u64, limit)?;
         let total = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
         let part_write = part.clone();
         tokio::task::spawn_blocking(move || {
@@ -638,7 +783,6 @@ async fn run_download(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct TempDir(PathBuf);
 
@@ -660,10 +804,22 @@ mod tests {
     }
 
     #[test]
-    fn part_path_appends_part_suffix() {
+    fn saved_file_name_includes_video_id_and_part_path_scopes_dl_id() {
+        let a = saved_file_name("Same Title", "vidAAAAAAAA", "mp4");
+        let b = saved_file_name("Same Title", "vidBBBBBBBB", "mp4");
+        assert_ne!(a, b);
+        assert_eq!(a, "Same Title [vidAAAAAAAA].mp4");
+        assert_eq!(b, "Same Title [vidBBBBBBBB].mp4");
+
+        let long = "x".repeat(250);
+        let long_a = saved_file_name(&long, "vidAAAAAAAA", "mp4");
+        let long_b = saved_file_name(&long, "vidBBBBBBBB", "mp4");
+        assert_ne!(long_a, long_b);
+        assert!(long_a.contains("[vidAAAAAAAA].mp4"));
+
         assert_eq!(
-            part_path(Path::new("/tmp/video.mp4")),
-            PathBuf::from("/tmp/video.mp4.part")
+            part_path(Path::new("/tmp/video.mp4"), "dl-1"),
+            PathBuf::from("/tmp/video.mp4.dl-1.part")
         );
     }
 
@@ -680,6 +836,23 @@ mod tests {
         assert!(
             check_storage_limit(8 * GIB, 2 * GIB, storage_limit_bytes(StorageLimit::Gb10)).is_ok()
         );
+    }
+
+    #[test]
+    fn concurrent_reservations_enforce_storage_limit() {
+        let tmp = TempDir::new("quota");
+        let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
+        let g1 = ReserveGuard("dl-q1".into());
+        let g2 = ReserveGuard("dl-q2".into());
+        assert!(reserve_quota(&store, "dl-q1", 60, Some(100)).is_ok());
+        assert_eq!(
+            reserve_quota(&store, "dl-q2", 50, Some(100)),
+            Err(STORAGE_LIMIT_ERR.to_owned())
+        );
+        assert!(reserve_quota(&store, "dl-q2", 40, Some(100)).is_ok());
+        drop(g1);
+        assert!(reserve_quota(&store, "dl-q2", 90, Some(100)).is_ok());
+        drop(g2);
     }
 
     #[test]
@@ -720,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_video_downloads_cleans_files_and_sqlite_rows() {
+    fn cancel_by_id_keeps_newer_row_and_cleanup_marks_stale_failed() {
         let tmp = TempDir::new("cleanup");
         let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
 
@@ -729,49 +902,64 @@ mod tests {
             title: "Test video".into(),
             ..Default::default()
         };
-        let saved = tmp.0.join("Test video.mp4");
-        let part = part_path(&saved);
-        fs::write(&saved, b"saved").unwrap();
-        fs::write(&part, b"part").unwrap();
+        let saved = tmp.0.join("Test video [vid12345678].mp4");
+        let part_old = part_path(&saved, "dl-old");
+        let part_new = part_path(&saved, "dl-new");
+        fs::write(&part_old, b"old").unwrap();
+        fs::write(&part_new, b"new").unwrap();
 
-        let dl = DownloadRow {
-            id: "dl-1".into(),
+        let dl_old = DownloadRow {
+            id: "dl-old".into(),
             video_id: video.id.clone(),
             playlist_id: None,
-            state: DownloadState::Done.as_str().into(),
+            state: DownloadState::Fetching.as_str().into(),
             quality: "1080p".into(),
             audio_only: false,
-            bytes_total: 5,
-            bytes_done: 5,
+            bytes_total: 100,
+            bytes_done: 20,
             part_paths: Some(saved.to_string_lossy().into_owned()),
             file_bookmark: None,
             error: None,
             created_at: 1000,
-            finished_at: Some(2000),
+            finished_at: None,
         };
-        store.enqueue_video_download(&video, &dl).unwrap();
-        assert_eq!(store.list_downloads().unwrap().len(), 1);
+        let mut dl_new = dl_old.clone();
+        dl_new.id = "dl-new".into();
+        dl_new.created_at = 2000;
 
-        // Cancel-style cleanup keeps a completed file while deleting .part and DB row.
-        remove_video_downloads(&store, &video.id, Some(saved.clone()), false);
-        assert!(!part.exists());
-        assert!(saved.exists());
-        assert!(store.list_downloads().unwrap().is_empty());
+        store.enqueue_video_download(&video, &dl_old).unwrap();
+        store.enqueue_video_download(&video, &dl_new).unwrap();
 
-        // Re-enqueue and perform full remove (deletes saved file, .part, and DB row).
-        fs::write(&part, b"part2").unwrap();
-        store.enqueue_video_download(&video, &dl).unwrap();
-        remove_video_downloads(&store, &video.id, Some(saved.clone()), true);
-        assert!(!part.exists());
+        // Cancelling `dl-old` deletes only `dl-old` and leaves `dl-new` untouched.
+        cancel_download_by_id(&store, "dl-old", Some(saved.clone()));
+        assert!(!part_old.exists());
+        assert!(part_new.exists());
+        let rows = store.list_downloads().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "dl-new");
+
+        // Startup cleanup marks stale interrupted fetching row as failed, zeroes bytes, removes .part.
+        let cleaned = cleanup_stale_rows_on_launch(&store).unwrap();
+        assert_eq!(cleaned.len(), 1);
+        assert_eq!(cleaned[0].state, "failed");
+        assert_eq!(cleaned[0].bytes_done, 0);
+        assert!(!part_new.exists());
+        assert_eq!(store.total_download_bytes().unwrap(), 0);
+
+        // Full remove cleans completed saved file + DB row.
+        fs::write(&saved, b"saved").unwrap();
+        store
+            .set_download_state("dl-new", DownloadState::Done.as_str(), None, Some(3000))
+            .unwrap();
+        remove_video_downloads(&store, &video.id, Some(saved.clone()), Some("dl-new"), true);
         assert!(!saved.exists());
         assert!(store.list_downloads().unwrap().is_empty());
-        assert_eq!(store.total_download_bytes().unwrap(), 0);
     }
 
     #[test]
     fn abort_handle_and_part_cleanup_remove_partial_file() {
         let tmp = TempDir::new("abort");
-        let part = tmp.0.join("abort.mp4.part");
+        let part = tmp.0.join("abort.mp4.dl-1.part");
         fs::write(&part, b"partial").unwrap();
 
         let rt = tokio::runtime::Builder::new_current_thread()

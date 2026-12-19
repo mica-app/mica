@@ -29,6 +29,8 @@ const MAX_REDIRECTS: usize = 5;
 pub enum UpdateError {
     #[error("untrusted update url")]
     UntrustedUrl,
+    #[error("too many redirects")]
+    TooManyRedirects,
     #[error("network request failed: {0}")]
     Network(String),
     #[error("http status {0}")]
@@ -204,11 +206,14 @@ pub fn is_trusted_release_url(url: &str) -> bool {
     if host.starts_with('.') || host.ends_with('.') || host.contains("..") {
         return false;
     }
-    host == "api.github.com"
-        || host == "github.com"
-        || host
+    let path = &rest[end..];
+    match host.as_str() {
+        "api.github.com" => path.starts_with("/repos/mica-app/mica/"),
+        "github.com" => path.starts_with("/mica-app/mica/"),
+        _ => host
             .strip_suffix(".githubusercontent.com")
-            .is_some_and(|sub| !sub.is_empty() && sub.split('.').all(|l| !l.is_empty()))
+            .is_some_and(|sub| !sub.is_empty() && sub.split('.').all(|l| !l.is_empty())),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,7 +364,9 @@ pub fn parse_sha256_sums(text: &str, target_filename: &str) -> Option<String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let split_at = line.find(char::is_whitespace)?;
+        let Some(split_at) = line.find(char::is_whitespace) else {
+            continue;
+        };
         let (digest_raw, rest) = line.split_at(split_at);
         if digest_raw.len() != 64 || !digest_raw.bytes().all(|b| b.is_ascii_hexdigit()) {
             continue;
@@ -557,12 +564,14 @@ impl WorkDir {
             let ok = std::process::Command::new("/usr/bin/hdiutil")
                 .args(["detach", "-quiet"])
                 .arg(&mnt)
+                .stdin(std::process::Stdio::null())
                 .status()
                 .is_ok_and(|s| s.success());
             if !ok {
                 let _ = std::process::Command::new("/usr/bin/hdiutil")
                     .args(["detach", "-force", "-quiet"])
                     .arg(&mnt)
+                    .stdin(std::process::Stdio::null())
                     .status();
             }
         }
@@ -620,6 +629,7 @@ fn stage_and_swap_dmg(
         .args(["attach", "-nobrowse", "-quiet", "-readonly", "-mountpoint"])
         .arg(&mount_dir)
         .arg(dmg_path)
+        .stdin(std::process::Stdio::null())
         .status()
         .map_err(|e| UpdateError::Install(format!("hdiutil attach: {e}")))?;
     if !attach.success() {
@@ -638,6 +648,21 @@ fn stage_and_swap_dmg(
     if !mounted_app.join("Contents/MacOS/mica").is_file() {
         return Err(UpdateError::Install(
             "Mica executable missing inside image".into(),
+        ));
+    }
+
+    let codesign_ok = std::process::Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict"])
+        .arg(&mounted_app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| UpdateError::Install(format!("codesign verify: {e}")))?
+        .success();
+    if !codesign_ok {
+        return Err(UpdateError::Install(
+            "code signature verification failed".into(),
         ));
     }
 
@@ -661,6 +686,7 @@ fn stage_and_swap_dmg(
     let copy_status = std::process::Command::new("/usr/bin/ditto")
         .arg(&mounted_app)
         .arg(&paths.staged_bundle)
+        .stdin(std::process::Stdio::null())
         .status()
         .map_err(|e| UpdateError::Install(format!("ditto: {e}")))?;
     if !copy_status.success() {
@@ -823,6 +849,7 @@ mod mac {
         buf: Vec<u8>,
         redirects: usize,
         untrusted_redirect: bool,
+        too_many_redirects: bool,
         too_large: bool,
         move_err: Option<String>,
         bad_status: Option<u16>,
@@ -855,6 +882,7 @@ mod mac {
                 let mut st = self.ivars().state.lock().unwrap_or_else(|p| p.into_inner());
                 if !allowed_url || st.redirects >= MAX_REDIRECTS {
                     st.untrusted_redirect = !allowed_url;
+                    st.too_many_redirects = allowed_url;
                     drop(st);
                     completion_handler.call((std::ptr::null_mut(),));
                 } else {
@@ -1007,6 +1035,9 @@ mod mac {
             let mut st = self.ivars().state.lock().unwrap_or_else(|p| p.into_inner());
             if st.untrusted_redirect {
                 return Err(UpdateError::UntrustedUrl);
+            }
+            if st.too_many_redirects {
+                return Err(UpdateError::TooManyRedirects);
             }
             if self
                 .ivars()
@@ -1348,6 +1379,9 @@ mod mac {
 
         fn handle_skip(&self) {
             self.ivars().cancel.store(true, AtomicOrdering::Release);
+            if self.ivars().closed.replace(true) {
+                return;
+            }
             if let Some(t) = self.ivars().auto_timer.borrow_mut().take() {
                 t.invalidate();
             }
@@ -1355,11 +1389,21 @@ mod mac {
         }
 
         fn handle_open_now(&self) {
+            if self.ivars().closed.replace(true) {
+                return;
+            }
             if let Some(t) = self.ivars().auto_timer.borrow_mut().take() {
                 t.invalidate();
             }
             if let Some(bundle) = self.ivars().ready_bundle.borrow().clone() {
-                relaunch_and_quit(self.mtm(), &bundle);
+                let mtm = self.mtm();
+                // Defer teardown/relaunch outside `userContentController:didReceiveScriptMessage:`.
+                let block = RcBlock::new(move |_t: NonNull<NSTimer>| {
+                    relaunch_and_quit(mtm, &bundle);
+                });
+                unsafe {
+                    NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, false, &block)
+                };
             } else {
                 schedule_teardown();
             }
@@ -1512,6 +1556,15 @@ mod mac {
         let load_controller = controller.clone();
         let load_dir = dir.clone();
         let handler = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+            let still_live = LIVE.with(|l| {
+                l.borrow().as_ref().is_some_and(|live| {
+                    !live.delegate.ivars().closed.get()
+                        && Retained::as_ptr(&live.web) == Retained::as_ptr(&load_web)
+                })
+            });
+            if !still_live {
+                return;
+            }
             let Some(list) = NonNull::new(list) else {
                 let why = unsafe { error.as_ref() }
                     .map(|e| e.localizedDescription().to_string())
@@ -1607,14 +1660,16 @@ mod mac {
                 }
                 Ok(Err(err)) => {
                     eprintln!("mica: update failed ({err}); continuing current version");
-                    let is_net = matches!(
-                        err,
-                        UpdateError::Network(_) | UpdateError::HttpStatus(_)
-                    );
-                    let msg = if is_net {
-                        "You seem offline right now. Mica will check again next time."
-                    } else {
-                        "Update couldn't be completed cleanly. Continuing with your current version."
+                    let msg = match err {
+                        UpdateError::Network(_) => {
+                            "You seem offline right now. Mica will check again next time."
+                        }
+                        UpdateError::TooManyRedirects | UpdateError::UntrustedUrl => {
+                            "Update download hit an unexpected redirect. Continuing with your current version."
+                        }
+                        _ => {
+                            "Update couldn't be completed cleanly. Continuing with your current version."
+                        }
                     };
                     crate::on_main(move |_| {
                         set_ui_state(
@@ -1757,12 +1812,15 @@ mod tests {
         }
         for bad in [
             "http://api.github.com/repos/mica-app/mica/releases/latest",
-            "https://github.com:8443/mica-app/mica",
-            "https://user@github.com/mica-app/mica",
-            "https://github.com.evil.example/Mica.dmg",
+            "https://api.github.com/repos/other/repo/releases/latest",
+            "https://github.com/other/repo/releases/download/v1.0.1/Mica.dmg",
+            "https://github.com/mica-app/mica-other/releases/download/v1.0.1/Mica.dmg",
+            "https://github.com:8443/mica-app/mica/releases/latest",
+            "https://user@github.com/mica-app/mica/releases/latest",
+            "https://github.com.evil.example/mica-app/mica/Mica.dmg",
             "https://githubusercontent.com.evil.example/Mica.dmg",
-            "https://notgithub.com/Mica.dmg",
-            "https://github.com\\@evil.example/",
+            "https://notgithub.com/mica-app/mica/Mica.dmg",
+            "https://github.com\\@evil.example/mica-app/mica/",
             "file:///tmp/Mica.dmg",
             "",
         ] {
@@ -1868,6 +1926,7 @@ mod tests {
     fn parses_sha256sums_and_verifies_file() {
         let sums = "\
 # Checksums for Mica v1.2.0
+malformed-line-without-whitespace
 BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD *./Mica-1.2.0-arm64.dmg
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  empty.dmg
 not-a-valid-hash  Mica-bad.dmg
@@ -2007,8 +2066,34 @@ not-a-valid-hash  Mica-bad.dmg
         let src_folder = dir.join("dmg-src");
         let new_app = src_folder.join("Mica.app");
         fs::create_dir_all(new_app.join("Contents/MacOS")).unwrap();
-        fs::write(new_app.join("Contents/MacOS/mica"), "v2-binary").unwrap();
-        fs::write(new_app.join("Contents/Info.plist"), "<plist/>").unwrap();
+        fs::create_dir_all(new_app.join("Contents/Resources")).unwrap();
+        fs::copy("/usr/bin/true", new_app.join("Contents/MacOS/mica")).unwrap();
+        fs::write(
+            new_app.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>mica</string>
+<key>CFBundleIdentifier</key><string>app.mica.Mica</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        fs::write(new_app.join("Contents/Resources/marker.txt"), "v2-marker").unwrap();
+
+        let sign = std::process::Command::new("/usr/bin/codesign")
+            .args([
+                "--force",
+                "--options",
+                "runtime",
+                "--timestamp=none",
+                "-s",
+                "-",
+            ])
+            .arg(&new_app)
+            .status()
+            .expect("codesign test app");
+        assert!(sign.success(), "codesign test bundle must succeed");
 
         let dmg_path = dir.join("Mica-1.2.0-arm64.dmg");
         let create = std::process::Command::new("/usr/bin/hdiutil")
@@ -2040,10 +2125,53 @@ not-a-valid-hash  Mica-bad.dmg
         .unwrap();
 
         assert_eq!(
-            fs::read_to_string(installed_app.join("Contents/MacOS/mica")).unwrap(),
-            "v2-binary"
+            fs::read_to_string(installed_app.join("Contents/Resources/marker.txt")).unwrap(),
+            "v2-marker"
         );
         assert!(installed_app.join("Contents/Info.plist").is_file());
+        drop(work);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dmg_rejects_unsigned_app_bundle() {
+        let dir = tmp_dir("dmg-unsigned");
+        let src_folder = dir.join("dmg-src");
+        let new_app = src_folder.join("Mica.app");
+        fs::create_dir_all(new_app.join("Contents/MacOS")).unwrap();
+        fs::write(new_app.join("Contents/MacOS/mica"), "unsigned-v2").unwrap();
+
+        let dmg_path = dir.join("Mica-1.2.0-unsigned.dmg");
+        let create = std::process::Command::new("/usr/bin/hdiutil")
+            .args(["create", "-quiet", "-volname", "MicaUnsigned", "-srcfolder"])
+            .arg(&src_folder)
+            .args(["-ov", "-format", "UDZO"])
+            .arg(&dmg_path)
+            .status()
+            .expect("hdiutil create");
+        assert!(create.success());
+
+        let installed_app = dir.join("Applications/Mica.app");
+        fs::create_dir_all(installed_app.join("Contents/MacOS")).unwrap();
+        fs::write(installed_app.join("Contents/MacOS/mica"), "v1-binary").unwrap();
+
+        let mut work = WorkDir::new("unsigned").unwrap();
+        let cancel = AtomicBool::new(false);
+        let res = stage_and_swap_dmg(
+            &mut work,
+            &dmg_path,
+            None,
+            &installed_app,
+            "v1.2.0",
+            &cancel,
+            &|_, _, _, _, _| {},
+        );
+        assert!(matches!(res, Err(UpdateError::Install(_))));
+        assert_eq!(
+            fs::read_to_string(installed_app.join("Contents/MacOS/mica")).unwrap(),
+            "v1-binary"
+        );
         drop(work);
         let _ = fs::remove_dir_all(&dir);
     }

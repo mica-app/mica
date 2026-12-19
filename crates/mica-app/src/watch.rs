@@ -233,7 +233,7 @@ impl Delegate {
             page.views = v.views;
             page.published = v.published;
         }
-        if page.title.is_empty() && crate::downloads::local_file(id).is_some() {
+        if crate::downloads::local_file(id).is_some() {
             page = offline_watch_page(id, Some(&page));
         }
         self.build_watch(page, true);
@@ -1857,9 +1857,16 @@ fn offline_watch_page_from(
         if page.channel_id.is_none() {
             page.channel_id = v.channel_id;
         }
-        if page.views.is_none() {
-            page.views = v.views;
-        }
+        page.views = v.views;
+    } else if page.views.as_deref().is_some_and(|v| {
+        v.starts_with("Downloaded")
+            || v.starts_with("Queued")
+            || v.starts_with("Downloading")
+            || v == "Paused"
+            || v == "Failed"
+            || v == "File missing"
+    }) {
+        page.views = None;
     }
     if page.title.is_empty() {
         page.title = id.to_owned();
@@ -1910,12 +1917,20 @@ mod tests {
             views: Some("1M views".into()),
             ..Default::default()
         };
-        let p = super::offline_watch_page_from("dQw4w9WgXcQ", Some(row), None);
+        let seed_with_badge = super::WatchPage {
+            id: "dQw4w9WgXcQ".into(),
+            views: Some("Downloaded · 1080p · 42 MB".into()),
+            ..Default::default()
+        };
+        let p = super::offline_watch_page_from("dQw4w9WgXcQ", Some(row), Some(&seed_with_badge));
         assert_eq!(p.id, "dQw4w9WgXcQ");
         assert_eq!(p.title, "Offline Title");
         assert_eq!(p.channel, "Channel");
         assert_eq!(p.channel_id.as_deref(), Some("UCuAXFkgsw1L7xaCfnd5JJOw"));
         assert_eq!(p.views.as_deref(), Some("1M views"));
+
+        let stripped = super::offline_watch_page_from("dQw4w9WgXcQ", None, Some(&seed_with_badge));
+        assert_eq!(stripped.views, None);
 
         let fallback = super::offline_watch_page_from("dQw4w9WgXcQ", None, None);
         assert_eq!(fallback.title, "dQw4w9WgXcQ");

@@ -16,15 +16,15 @@ use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
 use objc2_av_foundation::{
     AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest,
-    AVMediaCharacteristicLegible, AVMediaSelectionGroup, AVPlayer, AVPlayerItem,
+    AVMediaCharacteristicLegible, AVMediaSelectionGroup, AVMediaTypeVideo, AVPlayer, AVPlayerItem,
     AVPlayerItemPlaybackStalledNotification, AVPlayerItemStatus, AVPlayerLayer,
     AVPlayerTimeControlStatus, AVURLAsset,
 };
 use objc2_core_foundation::CGSize;
 use objc2_core_media::CMTime;
 use objc2_foundation::{
-    NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSOperationQueue,
-    NSRect, NSString, NSTimer, NSURL, ns_string,
+    NSData, NSError, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol,
+    NSOperationQueue, NSRect, NSString, NSTimer, NSURL, ns_string,
 };
 
 /// Forward buffer (seconds): 2 at the start, so the first picture comes fast, then enough
@@ -38,10 +38,25 @@ const AUTO_FLOOR: u32 = 480;
 /// Stalls after which Auto may use the lowest sizes.
 pub const STALLS_FOR_LOW: u32 = 3;
 
+struct HlsManifests {
+    master: Vec<u8>,
+    video: Option<Vec<u8>>,
+    audio: Option<Vec<u8>>,
+}
+
+fn hls_resource_body<'a>(manifests: &'a HlsManifests, path: &str) -> Option<&'a [u8]> {
+    match path {
+        "/master.m3u8" | "" => Some(manifests.master.as_slice()),
+        "/video.m3u8" => manifests.video.as_deref(),
+        "/audio.m3u8" => manifests.audio.as_deref(),
+        _ => None,
+    }
+}
+
 define_class!(
     #[unsafe(super(NSObject))]
     #[name = "MicaHlsLoader"]
-    #[ivars = Vec<u8>]
+    #[ivars = HlsManifests]
     struct HlsLoader;
 
     unsafe impl NSObjectProtocol for HlsLoader {}
@@ -53,18 +68,33 @@ define_class!(
             _loader: &AVAssetResourceLoader,
             req: &AVAssetResourceLoadingRequest,
         ) -> bool {
-            let body = self.ivars();
+            let manifests = self.ivars();
             // SAFETY: plain property calls on the request AVFoundation passed in.
             unsafe {
-                if let Some(info) = req.contentInformationRequest() {
-                    info.setContentType(Some(ns_string!("public.m3u-playlist")));
-                    info.setContentLength(body.len() as i64);
-                    info.setByteRangeAccessSupported(false);
+                let path = req
+                    .request()
+                    .URL()
+                    .and_then(|u| u.path())
+                    .map(|p| p.to_string())
+                    .unwrap_or_default();
+                if let Some(body) = hls_resource_body(manifests, &path) {
+                    if let Some(info) = req.contentInformationRequest() {
+                        info.setContentType(Some(ns_string!("public.m3u-playlist")));
+                        info.setContentLength(body.len() as i64);
+                        info.setByteRangeAccessSupported(false);
+                    }
+                    if let Some(d) = req.dataRequest() {
+                        d.respondWithData(&NSData::with_bytes(body));
+                    }
+                    req.finishLoading();
+                } else {
+                    let err = NSError::errorWithDomain_code_userInfo(
+                        ns_string!("NSURLErrorDomain"),
+                        -1100,
+                        None,
+                    );
+                    req.finishLoadingWithError(Some(&err));
                 }
-                if let Some(d) = req.dataRequest() {
-                    d.respondWithData(&NSData::with_bytes(body));
-                }
-                req.finishLoading();
             }
             true
         }
@@ -72,8 +102,16 @@ define_class!(
 );
 
 impl HlsLoader {
-    fn new(master: String) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(master.into_bytes());
+    fn new(master: String, local_playlists: Option<(String, String)>) -> Retained<Self> {
+        let (video, audio) = match local_playlists {
+            Some((v, a)) => (Some(v.into_bytes()), Some(a.into_bytes())),
+            None => (None, None),
+        };
+        let this = Self::alloc().set_ivars(HlsManifests {
+            master: master.into_bytes(),
+            video,
+            audio,
+        });
         // SAFETY: `init` on a freshly allocated NSObject subclass.
         unsafe { msg_send![super(this), init] }
     }
@@ -343,13 +381,24 @@ fn remember(
 impl Player {
     /// Start playing `master` (already prepared) from `start` seconds.
     pub fn new(mtm: MainThreadMarker, master: String, start: f64, max_lines: u32) -> Player {
+        Self::new_with_playlists(mtm, master, None, start, max_lines)
+    }
+
+    /// Start playing `master` with optional synthesized Route 2 local playlists (`/video.m3u8`, `/audio.m3u8`).
+    pub fn new_with_playlists(
+        mtm: MainThreadMarker,
+        master: String,
+        local_playlists: Option<(String, String)>,
+        start: f64,
+        max_lines: u32,
+    ) -> Player {
         let gain = if crate::state::get::<mica_core::settings::StableVolume>() {
             mica_core::loudness::gain(mica_core::loudness::master_lufs(&master))
         } else {
             1.0
         };
         let kept_master = master.clone();
-        let loader = HlsLoader::new(master);
+        let loader = HlsLoader::new(master, local_playlists);
         // SAFETY: AVFoundation calls on the main thread with objects we own.
         let asset = unsafe {
             let url = NSURL::URLWithString(ns_string!("mica-hls://local/master.m3u8"))
@@ -665,6 +714,19 @@ impl Player {
     pub fn is_ready(&self) -> bool {
         // SAFETY: property read.
         unsafe { self.item.status() == AVPlayerItemStatus::ReadyToPlay }
+    }
+
+    pub fn is_failed(&self) -> bool {
+        // SAFETY: property read.
+        unsafe { self.item.status() == AVPlayerItemStatus::Failed }
+    }
+
+    #[allow(deprecated)] // asset is ready when checked; matches `legible()`
+    pub fn has_video(&self) -> bool {
+        // SAFETY: reading video tracks on the main thread from the item's asset.
+        unsafe {
+            AVMediaTypeVideo.is_none_or(|mt| !self.item.asset().tracksWithMediaType(mt).is_empty())
+        }
     }
 
     #[allow(deprecated)] // the async loader needs a callback; the item is ready by now
@@ -1095,5 +1157,40 @@ mod tests {
         assert!(out.contains("https://manifest.googlevideo.com/audio.m3u8"));
         assert!(!out.contains("https://manifest.googlevideo.com/video.m3u8"));
         assert!(!out.contains("RESOLUTION="));
+    }
+
+    #[test]
+    fn hls_loader_dispatches_master_video_and_audio_paths() {
+        let m = HlsManifests {
+            master: b"master".to_vec(),
+            video: Some(b"video".to_vec()),
+            audio: Some(b"audio".to_vec()),
+        };
+        assert_eq!(
+            hls_resource_body(&m, "/master.m3u8"),
+            Some(b"master".as_slice())
+        );
+        assert_eq!(hls_resource_body(&m, ""), Some(b"master".as_slice()));
+        assert_eq!(
+            hls_resource_body(&m, "/video.m3u8"),
+            Some(b"video".as_slice())
+        );
+        assert_eq!(
+            hls_resource_body(&m, "/audio.m3u8"),
+            Some(b"audio".as_slice())
+        );
+        assert_eq!(hls_resource_body(&m, "/other.m3u8"), None);
+
+        let remote_only = HlsManifests {
+            master: b"master".to_vec(),
+            video: None,
+            audio: None,
+        };
+        assert_eq!(
+            hls_resource_body(&remote_only, "/master.m3u8"),
+            Some(b"master".as_slice())
+        );
+        assert_eq!(hls_resource_body(&remote_only, "/video.m3u8"), None);
+        assert_eq!(hls_resource_body(&remote_only, "/audio.m3u8"), None);
     }
 }

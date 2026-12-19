@@ -356,6 +356,8 @@ struct Session {
     notice: Option<Notice>,
     player: Option<Player>,
     raw_master: Option<String>,
+    /// Route 2 synthesized local HLS video/audio playlists (`mica-hls://local/{video,audio}.m3u8`).
+    local_playlists: Option<(String, String)>,
     /// Completed local download on disk when playing offline.
     local_path: Option<std::path::PathBuf>,
     /// The storyboard answer that came with `raw_master`, and when both were fetched.
@@ -466,6 +468,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             notice: None,
             player: None,
             raw_master: None,
+            local_playlists: None,
             local_path: None,
             spec: None,
             stream_at: std::time::Instant::now(),
@@ -534,6 +537,12 @@ fn height_setting() -> Height {
     }
 }
 
+struct ReadyStream {
+    raw: String,
+    local_playlists: Option<(String, String)>,
+    live: bool,
+}
+
 fn fetch(id: String, local: Option<std::path::PathBuf>) {
     if let Some(path) = local {
         crate::on_main(move |d| {
@@ -553,14 +562,30 @@ fn fetch(id: String, local: Option<std::path::PathBuf>) {
                 s.spec = st.spec.clone();
                 s.stream_at = st.at;
             });
-            begin(d.mtm(), &st.id, Ok((st.raw, false)));
+            begin(
+                d.mtm(),
+                &st.id,
+                Ok(ReadyStream {
+                    raw: st.raw,
+                    local_playlists: None,
+                    live: false,
+                }),
+            );
         });
         return;
     }
     crate::runtime().spawn(async move {
         let r = data::playable_full(&id).await;
         let (r, spec, tracks) = match r {
-            Ok(f) => (Ok((f.master, f.live)), f.storyboard, f.captions),
+            Ok(f) => (
+                Ok(ReadyStream {
+                    raw: f.master,
+                    local_playlists: f.local_playlists,
+                    live: f.live,
+                }),
+                f.storyboard,
+                f.captions,
+            ),
             Err(e) => (Err(e), None, Vec::new()),
         };
         crate::on_main(move |d| {
@@ -578,15 +603,16 @@ fn fetch(id: String, local: Option<std::path::PathBuf>) {
     });
 }
 
-fn begin(mtm: MainThreadMarker, id: &str, r: Result<(String, bool), YtError>) {
+fn begin(mtm: MainThreadMarker, id: &str, r: Result<ReadyStream, YtError>) {
     if with(|s| s.id != id).unwrap_or(true) {
         return;
     }
     match r {
-        Ok((raw, live)) => {
+        Ok(stream) => {
             with(|s| {
-                s.raw_master = Some(raw);
-                s.live = live;
+                s.raw_master = Some(stream.raw);
+                s.local_playlists = stream.local_playlists;
+                s.live = stream.live;
             });
             if let Err(e) = launch(mtm, None) {
                 show_error(mtm, &e);
@@ -598,10 +624,11 @@ fn begin(mtm: MainThreadMarker, id: &str, r: Result<(String, bool), YtError>) {
 
 /// Build the player for the current height at `at` (or the saved position).
 fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
-    let Some((id, raw, local_path, height, host, live)) = with(|s| {
+    let Some((id, raw, local_playlists, local_path, height, host, live)) = with(|s| {
         (
             s.id.clone(),
             s.raw_master.clone(),
+            s.local_playlists.clone(),
             s.local_path.clone(),
             s.height,
             s.host.clone(),
@@ -642,9 +669,18 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         let raw = raw.ok_or(YtError::NoPlayableFormat)?;
         let low_ok = with(|s| s.low_ok).unwrap_or(false);
         let audio_only = is_audio_only();
-        let master = crate::timed("prepare master", || {
+        let master = match crate::timed("prepare master", || {
             player::prepare_with(&raw, height, low_ok, audio_only)
-        })?;
+        }) {
+            Ok(m) => m,
+            Err(YtError::NoPlayableFormat) if audio_only => {
+                AUDIO_ONLY.set(false);
+                crate::timed("prepare master", || {
+                    player::prepare_with(&raw, height, low_ok, false)
+                })?
+            }
+            Err(e) => return Err(e),
+        };
         let backing = host.window().map_or(2.0, |w| w.backingScaleFactor());
         let lines = match height {
             Height::Fixed(h) => h,
@@ -654,7 +690,9 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
             Height::Auto => 1080,
         };
         NSURLCache::sharedURLCache().setMemoryCapacity(0);
-        crate::timed("Player::new", || Player::new(mtm, master, start, lines))
+        crate::timed("Player::new", || {
+            Player::new_with_playlists(mtm, master, local_playlists, start, lines)
+        })
     };
     p.set_live(live);
     if with(|s| std::mem::take(&mut s.hold)).unwrap_or(false) {
@@ -1238,6 +1276,10 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
             )
         })
         .flatten(),
+        Act::AudioOnly => {
+            toggle_audio_only();
+            None
+        }
         Act::Captions => {
             toggle_captions();
             None
@@ -1360,21 +1402,34 @@ pub(crate) fn clear_backdrop() {
     with(|s| s.pic.setBackgroundColor(None));
 }
 
-/// Poll (every 30 ms, cheap) until the layer has a frame, then fade the video in over
-/// the poster and tell the page.
+/// Poll (every 30 ms, cheap) until the layer has a frame (or audio-only item is ready),
+/// then fade the video in over the poster and tell the page.
 fn await_first_frame() {
     let block = block2::RcBlock::new(|t: NonNull<NSTimer>| {
         // SAFETY: the timer passed to its own block.
         let t = unsafe { t.as_ref() };
         let state = with(|s| {
-            s.player
-                .as_ref()
-                .map(|p| (p.ready_for_display(), p.layer().opacity() < 1.0))
+            let p = s.player.as_ref()?;
+            if p.is_failed() {
+                return Some((true, true));
+            }
+            let local_audio = s.local_path.as_ref().is_some_and(|path| {
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("m4a"))
+            });
+            let audio_only = is_audio_only() || local_audio || (p.is_ready() && !p.has_video());
+            let done = if audio_only {
+                p.is_ready()
+            } else {
+                p.ready_for_display()
+            };
+            Some((done, audio_only))
         })
         .flatten();
         match state {
             None => t.invalidate(),
-            Some((true, _)) => {
+            Some((true, audio_only)) => {
                 t.invalidate();
                 with(|s| {
                     if let Some(p) = &s.player {
@@ -1382,7 +1437,7 @@ fn await_first_frame() {
                             p.pause();
                         }
                         let l = p.layer();
-                        if is_audio_only() {
+                        if audio_only {
                             l.setOpacity(0.0);
                         } else {
                             l.setOpacity(1.0);
@@ -1398,9 +1453,11 @@ fn await_first_frame() {
                 });
                 crate::navprobe::mark("first_frame");
                 crate::spaces::report("video picture, playing");
-                crate::with_app(|d| d.watch_first_frame());
+                if !audio_only {
+                    crate::with_app(|d| d.watch_first_frame());
+                }
             }
-            Some(_) => {}
+            Some((false, _)) => {}
         }
     });
     // SAFETY: the block only touches main-thread state.
@@ -1612,8 +1669,8 @@ pub(crate) fn space_leave(id: &str) -> Option<Left> {
             }
             None => (0.0, !s.hold),
         };
-        let stream = match (&s.raw_master, s.live) {
-            (Some(raw), false) => Some(crate::spaces::Stream {
+        let stream = match (&s.raw_master, s.live, &s.local_playlists) {
+            (Some(raw), false, None) => Some(crate::spaces::Stream {
                 id: s.id.clone(),
                 raw: raw.clone(),
                 spec: s.spec.clone(),

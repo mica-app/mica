@@ -781,22 +781,23 @@ define_class!(
             })
         }
 
-        #[unsafe(method(toggleAudioOnly:))]
-        fn toggle_audio_only(&self, _s: Option<&AnyObject>) {
-            guard(crate::playback::toggle_audio_only)
-        }
-
         #[unsafe(method(paste:))]
         fn paste_url(&self, _s: Option<&AnyObject>) {
             guard(|| {
                 if crate::lockin::app_locked() {
                     return;
                 }
-                let editing = self
-                    .ivars()
-                    .window
-                    .get()
-                    .and_then(|w| w.firstResponder())
+                let Some(key) = NSApplication::sharedApplication(self.mtm()).keyWindow() else {
+                    return;
+                };
+                let Some(ours) = self.ivars().window.get() else {
+                    return;
+                };
+                if *key != **ours {
+                    return;
+                }
+                let editing = key
+                    .firstResponder()
                     .and_then(|r| r.downcast::<NSText>().ok())
                     .is_some_and(|t| t.isEditable() && !t.isHiddenOrHasHiddenAncestor());
                 if editing {
@@ -2802,7 +2803,12 @@ impl Delegate {
         {
             self.store_page("home", items);
         }
-        if state::get::<mica_core::settings::HideWatched>()
+        let is_downloads = matches!(
+            *self.ivars().route.borrow(),
+            Route::Page(i) if SIDE[i] == "Downloads"
+        );
+        if !is_downloads
+            && state::get::<mica_core::settings::HideWatched>()
             && let Ok(items) = r
         {
             state::with_store(

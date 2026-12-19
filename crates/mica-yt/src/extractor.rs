@@ -13,8 +13,7 @@ use std::time::SystemTime;
 const SIDX_CAP: usize = 512 * 1024;
 
 /// Virtual URIs referenced inside synthesized local HLS master playlists.
-pub const LOCAL_VIDEO_URI: &str = "mica-hls://local/video.m3u8";
-pub const LOCAL_AUDIO_URI: &str = "mica-hls://local/audio.m3u8";
+pub use crate::hls::{LOCAL_AUDIO_URI, LOCAL_VIDEO_URI};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteKind {

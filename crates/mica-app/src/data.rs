@@ -131,22 +131,27 @@ pub async fn watch(id: &str) -> Result<WatchPage, YtError> {
     Ok(parse_watch(id, &v))
 }
 
-fn master_text(master: mica_yt::Master) -> String {
+fn split_master(master: mica_yt::Master) -> (String, Option<(String, String)>) {
     match master {
-        mica_yt::Master::Remote { text, .. } => text,
-        mica_yt::Master::Local { master, .. } => master,
+        mica_yt::Master::Remote { text, .. } => (text, None),
+        mica_yt::Master::Local {
+            master,
+            video_playlist,
+            audio_playlist,
+        } => (master, Some((video_playlist, audio_playlist))),
     }
 }
 
 /// The unfiltered HLS master for `id` (route chain: plan §6).
 pub async fn playable_master(id: &str) -> Result<String, YtError> {
     let p = client()?.player(id).await?;
-    Ok(master_text(p.master))
+    Ok(split_master(p.master).0)
 }
 
 /// What `playable_full` answers with.
 pub struct Full {
     pub master: String,
+    pub local_playlists: Option<(String, String)>,
     pub storyboard: Option<String>,
     pub live: bool,
     pub captions: Vec<mica_yt::innertube::CaptionTrack>,
@@ -158,6 +163,13 @@ impl std::fmt::Debug for Full {
         f.debug_struct("Full")
             .field("live", &self.live)
             .field("captions", &self.captions.len())
+            .field(
+                "local_playlists",
+                &self
+                    .local_playlists
+                    .as_ref()
+                    .map(|(video, audio)| (video.len(), audio.len())),
+            )
             .finish()
     }
 }
@@ -166,8 +178,10 @@ impl std::fmt::Debug for Full {
 pub async fn playable_full(id: &str) -> Result<Full, YtError> {
     let p = client()?.player(id).await?;
     let live = p.details.as_ref().is_some_and(|d| d.is_live);
+    let (master, local_playlists) = split_master(p.master);
     Ok(Full {
-        master: master_text(p.master),
+        master,
+        local_playlists,
         storyboard: p.storyboard,
         live,
         captions: p.captions,
@@ -353,18 +367,24 @@ mod tests {
     }
 
     #[test]
-    fn master_text_handles_remote_and_local() {
+    fn split_master_handles_remote_and_local() {
         let remote = mica_yt::Master::Remote {
             url: "https://manifest.googlevideo.com/m.m3u8".into(),
             text: "#EXTM3U\nremote\n".into(),
         };
-        assert_eq!(master_text(remote), "#EXTM3U\nremote\n");
+        assert_eq!(split_master(remote), ("#EXTM3U\nremote\n".into(), None));
 
         let local = mica_yt::Master::Local {
             master: "#EXTM3U\nlocal\n".into(),
             video_playlist: "#EXTM3U\nvideo\n".into(),
             audio_playlist: "#EXTM3U\naudio\n".into(),
         };
-        assert_eq!(master_text(local), "#EXTM3U\nlocal\n");
+        assert_eq!(
+            split_master(local),
+            (
+                "#EXTM3U\nlocal\n".into(),
+                Some(("#EXTM3U\nvideo\n".into(), "#EXTM3U\naudio\n".into()))
+            )
+        );
     }
 }

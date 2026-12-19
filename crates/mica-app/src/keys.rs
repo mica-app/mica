@@ -20,6 +20,7 @@ pub enum Act {
     Start,
     End,
     Frame(i32),
+    AudioOnly,
     NextVideo,
     PrevVideo,
     Search,
@@ -121,6 +122,12 @@ const TABLE: &[Row] = &[
     row(Act::End, &["end"], None, "End  End of the video"),
     row(Act::Frame(-1), &[","], None, ",  Back one frame"),
     row(Act::Frame(1), &["."], None, ".  Forward one frame"),
+    row(
+        Act::AudioOnly,
+        &["a"],
+        Some("playback.audio_only"),
+        "A  Audio only",
+    ),
     row(Act::NextVideo, &["shift+n"], None, "Shift N  Next video"),
     row(
         Act::PrevVideo,
@@ -210,6 +217,7 @@ mod tests {
             (".", true, Act::Speed(1)),
             (",", false, Act::Frame(-1)),
             (".", false, Act::Frame(1)),
+            ("a", false, Act::AudioOnly),
             ("home", false, Act::Start),
             ("end", false, Act::End),
             ("n", true, Act::NextVideo),

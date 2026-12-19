@@ -9,6 +9,10 @@ use crate::innertube::{Format, media_url_allowed};
 use crate::sidx::SidxBox;
 use std::collections::HashSet;
 
+/// Virtual URIs referenced inside locally synthesized HLS master playlists.
+pub const LOCAL_VIDEO_URI: &str = "mica-hls://local/video.m3u8";
+pub const LOCAL_AUDIO_URI: &str = "mica-hls://local/audio.m3u8";
+
 #[derive(Debug, Clone, Copy)]
 pub struct Cap {
     /// Keep variants whose short side (min of width, height) is at most this, so portrait
@@ -265,6 +269,18 @@ fn uri_attr_ok(a: &[(&str, &str)]) -> bool {
     get(a, "URI").is_none_or(media_url_allowed)
 }
 
+/// A `#EXT-X-MEDIA` URI attribute must be a trusted media URL, or for `TYPE=AUDIO` the exact
+/// locally synthesized audio playlist URI.
+fn media_uri_attr_ok(a: &[(&str, &str)]) -> bool {
+    get(a, "URI").is_none_or(|u| {
+        media_url_allowed(u) || (get(a, "TYPE") == Some("AUDIO") && u == LOCAL_AUDIO_URI)
+    })
+}
+
+fn variant_uri_ok(u: &str) -> bool {
+    clean(u) && (media_url_allowed(u) || u == LOCAL_VIDEO_URI)
+}
+
 /// Master-playlist tags that never carry a URI and may pass through unchanged.
 const SAFE_TAGS: &[&str] = &[
     "#EXTM3U",
@@ -298,7 +314,7 @@ impl<'a> Entry<'a> {
                 attrs: Some(a),
                 uri: Some(u),
                 ..
-            } if clean(u) && media_url_allowed(u) => Some((variant_of(a)?, a, *u)),
+            } if variant_uri_ok(u) => Some((variant_of(a)?, a, *u)),
             _ => None,
         }
     }
@@ -378,7 +394,7 @@ pub fn filter(master: &str, cap: Cap) -> Result<Filtered, YtError> {
     let mut groups: HashSet<(&str, &str)> = HashSet::new();
     for e in &entries {
         if let Entry::Media { attrs: Some(a), .. } = e
-            && uri_attr_ok(a)
+            && media_uri_attr_ok(a)
             && let (Some(t), Some(g)) = (get(a, "TYPE"), get(a, "GROUP-ID"))
         {
             groups.insert((t, g));
@@ -433,7 +449,7 @@ pub fn filter(master: &str, cap: Cap) -> Result<Filtered, YtError> {
             Entry::Media { line, attrs } => {
                 let ok = attrs.as_ref().is_some_and(|a| {
                     let g = get(a, "GROUP-ID").unwrap_or("");
-                    uri_attr_ok(a)
+                    media_uri_attr_ok(a)
                         && match get(a, "TYPE") {
                             Some("AUDIO") => audio.contains(g),
                             Some("SUBTITLES") => cap.keep_subtitles && subs.contains(g),
@@ -499,7 +515,7 @@ fn audio_only<'a>(
             Entry::Media { attrs: Some(a), .. }
                 if get(a, "TYPE") == Some("AUDIO") && get(a, "GROUP-ID") == Some(group) =>
             {
-                get(a, "URI").filter(|u| media_url_allowed(u))
+                get(a, "URI").filter(|u| media_url_allowed(u) || *u == LOCAL_AUDIO_URI)
             }
             _ => None,
         })
@@ -850,5 +866,70 @@ mod tag_allowlist_tests {
             synthesize_from_sidx(&video, &video_sidx, &audio, &audio_sidx, "v.m3u8", "a.m3u8"),
             Err(YtError::NoPlayableFormat)
         );
+    }
+
+    #[test]
+    fn filter_allows_synthesized_local_uris_and_rejects_other_mica_hls_uris() {
+        let (video, video_sidx, audio, audio_sidx) = sample_video_audio();
+        let hls = synthesize_from_sidx(
+            &video,
+            &video_sidx,
+            &audio,
+            &audio_sidx,
+            LOCAL_VIDEO_URI,
+            LOCAL_AUDIO_URI,
+        )
+        .unwrap();
+
+        let filtered = filter(&hls.master, Cap::new(1080)).unwrap();
+        assert_eq!(filtered.dropped_keys, 0);
+        assert_eq!(filtered.dropped_unsafe, 0);
+        assert!(filtered.text.contains(LOCAL_VIDEO_URI));
+        assert!(filtered.text.contains(LOCAL_AUDIO_URI));
+
+        let audio_only = filter(
+            &hls.master,
+            Cap {
+                audio_only: true,
+                ..Cap::new(1080)
+            },
+        )
+        .unwrap();
+        assert!(audio_only.text.contains(LOCAL_AUDIO_URI));
+        assert!(!audio_only.text.contains(LOCAL_VIDEO_URI));
+
+        for bad in [
+            hls.master
+                .replace(LOCAL_VIDEO_URI, "mica-hls://local/evil.m3u8"),
+            hls.master
+                .replace(LOCAL_AUDIO_URI, "mica-hls://local/evil.m3u8"),
+            hls.master
+                .replace(LOCAL_VIDEO_URI, "mica-hls://other/video.m3u8"),
+            hls.master
+                .replace(LOCAL_AUDIO_URI, "mica-hls://local/video.m3u8"),
+            hls.master
+                .replace(LOCAL_VIDEO_URI, "mica-hls://local/audio.m3u8"),
+        ] {
+            assert_eq!(
+                filter(&bad, Cap::new(1080)).unwrap_err(),
+                YtError::NoPlayableFormat,
+                "{bad}"
+            );
+        }
+
+        // Non-audio tags must never accept mica-hls:// URIs.
+        let bad_sub = format!(
+            "{}\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"sub\",NAME=\"en\",URI=\"{LOCAL_AUDIO_URI}\"\n",
+            hls.master.trim_end()
+        );
+        let filtered_sub = filter(
+            &bad_sub,
+            Cap {
+                keep_subtitles: true,
+                ..Cap::new(1080)
+            },
+        )
+        .unwrap();
+        assert!(!filtered_sub.text.contains("TYPE=SUBTITLES"));
     }
 }

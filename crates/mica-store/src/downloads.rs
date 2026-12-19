@@ -208,13 +208,14 @@ impl Store {
         })
     }
 
-    /// Total bytes accounted for across all downloads (`bytes_total` when `done`,
-    /// otherwise `bytes_done`).
+    /// Total bytes accounted for across active and completed downloads (`bytes_total` when
+    /// `done`, otherwise `bytes_done`, excluding `failed` rows).
     pub fn total_download_bytes(&self) -> Result<i64> {
         self.read(|c| {
             Ok(c.query_row(
                 "SELECT COALESCE(SUM(CASE WHEN state = 'done' THEN bytes_total ELSE bytes_done END), 0)
-                 FROM download",
+                 FROM download
+                 WHERE state != 'failed'",
                 [],
                 |r| r.get(0),
             )?)
@@ -303,6 +304,8 @@ mod tests {
 
         s.set_download_state("d2", "failed", Some("network timeout"), None)
             .unwrap();
+        // Failed rows are excluded from total_download_bytes().
+        assert_eq!(s.total_download_bytes().unwrap(), 1000);
         let listed = s.list_downloads().unwrap();
         assert_eq!(listed[0].id, "d2");
         assert_eq!(listed[0].state, "failed");
@@ -314,7 +317,7 @@ mod tests {
         assert_eq!(listed[1].finished_at, Some(1500));
 
         s.remove_download("d1").unwrap();
-        assert_eq!(s.total_download_bytes().unwrap(), 250);
+        assert_eq!(s.total_download_bytes().unwrap(), 0);
         assert_eq!(s.list_downloads().unwrap().len(), 1);
     }
 }
