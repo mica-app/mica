@@ -3,6 +3,7 @@
 //! playlists and segments stay absolute https and AVFoundation fetches them itself.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -23,7 +24,7 @@ use objc2_core_foundation::CGSize;
 use objc2_core_media::CMTime;
 use objc2_foundation::{
     NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSOperationQueue,
-    NSRect, NSTimer, NSURL, ns_string,
+    NSRect, NSString, NSTimer, NSURL, ns_string,
 };
 
 /// Forward buffer (seconds): 2 at the start, so the first picture comes fast, then enough
@@ -156,6 +157,16 @@ fn without_low(master: &str, floor: u32) -> String {
 /// The master AVPlayer gets for `height`. `low_ok`: the network is slow, so Auto may go
 /// below [`AUTO_FLOOR`].
 pub fn prepare(raw_master: &str, height: Height, low_ok: bool) -> Result<String, YtError> {
+    prepare_with(raw_master, height, low_ok, false)
+}
+
+/// Like [`prepare`], optionally filtering down to the single AAC audio-only rendition.
+pub fn prepare_with(
+    raw_master: &str,
+    height: Height,
+    low_ok: bool,
+    audio_only: bool,
+) -> Result<String, YtError> {
     let (lines, fixed) = match height {
         Height::Auto => (1080, false),
         Height::Fixed(h) => (h, true),
@@ -163,7 +174,11 @@ pub fn prepare(raw_master: &str, height: Height, low_ok: bool) -> Result<String,
     let mut cap = Cap::new(lines);
     cap.keep_subtitles = true;
     cap.vp9_above_1080 = lines > 1080 && crate::hires::available();
+    cap.audio_only = audio_only;
     let f = hls::filter(raw_master, cap)?;
+    if audio_only {
+        return Ok(f.text);
+    }
     let text = best_first(&f.text, fixed);
     Ok(if fixed || low_ok {
         text
@@ -259,8 +274,8 @@ pub struct Player {
     player: Retained<AVPlayer>,
     item: Retained<AVPlayerItem>,
     layer: Retained<AVPlayerLayer>,
-    // Kept alive: AVFoundation holds its delegate weakly.
-    _loader: Retained<HlsLoader>,
+    // Kept alive: AVFoundation holds its delegate weakly (`None` for local files).
+    _loader: Option<Retained<HlsLoader>>,
     stall_obs: Retained<ProtocolObject<dyn NSObjectProtocol>>,
     stalls: Rc<Cell<u32>>,
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
@@ -335,10 +350,8 @@ impl Player {
         };
         let kept_master = master.clone();
         let loader = HlsLoader::new(master);
-        let stalls = Rc::new(Cell::new(0));
-        let buffer = Rc::new(Cell::new(BUFFER_START));
         // SAFETY: AVFoundation calls on the main thread with objects we own.
-        unsafe {
+        let asset = unsafe {
             let url = NSURL::URLWithString(ns_string!("mica-hls://local/master.m3u8"))
                 .expect("constant url");
             let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
@@ -346,10 +359,46 @@ impl Player {
             asset
                 .resourceLoader()
                 .setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(&queue));
-            let item = AVPlayerItem::playerItemWithAsset(&asset, mtm);
-            item.setPreferredForwardBufferDuration(BUFFER_START);
-            let lines = f64::from(max_lines);
-            item.setPreferredMaximumResolution(CGSize::new(lines * 16.0 / 9.0, lines));
+            asset
+        };
+        Self::from_asset(
+            mtm,
+            &asset,
+            Some(loader),
+            kept_master,
+            start,
+            Some(max_lines),
+            gain,
+        )
+    }
+
+    /// Start playing a completed local media file from `start` seconds without `HlsLoader`.
+    pub fn new_local(mtm: MainThreadMarker, path: &Path, start: f64) -> Player {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        // SAFETY: `url` is a valid file NSURL created on the main thread.
+        let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) };
+        Self::from_asset(mtm, &asset, None, String::new(), start, None, 1.0)
+    }
+
+    fn from_asset(
+        mtm: MainThreadMarker,
+        asset: &AVURLAsset,
+        loader: Option<Retained<HlsLoader>>,
+        master: String,
+        start: f64,
+        max_lines: Option<u32>,
+        gain: f32,
+    ) -> Player {
+        let stalls = Rc::new(Cell::new(0));
+        let buffer = Rc::new(Cell::new(BUFFER_START));
+        // SAFETY: AVFoundation calls on the main thread with objects we own.
+        unsafe {
+            let item = AVPlayerItem::playerItemWithAsset(asset, mtm);
+            if let Some(max_lines) = max_lines {
+                item.setPreferredForwardBufferDuration(BUFFER_START);
+                let lines = f64::from(max_lines);
+                item.setPreferredMaximumResolution(CGSize::new(lines * 16.0 / 9.0, lines));
+            }
             let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
             player.setAllowsExternalPlayback(true);
             let kept = prefs();
@@ -410,11 +459,11 @@ impl Player {
                 stalls,
                 buffer,
                 stuck: Cell::new((0.0, 0)),
-                lines: Cell::new(max_lines),
+                lines: Cell::new(max_lines.unwrap_or(0)),
                 live: Cell::new(false),
                 gain,
                 began: Cell::new(start),
-                master: kept_master,
+                master,
                 sound: std::cell::RefCell::new(None),
                 #[cfg(feature = "test-hooks")]
                 probe,
@@ -426,7 +475,7 @@ impl Player {
     /// nothing, and leaves the ordinary sound, for a live stream or a film without an AAC
     /// rendition. `engage` hands the sound over once ours is ready and in step.
     pub fn sound_start(&self, mode: Option<mica_media::cinema_sound::Output>, engage: bool) {
-        if self.live.get() || self.sound.borrow().is_some() {
+        if self.live.get() || self.sound.borrow().is_some() || self.master.is_empty() {
             return;
         }
         let level = prefs().volume * self.gain;
@@ -683,19 +732,24 @@ impl Player {
     /// The window is hidden: no picture is drawn (the layer lets go of the player) and the
     /// stream drops to 360p; audio goes on.
     pub fn set_visible(&self, visible: bool) {
-        let lines = if visible { self.lines.get() } else { 360 };
-        let l = f64::from(lines);
         // SAFETY: plain property writes on the main thread.
         unsafe {
             self.layer
                 .setPlayer(if visible { Some(&self.player) } else { None });
-            self.item
-                .setPreferredMaximumResolution(CGSize::new(l * 16.0 / 9.0, l));
+            if self._loader.is_some() {
+                let lines = if visible { self.lines.get() } else { 360 };
+                let l = f64::from(lines);
+                self.item
+                    .setPreferredMaximumResolution(CGSize::new(l * 16.0 / 9.0, l));
+            }
         }
     }
 
     /// The picture got bigger or smaller: ask for a stream that fits (docs/ui-build-2.md).
     pub fn fit_lines(&self, lines: u32) {
+        if self._loader.is_none() {
+            return;
+        }
         let old = self.lines.get();
         if lines.abs_diff(old) * 10 < old {
             return;
@@ -876,7 +930,11 @@ impl Player {
         if std::env::var_os("MICA_TEST_QUALITY").is_some() {
             self.log_quality(pos);
         }
-        if self.buffer.get() < BUFFER_STEADY && pos > self.began.get() + 8.0 && !self.is_live() {
+        if self._loader.is_some()
+            && self.buffer.get() < BUFFER_STEADY
+            && pos > self.began.get() + 8.0
+            && !self.is_live()
+        {
             self.buffer.set(BUFFER_STEADY);
             // SAFETY: plain property write on the main thread.
             unsafe { self.item.setPreferredForwardBufferDuration(BUFFER_STEADY) };
@@ -1023,5 +1081,19 @@ mod tests {
     fn fixed_keeps_only_the_best() {
         let s = best_first(M, true);
         assert!(s.contains("a/hi") && !s.contains("a/low"));
+    }
+
+    #[test]
+    fn prepare_with_audio_only_keeps_aac_rendition_only() {
+        let master = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",NAME=\"English\",DEFAULT=YES,URI=\"https://manifest.googlevideo.com/audio.m3u8\"\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f,mp4a.40.2\",AUDIO=\"a1\"\n",
+            "https://manifest.googlevideo.com/video.m3u8\n",
+        );
+        let out = prepare_with(master, Height::Auto, false, true).expect("audio only master");
+        assert!(out.contains("https://manifest.googlevideo.com/audio.m3u8"));
+        assert!(!out.contains("https://manifest.googlevideo.com/video.m3u8"));
+        assert!(!out.contains("RESOLUTION="));
     }
 }

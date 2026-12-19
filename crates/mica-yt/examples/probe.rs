@@ -38,8 +38,12 @@ async fn main() {
                 continue;
             }
         };
-        let mica_yt::Master::Remote { url, text: master } = &p.master;
-        let host = url.split('/').nth(2).unwrap_or("?");
+        let (host, master) = match &p.master {
+            mica_yt::Master::Remote { url, text } => {
+                (url.split('/').nth(2).unwrap_or("?"), text.as_str())
+            }
+            mica_yt::Master::Local { master, .. } => ("local", master.as_str()),
+        };
         println!(
             "   route={} master_host={host} expires_in={:?}s captions={}",
             p.route,

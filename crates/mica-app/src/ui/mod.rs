@@ -57,6 +57,8 @@ use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
 
+thread_local!(static PENDING_ROUTE: RefCell<Option<Route>> = const { RefCell::new(None) });
+
 struct Paging {
     generation: u64,
     /// A search (else a topic page) continues with this token.
@@ -308,7 +310,8 @@ define_class!(
                     };
                     side_index(name).map(Route::Page)
                 });
-                self.navigate(first.unwrap_or(Route::Home));
+                let initial = PENDING_ROUTE.take().or(first).unwrap_or(Route::Home);
+                self.navigate(initial);
                 self.spaces_restore();
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 test_tour();
@@ -366,6 +369,17 @@ define_class!(
                     crate::playback::window_hidden(false);
                 }
                 true
+            })
+        }
+
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            guard(|| {
+                for url in urls.iter() {
+                    if let Some(s) = url.absoluteString() {
+                        self.open_intake_str(&s.to_string());
+                    }
+                }
             })
         }
     }
@@ -764,6 +778,39 @@ define_class!(
                     return;
                 };
                 crate::downloads::start(self, &row);
+            })
+        }
+
+        #[unsafe(method(toggleAudioOnly:))]
+        fn toggle_audio_only(&self, _s: Option<&AnyObject>) {
+            guard(crate::playback::toggle_audio_only)
+        }
+
+        #[unsafe(method(paste:))]
+        fn paste_url(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                if crate::lockin::app_locked() {
+                    return;
+                }
+                let editing = self
+                    .ivars()
+                    .window
+                    .get()
+                    .and_then(|w| w.firstResponder())
+                    .and_then(|r| r.downcast::<NSText>().ok())
+                    .is_some_and(|t| t.isEditable() && !t.isHiddenOrHasHiddenAncestor());
+                if editing {
+                    return;
+                }
+                let pb = NSPasteboard::generalPasteboard();
+                // SAFETY: framework constant, only read.
+                let Some(text) = pb.stringForType(unsafe { NSPasteboardTypeString }) else {
+                    return;
+                };
+                let s = text.to_string();
+                if !self.open_intake_str(&s) && !s.trim().is_empty() {
+                    self.toast("Clipboard doesn't contain a YouTube link.");
+                }
             })
         }
 
@@ -2837,15 +2884,40 @@ impl Delegate {
         }
     }
 
+    fn open_intake_str(&self, raw: &str) -> bool {
+        let Some(intake) = crate::links::parse_intake(raw) else {
+            return false;
+        };
+        if crate::lockin::app_locked() {
+            return true;
+        }
+        let route = match intake {
+            crate::links::Intake::Watch(id) => Route::Watch(id),
+            crate::links::Intake::Short(id) => Route::Shorts(id),
+            crate::links::Intake::Channel(id) => Route::Channel(id),
+        };
+        if self.built() {
+            self.navigate(route);
+            if std::env::var_os("MICA_TEST_WINDOW").is_none()
+                && let Some(w) = self.ivars().window.get()
+            {
+                w.makeKeyAndOrderFront(None);
+            }
+        } else {
+            PENDING_ROUTE.set(Some(route));
+        }
+        true
+    }
+
     fn load_watch(&self, id: String) {
         let generation = self.ivars().generation.get();
         crate::runtime().spawn(async move {
             let r = data::watch(&id).await;
-            crate::on_main(move |d| d.on_watch(generation, r));
+            crate::on_main(move |d| d.on_watch(generation, &id, r));
         });
     }
 
-    fn on_watch(&self, generation: u64, r: Result<WatchPage, YtError>) {
+    fn on_watch(&self, generation: u64, id: &str, r: Result<WatchPage, YtError>) {
         if generation != self.ivars().generation.get() {
             return;
         }
@@ -2857,6 +2929,20 @@ impl Delegate {
                 Ok(p)
             }
         });
+        let r = match r {
+            Ok(page) => Ok(page),
+            Err(_) if crate::downloads::local_file(id).is_some() => {
+                let seed = self
+                    .ivars()
+                    .watch
+                    .borrow()
+                    .as_ref()
+                    .filter(|w| w.page.id == id)
+                    .map(|w| w.page.clone());
+                Ok(crate::watch::offline_watch_page(id, seed.as_ref()))
+            }
+            Err(e) => Err(e),
+        };
         match r {
             Ok(mut page) => {
                 crate::lockin::strip_page(&mut page);

@@ -27,7 +27,9 @@ const IMPLEMENTED: &[&str] = &[
     "view.command_bar",
     "view.customize",
     "view.theme",
+    "file.new_playlist",
     "file.export",
+    "file.import",
     "file.import_google",
     "file.import_history",
     "edit.search",
@@ -44,13 +46,26 @@ const IMPLEMENTED: &[&str] = &[
     "go.playlists",
     "go.watch_later",
     "go.downloads",
+    "video.watch_later",
     "video.copy_link",
+    "video.download",
     "window.minimize",
+    "help.shortcuts",
     "help.intro",
+    "help.error_log",
+    "playback.play_pause",
+    "playback.back_10",
+    "playback.forward_10",
+    "playback.slower",
+    "playback.faster",
+    "playback.mute",
     "playback.pip",
     "playback.captions",
     "playback.cinema",
     "playback.fill_screen",
+    "playback.audio_only",
+    "playback.theatre",
+    "playback.full_screen_video",
 ];
 
 /// Place a `go.*` command opens: History, Watch later and Playlists are Library tabs,
@@ -99,11 +114,21 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "view.command_bar" => crate::palette::toggle(mtm),
         "view.customize" => crate::customize::toggle(mtm),
         "view.theme" => crate::settings::show(mtm, Some(Pane::Appearance), Some("themes")),
+        "help.shortcuts" => crate::settings::show(mtm, Some(Pane::Shortcuts), None),
         "help.intro" => crate::startup::replay_intro(mtm),
+        "playback.play_pause" => crate::playback::act(crate::keys::Act::PlayPause),
+        "playback.back_10" => crate::playback::act(crate::keys::Act::Seek(-10)),
+        "playback.forward_10" => crate::playback::act(crate::keys::Act::Seek(10)),
+        "playback.slower" => crate::playback::act(crate::keys::Act::Speed(-1)),
+        "playback.faster" => crate::playback::act(crate::keys::Act::Speed(1)),
+        "playback.mute" => crate::playback::act(crate::keys::Act::Mute),
         "playback.pip" => crate::playback::toggle_pip(),
         "playback.captions" => crate::playback::toggle_captions(),
         "playback.cinema" => crate::cinema::toggle(),
         "playback.fill_screen" => crate::playback::act(crate::keys::Act::Fill),
+        "playback.audio_only" => crate::playback::toggle_audio_only(),
+        "playback.theatre" => crate::playback::act(crate::keys::Act::Theatre),
+        "playback.full_screen_video" => crate::playback::act(crate::keys::Act::Full),
         "window.minimize" => {
             if let Some(w) = NSApplication::sharedApplication(mtm).keyWindow() {
                 w.performMiniaturize(none);
@@ -119,13 +144,18 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
             let action: Option<Sel> = match other {
                 "edit.search" => Some(sel!(focusSearch:)),
                 "app.incognito" => Some(sel!(toggleIncognito:)),
+                "file.new_playlist" => Some(sel!(newPlaylist:)),
+                "file.import" => Some(sel!(importSubscriptions:)),
                 "file.import_google" => Some(sel!(importGoogleAccount:)),
                 "file.import_history" => Some(sel!(importSubscriptions:)),
                 "view.sidebar" => Some(sel!(toggleSidebar:)),
                 "view.reload" => Some(sel!(refreshPage:)),
                 "go.back" => Some(sel!(goBack:)),
                 "go.forward" => Some(sel!(goForward:)),
+                "video.watch_later" => Some(sel!(saveWatchLater:)),
                 "video.copy_link" => Some(sel!(copyLink:)),
+                "video.download" => Some(sel!(downloadVideo:)),
+                "help.error_log" => Some(sel!(showLog:)),
                 _ => None,
             };
             if let Some(a) = action {
@@ -390,5 +420,41 @@ mod tests {
         let (k, m) = key_equivalent("cmd+shift+i").expect("shortcut");
         assert_eq!(k, "i");
         assert!(m.contains(NSEventModifierFlags::Command | NSEventModifierFlags::Shift));
+    }
+
+    #[test]
+    fn newly_wired_commands_are_implemented_and_unbuilt_stay_disabled() {
+        for id in [
+            "file.new_playlist",
+            "file.import",
+            "video.watch_later",
+            "video.download",
+            "playback.play_pause",
+            "playback.back_10",
+            "playback.forward_10",
+            "playback.slower",
+            "playback.faster",
+            "playback.mute",
+            "playback.audio_only",
+            "playback.theatre",
+            "playback.full_screen_video",
+            "help.shortcuts",
+            "help.error_log",
+        ] {
+            assert!(is_implemented(id), "{id} should be implemented");
+        }
+        for id in [
+            "view.focus_mode",
+            "video.add_to_queue",
+            "video.add_to_playlist",
+            "video.subscribe",
+            "video.not_interested",
+            "video.hide_channel",
+            "playback.prev_chapter",
+            "playback.next_chapter",
+            "help.features",
+        ] {
+            assert!(!is_implemented(id), "{id} should stay disabled");
+        }
     }
 }

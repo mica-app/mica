@@ -28,7 +28,7 @@ async fn main() {
             println!("{} FAIL", it.video_id);
             continue;
         };
-        let mica_yt::Master::Remote { text, .. } = &p.master;
+        let text = p.master.text();
         let mut rows = BTreeSet::new();
         for l in text.lines().filter(|l| l.starts_with("#EXT-X-STREAM-INF:")) {
             let codec = attr(l, "CODECS")

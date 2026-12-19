@@ -5,9 +5,10 @@
 use mica_store::{HistoryRow, PlaylistRow, VideoRow, WATCH_LATER};
 use mica_yt::feed::VideoItem;
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadOnly, sel};
+use objc2::runtime::AnyObject;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{NSSize, NSString, ns_string};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSSize, NSString, ns_string};
 
 use crate::state;
 use crate::theme::*;
@@ -106,6 +107,67 @@ fn clock(s: i64) -> String {
     } else {
         format!("{m}:{s:02}")
     }
+}
+
+fn fmt_bytes(b: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    if b >= GB {
+        format!("{:.1} GB", b as f64 / GB as f64)
+    } else if b >= MB {
+        format!("{} MB", b / MB)
+    } else if b >= KB {
+        format!("{} KB", b / KB)
+    } else {
+        format!("{b} B")
+    }
+}
+
+fn short_title(title: &str) -> String {
+    const MAX_CHARS: usize = 42;
+    let mut chars = title.chars();
+    let head: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MicaDownloadsTarget"]
+    struct DownloadsTarget;
+
+    unsafe impl NSObjectProtocol for DownloadsTarget {}
+
+    impl DownloadsTarget {
+        #[unsafe(method(manageDownloads:))]
+        fn manage_downloads(&self, sender: Option<&NSButton>) {
+            crate::guard(|| {
+                let Some(b) = sender else { return };
+                crate::with_app(|d| d.downloads_menu(b));
+            });
+        }
+    }
+);
+
+thread_local! {
+    static DL_TARGET: std::cell::RefCell<Option<Retained<DownloadsTarget>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn downloads_target(mtm: MainThreadMarker) -> Retained<DownloadsTarget> {
+    DL_TARGET.with_borrow_mut(|slot| {
+        slot.get_or_insert_with(|| {
+            let obj = DownloadsTarget::alloc(mtm);
+            // SAFETY: `init` on a freshly allocated NSObject subclass.
+            unsafe { msg_send![obj, init] }
+        })
+        .clone()
+    })
 }
 
 const TITLE_Y: f64 = 58.0;
@@ -554,7 +616,26 @@ impl Delegate {
                 self.layout_page_head(self.views().head.frame().size.width);
                 self.load_playlists()
             }
-            "Downloads" => self.load_downloads(),
+            "Downloads" => {
+                let target = downloads_target(self.mtm());
+                let t: &AnyObject = &target;
+                let b = pill_button(
+                    self.mtm(),
+                    "Remove…",
+                    Some(t),
+                    sel!(manageDownloads:),
+                    false,
+                );
+                identify(&b, "action");
+                b.setFrameSize(NSSize::new(
+                    b.attributedTitle().size().width.ceil() + 32.0,
+                    36.0,
+                ));
+                b.setHidden(true);
+                self.views().head.addSubview(&b);
+                self.layout_page_head(self.views().head.frame().size.width);
+                self.load_downloads()
+            }
             "Subscriptions" => {
                 self.subscriptions_head();
                 self.load_subscriptions()
@@ -599,38 +680,116 @@ impl Delegate {
 
     pub(crate) fn load_downloads(&self) {
         use mica_core::downloads::DownloadState;
-        self.load_store("No downloads yet. Open a video and click Download.", |s| {
-            Ok(s.list_downloads_with_videos()?
-                .into_iter()
-                .map(|(dl, vid)| {
-                    let mut item = vid.as_ref().map_or_else(
-                        || VideoItem {
-                            id: dl.video_id.clone(),
-                            title: dl.video_id.clone(),
-                            ..Default::default()
-                        },
-                        item_from_row,
-                    );
-                    let status = match DownloadState::parse(&dl.state) {
-                        Some(DownloadState::Done) => format!("Downloaded · {}", dl.quality),
-                        Some(DownloadState::Queued) => "Queued".into(),
-                        Some(DownloadState::Fetching | DownloadState::Joining) => {
-                            if dl.bytes_total > 0 {
-                                let pct = (dl.bytes_done.saturating_mul(100) / dl.bytes_total)
-                                    .clamp(0, 100);
-                                format!("Downloading {pct}%")
-                            } else {
-                                "Downloading…".into()
+        let generation = self.ivars().generation.get();
+        self.set_empty_line("No downloads yet. Open a video and click Download.");
+        self.show_status("Loading…", false);
+        state::with_store(
+            |s| {
+                Ok(s.list_downloads_with_videos()?
+                    .into_iter()
+                    .map(|(dl, vid)| {
+                        let mut item = vid.as_ref().map_or_else(
+                            || VideoItem {
+                                id: dl.video_id.clone(),
+                                title: dl.video_id.clone(),
+                                ..Default::default()
+                            },
+                            item_from_row,
+                        );
+                        let status = match DownloadState::parse(&dl.state) {
+                            Some(DownloadState::Done) => {
+                                if dl
+                                    .part_paths
+                                    .as_deref()
+                                    .is_some_and(|p| !std::path::Path::new(p).is_file())
+                                {
+                                    "File missing".into()
+                                } else if dl.bytes_total > 0 {
+                                    format!(
+                                        "Downloaded · {} · {}",
+                                        dl.quality,
+                                        fmt_bytes(dl.bytes_total as u64)
+                                    )
+                                } else {
+                                    format!("Downloaded · {}", dl.quality)
+                                }
                             }
+                            Some(DownloadState::Queued) => "Queued".into(),
+                            Some(DownloadState::Fetching | DownloadState::Joining) => {
+                                if dl.bytes_total > 0 {
+                                    let pct = (dl.bytes_done.saturating_mul(100) / dl.bytes_total)
+                                        .clamp(0, 100);
+                                    format!("Downloading {pct}%")
+                                } else {
+                                    "Downloading…".into()
+                                }
+                            }
+                            Some(DownloadState::Paused) => "Paused".into(),
+                            _ => "Failed".into(),
+                        };
+                        item.views = Some(status);
+                        item
+                    })
+                    .collect::<Vec<_>>())
+            },
+            move |d, r| {
+                if generation != d.ivars().generation.get() {
+                    return;
+                }
+                match r {
+                    Some(items) => {
+                        if let Some(b) = tagged(&d.views().head, "action") {
+                            b.setHidden(items.is_empty());
                         }
-                        Some(DownloadState::Paused) => "Paused".into(),
-                        _ => "Failed".into(),
-                    };
-                    item.views = Some(status);
-                    item
-                })
-                .collect())
-        });
+                        d.on_videos(generation, Ok(items));
+                    }
+                    None => d.show_status("Couldn't read your library. Try again.", true),
+                }
+            },
+        );
+    }
+
+    fn downloads_menu(&self, anchor: &NSButton) {
+        use mica_core::downloads::DownloadState;
+        let items = self.ivars().items.borrow().clone();
+        if items.is_empty() {
+            self.toast("No downloads to remove.");
+            return;
+        }
+        let mut entries = Vec::with_capacity(items.len() + 2);
+        for item in &items {
+            let id = item.id.clone();
+            let title = short_title(&item.title);
+            let active = matches!(
+                crate::downloads::status(&id).map(|(s, _, _, _)| s),
+                Some(DownloadState::Queued | DownloadState::Fetching | DownloadState::Joining)
+            );
+            if active {
+                entries.push(crate::ui::Entry::item(
+                    format!("Cancel “{title}”"),
+                    false,
+                    move || crate::downloads::cancel(&id),
+                ));
+            } else {
+                entries.push(crate::ui::Entry::item(
+                    format!("Remove “{title}”"),
+                    false,
+                    move || crate::downloads::remove(&id),
+                ));
+            }
+        }
+        entries.push(crate::ui::Entry::Sep);
+        entries.push(crate::ui::Entry::item(
+            "Remove all downloads".into(),
+            false,
+            crate::downloads::remove_all,
+        ));
+        crate::ui::popup(
+            self.mtm(),
+            &entries,
+            anchor,
+            NSPoint::new(0.0, anchor.bounds().size.height + 4.0),
+        );
     }
 
     pub(crate) fn load_playlist(&self, id: String, empty: &'static str) {
@@ -993,5 +1152,18 @@ mod tests {
         let i = item_from_row(&v);
         assert_eq!(i.length.as_deref(), Some("1:02:15"));
         assert_eq!(i.channel, "c");
+    }
+
+    #[test]
+    fn bytes_and_titles_format_cleanly() {
+        assert_eq!(fmt_bytes(500), "500 B");
+        assert_eq!(fmt_bytes(4096), "4 KB");
+        assert_eq!(fmt_bytes(42 * 1024 * 1024), "42 MB");
+        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+        assert_eq!(short_title("Short"), "Short");
+        assert_eq!(
+            short_title("A very long video title that should be truncated cleanly"),
+            "A very long video title that should be tru…"
+        );
     }
 }

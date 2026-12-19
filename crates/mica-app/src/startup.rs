@@ -200,6 +200,8 @@ pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
         return;
     }
 
+    crate::updater::check_in_background();
+
     let mode = launch::resolve_mode(&*sink, flags);
     let Some(content) = window.contentView() else {
         eprintln!("mica: the window has no content view; no launch animation");

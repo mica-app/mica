@@ -288,7 +288,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["music", "podcast", "m4a"],
         Toggle,
         Some("download_audio_only"),
-        Dl
+        Now
     ),
     row!(
         "addon_sponsorblock",
@@ -898,7 +898,7 @@ pub const SPECS: &[SettingSpec] = &[
             ("unlimited", "No limit")
         ]),
         Some("storage_limit"),
-        Dl
+        Now
     ),
     row!(
         "embed_metadata",
@@ -1856,5 +1856,31 @@ mod tests {
         assert!(ids("privacy suggest").contains(&"search_suggestions_online"));
         assert!(ids("   ").is_empty());
         assert!(ids("zzzz").is_empty());
+    }
+
+    #[test]
+    fn downloads_availability_matches_wired_settings() {
+        assert_eq!(
+            find("download_audio_only").map(|s| s.availability),
+            Some(Availability::Now)
+        );
+        assert_eq!(
+            find("storage_limit").map(|s| s.availability),
+            Some(Availability::Now)
+        );
+        for unbuilt in [
+            "download_quality",
+            "download_format",
+            "embed_metadata",
+            "embed_chapters",
+            "embed_subtitles",
+            "wifi_only",
+        ] {
+            assert_eq!(
+                find(unbuilt).map(|s| s.availability),
+                Some(Availability::Downloads),
+                "{unbuilt} should remain Availability::Downloads until wired"
+            );
+        }
     }
 }

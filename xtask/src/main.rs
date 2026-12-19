@@ -269,6 +269,17 @@ fn info_plist(icon: bool) -> String {
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>{version}</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>{BUNDLE_ID}.url</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mica</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>{version}</string>
 	<key>LSApplicationCategoryType</key>
@@ -300,6 +311,8 @@ mod tests {
             let p = info_plist(icon);
             for k in [
                 "CFBundleIdentifier</key>\n\t<string>app.mica.Mica",
+                "CFBundleURLTypes</key>",
+                "<string>mica</string>",
                 "LSMinimumSystemVersion</key>\n\t<string>14.0",
                 "MallocSpaceEfficient</key>\n\t\t<string>1",
                 "NSPrincipalClass</key>\n\t<string>NSApplication",

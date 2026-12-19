@@ -233,6 +233,9 @@ impl Delegate {
             page.views = v.views;
             page.published = v.published;
         }
+        if page.title.is_empty() && crate::downloads::local_file(id).is_some() {
+            page = offline_watch_page(id, Some(&page));
+        }
         self.build_watch(page, true);
         crate::navprobe::mark("skeleton");
     }
@@ -1819,6 +1822,54 @@ pub(crate) fn clock(s: u64) -> String {
     }
 }
 
+/// Minimal `WatchPage` built from stored SQLite metadata when offline for a downloaded video.
+pub(crate) fn offline_watch_page(id: &str, seed: Option<&WatchPage>) -> WatchPage {
+    let stored = crate::state::read_now(|s| {
+        s.list_downloads_with_videos().map(|rows| {
+            rows.into_iter()
+                .find(|(dl, _)| dl.video_id == id)
+                .and_then(|(_, v)| v)
+        })
+    })
+    .flatten();
+    offline_watch_page_from(id, stored, seed)
+}
+
+fn offline_watch_page_from(
+    id: &str,
+    stored: Option<mica_store::VideoRow>,
+    seed: Option<&WatchPage>,
+) -> WatchPage {
+    let mut page = seed.cloned().unwrap_or_else(|| WatchPage {
+        id: id.to_owned(),
+        ..WatchPage::default()
+    });
+    page.id = id.to_owned();
+    if let Some(v) = stored {
+        if page.title.is_empty() && !v.title.is_empty() {
+            page.title = v.title;
+        }
+        if page.channel.is_empty()
+            && let Some(ch) = v.channel_title
+        {
+            page.channel = ch;
+        }
+        if page.channel_id.is_none() {
+            page.channel_id = v.channel_id;
+        }
+        if page.views.is_none() {
+            page.views = v.views;
+        }
+    }
+    if page.title.is_empty() {
+        page.title = id.to_owned();
+    }
+    if page.description.is_empty() {
+        page.description = "Playing downloaded copy offline.".to_owned();
+    }
+    page
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1847,5 +1898,27 @@ mod tests {
         assert_eq!(super::clock(0), "0:00");
         assert_eq!(super::clock(220), "3:40");
         assert_eq!(super::clock(3735), "1:02:15");
+    }
+
+    #[test]
+    fn offline_watch_page_uses_stored_row_then_id_fallback() {
+        let row = mica_store::VideoRow {
+            id: "dQw4w9WgXcQ".into(),
+            title: "Offline Title".into(),
+            channel_id: Some("UCuAXFkgsw1L7xaCfnd5JJOw".into()),
+            channel_title: Some("Channel".into()),
+            views: Some("1M views".into()),
+            ..Default::default()
+        };
+        let p = super::offline_watch_page_from("dQw4w9WgXcQ", Some(row), None);
+        assert_eq!(p.id, "dQw4w9WgXcQ");
+        assert_eq!(p.title, "Offline Title");
+        assert_eq!(p.channel, "Channel");
+        assert_eq!(p.channel_id.as_deref(), Some("UCuAXFkgsw1L7xaCfnd5JJOw"));
+        assert_eq!(p.views.as_deref(), Some("1M views"));
+
+        let fallback = super::offline_watch_page_from("dQw4w9WgXcQ", None, None);
+        assert_eq!(fallback.title, "dQw4w9WgXcQ");
+        assert!(!fallback.description.is_empty());
     }
 }

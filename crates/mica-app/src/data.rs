@@ -131,11 +131,17 @@ pub async fn watch(id: &str) -> Result<WatchPage, YtError> {
     Ok(parse_watch(id, &v))
 }
 
+fn master_text(master: mica_yt::Master) -> String {
+    match master {
+        mica_yt::Master::Remote { text, .. } => text,
+        mica_yt::Master::Local { master, .. } => master,
+    }
+}
+
 /// The unfiltered HLS master for `id` (route chain: plan §6).
 pub async fn playable_master(id: &str) -> Result<String, YtError> {
     let p = client()?.player(id).await?;
-    let mica_yt::extractor::Master::Remote { text, .. } = p.master;
-    Ok(text)
+    Ok(master_text(p.master))
 }
 
 /// What `playable_full` answers with.
@@ -160,9 +166,8 @@ impl std::fmt::Debug for Full {
 pub async fn playable_full(id: &str) -> Result<Full, YtError> {
     let p = client()?.player(id).await?;
     let live = p.details.as_ref().is_some_and(|d| d.is_live);
-    let mica_yt::extractor::Master::Remote { text, .. } = p.master;
     Ok(Full {
-        master: text,
+        master: master_text(p.master),
         storyboard: p.storyboard,
         live,
         captions: p.captions,
@@ -345,5 +350,21 @@ mod tests {
         let out = interleave(vec![vec![v("a"), v("b"), v("c")], vec![v("x"), v("a")]]);
         let ids: Vec<_> = out.iter().map(|v| v.id.as_str()).collect();
         assert_eq!(ids, ["a", "x", "b", "c"]);
+    }
+
+    #[test]
+    fn master_text_handles_remote_and_local() {
+        let remote = mica_yt::Master::Remote {
+            url: "https://manifest.googlevideo.com/m.m3u8".into(),
+            text: "#EXTM3U\nremote\n".into(),
+        };
+        assert_eq!(master_text(remote), "#EXTM3U\nremote\n");
+
+        let local = mica_yt::Master::Local {
+            master: "#EXTM3U\nlocal\n".into(),
+            video_playlist: "#EXTM3U\nvideo\n".into(),
+            audio_playlist: "#EXTM3U\naudio\n".into(),
+        };
+        assert_eq!(master_text(local), "#EXTM3U\nlocal\n");
     }
 }

@@ -11,6 +11,14 @@ pub(crate) enum Target {
     Web(String),
 }
 
+/// An incoming link opened via `mica://` or pasted into the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Intake {
+    Watch(String),
+    Short(String),
+    Channel(String),
+}
+
 fn host_and_rest(url: &str) -> Option<(String, &str)> {
     let lower = url.get(..8)?.to_ascii_lowercase();
     let after = if lower.starts_with("https://") {
@@ -65,6 +73,66 @@ fn percent_decode(s: &str) -> String {
 /// What a clicked address means, or `None` for anything that must not open.
 pub(crate) fn resolve(raw: &str) -> Option<Target> {
     resolve_depth(raw, 0)
+}
+
+fn valid_channel_id(s: &str) -> bool {
+    s.len() == 24
+        && s.starts_with("UC")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Parse an external or pasted link (`mica://watch?v=...`, `mica://video/...`, or YouTube URLs).
+pub(crate) fn parse_intake(raw: &str) -> Option<Intake> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
+        return None;
+    }
+    if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("mica://"))
+    {
+        let rest = &trimmed[7..];
+        let (path_part, query_part) = rest.split_once('?').unwrap_or((rest, ""));
+        let path = path_part
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/');
+        let mut segs = path.split('/');
+        return match segs.next()? {
+            "watch" => {
+                let q = format!("?{query_part}");
+                let id = query_value(&q, "v")?;
+                valid_id(&id).then_some(Intake::Watch(id))
+            }
+            "video" => {
+                let id = segs.next()?.split('#').next().unwrap_or("");
+                (segs.next().is_none() && valid_id(id)).then(|| Intake::Watch(id.to_owned()))
+            }
+            "shorts" => {
+                let id = segs.next()?.split('#').next().unwrap_or("");
+                (segs.next().is_none() && valid_id(id)).then(|| Intake::Short(id.to_owned()))
+            }
+            "channel" => {
+                let id = segs.next()?.split('#').next().unwrap_or("");
+                (segs.next().is_none() && valid_channel_id(id))
+                    .then(|| Intake::Channel(id.to_owned()))
+            }
+            _ => None,
+        };
+    }
+    if let Some(link) = mica_core::searchbox::link(trimmed) {
+        return Some(match link {
+            mica_core::searchbox::Link::Video(id) => Intake::Watch(id),
+            mica_core::searchbox::Link::Short(id) => Intake::Short(id),
+            mica_core::searchbox::Link::Channel(id) => Intake::Channel(id),
+        });
+    }
+    match resolve(trimmed) {
+        Some(Target::Video(id)) => Some(Intake::Watch(id)),
+        _ => None,
+    }
 }
 
 fn resolve_depth(raw: &str, depth: u8) -> Option<Target> {
@@ -199,5 +267,50 @@ mod tests {
         assert_eq!(got[1].0, "https://example.com/x");
         assert_eq!(got[2], ("1:02:15", Target::Seek(3735)));
         assert_eq!(got.len(), 3);
+    }
+
+    #[test]
+    fn parse_intake_handles_mica_scheme_and_youtube_urls() {
+        assert_eq!(
+            parse_intake("mica://watch?v=dQw4w9WgXcQ"),
+            Some(Intake::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_intake("  MICA://watch/?v=dQw4w9WgXcQ&t=42#top  "),
+            Some(Intake::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_intake("mica://video/dQw4w9WgXcQ"),
+            Some(Intake::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_intake("mica://video/dQw4w9WgXcQ?t=10"),
+            Some(Intake::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_intake("mica://shorts/dQw4w9WgXcQ"),
+            Some(Intake::Short("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_intake("mica://channel/UCuAXFkgsw1L7xaCfnd5JJOw"),
+            Some(Intake::Channel("UCuAXFkgsw1L7xaCfnd5JJOw".into()))
+        );
+        assert_eq!(
+            parse_intake("https://youtu.be/dQw4w9WgXcQ?t=5"),
+            Some(Intake::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_intake("https://www.youtube.com/shorts/dQw4w9WgXcQ"),
+            Some(Intake::Short("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_intake("https://www.youtube.com/redirect?q=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ"),
+            Some(Intake::Watch("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(parse_intake("mica://watch?v=bad"), None);
+        assert_eq!(parse_intake("mica://video/too-short"), None);
+        assert_eq!(parse_intake("mica://unknown/dQw4w9WgXcQ"), None);
+        assert_eq!(parse_intake("https://example.com/not-youtube"), None);
+        assert_eq!(parse_intake("not a url"), None);
     }
 }

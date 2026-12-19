@@ -56,6 +56,7 @@ mod state;
 mod system;
 mod theme;
 mod ui;
+mod updater;
 mod watch;
 mod watchside;
 

@@ -356,6 +356,8 @@ struct Session {
     notice: Option<Notice>,
     player: Option<Player>,
     raw_master: Option<String>,
+    /// Completed local download on disk when playing offline.
+    local_path: Option<std::path::PathBuf>,
     /// The storyboard answer that came with `raw_master`, and when both were fetched.
     spec: Option<String>,
     stream_at: std::time::Instant,
@@ -397,6 +399,12 @@ thread_local! {
     /// Videos played in the current autoplay chain; a manual open starts a new chain.
     static CHAIN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static AUTOPLAYED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static AUDIO_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether audio-only playback mode is active.
+pub(crate) fn is_audio_only() -> bool {
+    AUDIO_ONLY.get()
 }
 
 /// The next video to autoplay, unless it was already played in this chain (Up next of
@@ -458,6 +466,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             notice: None,
             player: None,
             raw_master: None,
+            local_path: None,
             spec: None,
             stream_at: std::time::Instant::now(),
             live: false,
@@ -501,8 +510,11 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
     }
     // Keys work from the first frame of the page, while the stream is still loading.
     install_runtime(mtm);
-    crate::sponsor::begin(id);
-    fetch(id.to_owned());
+    let local = crate::downloads::local_file(id);
+    if local.is_none() {
+        crate::sponsor::begin(id);
+    }
+    fetch(id.to_owned(), local);
     host
 }
 
@@ -522,7 +534,18 @@ fn height_setting() -> Height {
     }
 }
 
-fn fetch(id: String) {
+fn fetch(id: String, local: Option<std::path::PathBuf>) {
+    if let Some(path) = local {
+        crate::on_main(move |d| {
+            if with(|s| s.id == id).unwrap_or(false) {
+                with(|s| s.local_path = Some(path));
+                if let Err(e) = launch(d.mtm(), None) {
+                    show_error(d.mtm(), &e);
+                }
+            }
+        });
+        return;
+    }
     if let Some(st) = STREAM_OFFER.take().filter(|st| st.id == id && st.fresh()) {
         crate::on_main(move |d| {
             crate::preview::set_storyboard(&st.id, st.spec.as_deref());
@@ -575,10 +598,11 @@ fn begin(mtm: MainThreadMarker, id: &str, r: Result<(String, bool), YtError>) {
 
 /// Build the player for the current height at `at` (or the saved position).
 fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
-    let Some((id, raw, height, host, live)) = with(|s| {
+    let Some((id, raw, local_path, height, host, live)) = with(|s| {
         (
             s.id.clone(),
             s.raw_master.clone(),
+            s.local_path.clone(),
             s.height,
             s.host.clone(),
             s.live,
@@ -594,14 +618,13 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
             }
         }
     });
-    let raw = raw.ok_or(YtError::NoPlayableFormat)?;
-    let low_ok = with(|s| s.low_ok).unwrap_or(false);
-    let master = crate::timed("prepare master", || player::prepare(&raw, height, low_ok))?;
+    let is_local = local_path.as_ref().is_some_and(|p| p.is_file());
     let returned = RESUME_AT
         .with_borrow_mut(Option::take)
         .filter(|(rid, _)| *rid == id)
         .map(|(_, t)| t);
     // A live stream starts at its live edge, whatever was saved or asked for.
+    let live = live && !is_local;
     let start = at.or(returned).filter(|_| !live).unwrap_or_else(|| {
         if state::get::<ResumePlayback>() && !live {
             state::read_now(|s| s.resume_position(&id))
@@ -613,16 +636,26 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     });
     #[cfg(feature = "test-hooks")]
     eprintln!("test: player starts at {start:.1}");
-    let backing = host.window().map_or(2.0, |w| w.backingScaleFactor());
-    let lines = match height {
-        Height::Fixed(h) => h,
-        Height::Auto if state::get::<SmartQuality>() => {
-            ((host.bounds().size.height * backing).ceil() as u32).clamp(360, 1080)
-        }
-        Height::Auto => 1080,
+    let p = if let Some(path) = local_path.as_ref().filter(|p| p.is_file()) {
+        crate::timed("Player::new_local", || Player::new_local(mtm, path, start))
+    } else {
+        let raw = raw.ok_or(YtError::NoPlayableFormat)?;
+        let low_ok = with(|s| s.low_ok).unwrap_or(false);
+        let audio_only = is_audio_only();
+        let master = crate::timed("prepare master", || {
+            player::prepare_with(&raw, height, low_ok, audio_only)
+        })?;
+        let backing = host.window().map_or(2.0, |w| w.backingScaleFactor());
+        let lines = match height {
+            Height::Fixed(h) => h,
+            Height::Auto if state::get::<SmartQuality>() => {
+                ((host.bounds().size.height * backing).ceil() as u32).clamp(360, 1080)
+            }
+            Height::Auto => 1080,
+        };
+        NSURLCache::sharedURLCache().setMemoryCapacity(0);
+        crate::timed("Player::new", || Player::new(mtm, master, start, lines))
     };
-    NSURLCache::sharedURLCache().setMemoryCapacity(0);
-    let p = crate::timed("Player::new", || Player::new(mtm, master, start, lines));
     p.set_live(live);
     if with(|s| std::mem::take(&mut s.hold)).unwrap_or(false) {
         if start > 1.0 {
@@ -811,8 +844,10 @@ fn build_controls(mtm: MainThreadMarker) {
     if let Some(root) = host.layer() {
         root.addSublayer(&shade);
     }
-    let idx = with(|s| QUALITIES.iter().position(|q| q.1 == s.height)).flatten();
-    if let Some(i) = idx {
+    if with(|s| s.local_path.is_some()).unwrap_or(false) {
+        quality.setEnabled(false);
+        quality.setToolTip(Some(&NSString::from_str("Playing offline download")));
+    } else if let Some(i) = with(|s| QUALITIES.iter().position(|q| q.1 == s.height)).flatten() {
         quality.selectItemAtIndex(i as isize);
     }
     with(|s| {
@@ -1347,14 +1382,18 @@ fn await_first_frame() {
                             p.pause();
                         }
                         let l = p.layer();
-                        l.setOpacity(1.0);
-                        crate::ui::motion::animate(
-                            l,
-                            "opacity",
-                            0.0,
-                            1.0,
-                            crate::ui::motion::POINT_SECS,
-                        );
+                        if is_audio_only() {
+                            l.setOpacity(0.0);
+                        } else {
+                            l.setOpacity(1.0);
+                            crate::ui::motion::animate(
+                                l,
+                                "opacity",
+                                0.0,
+                                1.0,
+                                crate::ui::motion::POINT_SECS,
+                            );
+                        }
                     }
                 });
                 crate::navprobe::mark("first_frame");
@@ -1840,6 +1879,9 @@ pub(crate) fn set_quality_for_test(i: usize) {
 }
 
 fn set_quality(i: usize) {
+    if with(|s| s.local_path.is_some()).unwrap_or(false) {
+        return;
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -1859,6 +1901,56 @@ fn set_quality(i: usize) {
         show_error(mtm, &e);
     } else if was_paused == Some(true) {
         with(|s| s.player.as_ref().map(Player::pause));
+    }
+}
+
+/// Toggle audio-only playback mode and reload the active stream if needed.
+pub(crate) fn toggle_audio_only() {
+    let next = !is_audio_only();
+    AUDIO_ONLY.set(next);
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let is_local = with(|s| s.local_path.is_some()).unwrap_or(false);
+    if is_local {
+        with(|s| {
+            if let Some(p) = &s.player {
+                p.layer().setOpacity(if next { 0.0 } else { 1.0 });
+            }
+        });
+        say(mtm, if next { "Audio only" } else { "Video on" });
+        return;
+    }
+    let has_master = with(|s| s.raw_master.is_some()).unwrap_or(false);
+    if !has_master {
+        say(mtm, if next { "Audio only" } else { "Video on" });
+        return;
+    }
+    let (at, was_paused) = with(|s| {
+        s.player
+            .take()
+            .map(|p| ((!p.is_live()).then(|| p.position()), !p.is_playing()))
+    })
+    .flatten()
+    .unzip();
+    let at = at.flatten();
+    match launch(mtm, at) {
+        Ok(()) => {
+            if was_paused == Some(true) {
+                with(|s| s.player.as_ref().map(Player::pause));
+            }
+            say(mtm, if next { "Audio only" } else { "Video on" });
+        }
+        Err(YtError::NoPlayableFormat) if next => {
+            AUDIO_ONLY.set(false);
+            if let Err(e) = launch(mtm, at) {
+                show_error(mtm, &e);
+            } else if was_paused == Some(true) {
+                with(|s| s.player.as_ref().map(Player::pause));
+            }
+            say(mtm, "Audio only isn't available for this video");
+        }
+        Err(e) => show_error(mtm, &e),
     }
 }
 
@@ -1975,7 +2067,7 @@ fn retry() {
         return;
     };
     let _ = mtm;
-    fetch(id);
+    fetch(id.clone(), crate::downloads::local_file(&id));
 }
 
 /// The network is back: a video that failed for want of it starts again.
@@ -2153,6 +2245,8 @@ fn tick() {
     let too_slow = with(|s| {
         let slow = s.height == Height::Auto
             && !s.low_ok
+            && s.local_path.is_none()
+            && !is_audio_only()
             && s.player
                 .as_ref()
                 .is_some_and(|p| p.stalls() >= player::STALLS_FOR_LOW);
@@ -2395,7 +2489,7 @@ pub(crate) fn relayout() {
         objc2_quartz_core::CATransaction::commit();
         let mut filled = false;
         if let Some(p) = &s.player {
-            if s.height == Height::Auto {
+            if s.height == Height::Auto && s.local_path.is_none() && !is_audio_only() {
                 // Full screen and Smart quality off ask for the most; the limit of the
                 // picture applies again as soon as it is neither.
                 let lines = if full || !state::get::<SmartQuality>() {
@@ -3196,5 +3290,15 @@ mod tests {
         assert_eq!((s[0], s[s.len() - 1]), (0.25, 2.0));
         assert_eq!(speed_name(1.0), "Normal");
         assert_eq!(speed_name(0.75), "0.75x");
+    }
+
+    #[test]
+    fn audio_only_toggles_cleanly() {
+        AUDIO_ONLY.set(false);
+        assert!(!is_audio_only());
+        toggle_audio_only();
+        assert!(is_audio_only());
+        toggle_audio_only();
+        assert!(!is_audio_only());
     }
 }
