@@ -1923,9 +1923,8 @@ pub(crate) fn show_captions() {
         if let (Some(p), Some(c)) = (&s.player, &s.controls)
             && c.captions.isEnabled()
         {
-            if crate::macsub::active() {
-                c.captions.selectItemWithTag(crate::macsub::tag());
-            } else {
+            crate::macsub::sync_item(&c.captions);
+            if !crate::macsub::active() {
                 c.captions
                     .selectItemAtIndex(caption_selected(p).map_or(0, |i| i as isize + 1));
             }

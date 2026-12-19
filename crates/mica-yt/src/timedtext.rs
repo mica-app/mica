@@ -204,7 +204,21 @@ pub fn lines_from_words(words: &[Word]) -> Vec<Cue> {
         let space = w.text.starts_with(char::is_whitespace);
         let joined = cur.chars().count() + usize::from(space) + piece.chars().count();
         if !cur.is_empty() && joined > limit(&format!("{cur}{piece}")) {
-            lines.push((first, last, std::mem::take(&mut cur)));
+            // Japanese has no spaces: break after the last comma or full stop if there is one.
+            let at = cur
+                .char_indices()
+                .filter(|(_, c)| matches!(c, '、' | '。' | '，' | '？' | '！'))
+                .map(|(i, c)| i + c.len_utf8())
+                .next_back()
+                .filter(|i| *i < cur.len() && cur[..*i].chars().count() * 3 >= cur.chars().count());
+            match at {
+                Some(i) => {
+                    let tail = cur.split_off(i);
+                    lines.push((first, last, std::mem::replace(&mut cur, tail)));
+                    first = w.start_ms;
+                }
+                None => lines.push((first, last, std::mem::take(&mut cur))),
+            }
         }
         if cur.is_empty() {
             first = w.start_ms;
@@ -370,6 +384,24 @@ mod tests {
         let c = lines_from_words(&words);
         assert!(c.len() >= 3);
         assert!(c.iter().all(|c| c.text.chars().count() <= LINE_CHARS_CJK));
+    }
+
+    #[test]
+    fn a_japanese_line_breaks_after_a_comma_when_it_can() {
+        let w = |a: u32, t: &str| Word {
+            start_ms: a,
+            end_ms: a + 200,
+            text: t.into(),
+        };
+        let words = [
+            w(0, "今日はどうぞ"),
+            w(300, "よろしく、"),
+            w(600, "お願いいたします"),
+            w(900, "僕は大学卒業後"),
+        ];
+        let c = lines_from_words(&words);
+        assert_eq!(c[0].text, "今日はどうぞよろしく、");
+        assert!(c[1].text.starts_with("お願い"));
     }
 
     #[test]

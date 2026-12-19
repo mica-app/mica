@@ -364,6 +364,11 @@ fn save(made: &Made, total: f64) {
         return;
     }
     prune(dir);
+    #[cfg(feature = "test-hooks")]
+    eprintln!(
+        "macsub: saved {} bytes",
+        std::fs::metadata(path).map_or(0, |m| m.len())
+    );
 }
 
 fn prune(dir: &std::path::Path) {
@@ -406,7 +411,7 @@ fn parse_file(text: &str) -> Option<(String, Vec<Cue>)> {
 
 fn file_for(id: &str) -> Option<std::path::PathBuf> {
     crate::data::valid_video_id(id)
-        .then(|| crate::startup::data_folder())
+        .then(crate::startup::data_folder)
         .flatten()
         .map(|d| d.join("captions").join(format!("{id}.tsv")))
 }
@@ -589,6 +594,8 @@ pub(crate) fn start() {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| parse_file(&t))
     {
+        #[cfg(feature = "test-hooks")]
+        eprintln!("macsub: {} lines from file", cues.len());
         let made = Arc::new(Made {
             cues: Arc::new(Mutex::new(cues)),
             stop: AtomicBool::new(false),
@@ -793,11 +800,8 @@ pub(crate) fn extend_menu(pop: &NSPopUpButton, mtm: MainThreadMarker) {
         .clone()
     });
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    let on = RUN.with_borrow(|r| r.as_ref().map(|r| r.made.lang.clone()));
-    let title = match &on {
-        Some(l) => format!("Mac, {}", short_name(l)),
-        None => "Make captions on this Mac".to_owned(),
-    };
+    let on = active();
+    let title = item_title();
     // SAFETY: the target is kept in TARGET; the selector exists on it.
     let it = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -813,7 +817,7 @@ pub(crate) fn extend_menu(pop: &NSPopUpButton, mtm: MainThreadMarker) {
     it.setToolTip(Some(&NSString::from_str(
         "Captions made by this Mac from the video's sound. Nothing is sent anywhere. They may be wrong.",
     )));
-    it.setState(if on.is_some() {
+    it.setState(if on {
         NSControlStateValueOn
     } else {
         NSControlStateValueOff
@@ -835,9 +839,30 @@ pub(crate) fn extend_menu(pop: &NSPopUpButton, mtm: MainThreadMarker) {
     menu.addItem(&head);
 }
 
-/// The menu item that stands for these captions.
-pub(crate) const fn tag() -> isize {
-    MAC_TAG
+fn item_title() -> String {
+    match RUN.with_borrow(|r| r.as_ref().map(|r| r.made.lang.clone())) {
+        // The closed button is narrow: the language's code, the list has its name.
+        Some(l) => format!(
+            "Mac, {}",
+            l.split(['-', '_']).next().unwrap_or("").to_uppercase()
+        ),
+        None => "Make captions on this Mac".to_owned(),
+    }
+}
+
+/// The captions menu shows these captions: their item says which language and is the one
+/// on the closed button; off, it is the plain offer again.
+pub(crate) fn sync_item(pop: &NSPopUpButton) {
+    let Some(it) = pop.menu().and_then(|m| m.itemWithTag(MAC_TAG)) else {
+        return;
+    };
+    it.setTitle(&NSString::from_str(&item_title()));
+    if active() {
+        it.setState(NSControlStateValueOn);
+        pop.selectItemWithTag(MAC_TAG);
+    } else {
+        it.setState(NSControlStateValueOff);
+    }
 }
 
 #[cfg(test)]
