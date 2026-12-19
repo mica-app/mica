@@ -1204,7 +1204,15 @@ pub fn stop() {
 #[cfg(feature = "test-hooks")]
 pub fn is_step(w: &str) -> bool {
     [
-        "sound", "seek:", "pause", "play", "speed:", "quality:", "seeks:",
+        "sound",
+        "seek:",
+        "skip:",
+        "holdskip:",
+        "pause",
+        "play",
+        "speed:",
+        "quality:",
+        "seeks:",
     ]
     .iter()
     .any(|p| w.starts_with(p))
@@ -1221,6 +1229,21 @@ pub fn test_step(w: &str) {
         with_player(|p| p.sound_stop());
     } else if let Some(t) = num("seek:") {
         crate::playback::seek_to(t);
+    } else if let Some(d) = num("skip:") {
+        with_player(|p| p.seek_by(d));
+    } else if let Some(spec) = w.strip_prefix("holdskip:") {
+        // `holdskip:<seconds>:<presses>`: a held arrow, a press every 90 ms.
+        let (d, n) = spec.split_once(':').unwrap_or(("10", "10"));
+        let (d, n) = (
+            d.parse::<f64>().unwrap_or(10.0),
+            n.parse::<u64>().unwrap_or(10),
+        );
+        for k in 0..n {
+            crate::runtime().spawn(async move {
+                tokio::time::sleep(Duration::from_millis(90 * k)).await;
+                crate::on_main(move |_| test_step(&format!("skip:{d}")));
+            });
+        }
     } else if w == "pause" {
         with_player(|p| p.pause());
     } else if w == "play" {

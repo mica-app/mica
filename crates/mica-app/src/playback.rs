@@ -691,6 +691,35 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
             }
             Err(e) => return Err(e),
         };
+        #[cfg(feature = "test-hooks")]
+        if std::env::var_os("MICA_TEST_QUALITY").is_some() {
+            let show = |t: &str| {
+                mica_yt::hls::variants(t)
+                    .iter()
+                    .map(|v| {
+                        format!(
+                            "{}x{}@{} {}k {}",
+                            v.width,
+                            v.height,
+                            v.fps.unwrap_or(0.0),
+                            v.bandwidth / 1000,
+                            v.codecs.split(',').next().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            };
+            eprintln!(
+                "route: {} asks={height:?} raw=[{}] given=[{}]",
+                if local_playlists.is_some() {
+                    "dash-synth"
+                } else {
+                    "hls"
+                },
+                show(&raw),
+                show(&master)
+            );
+        }
         let backing = host.window().map_or(2.0, |w| w.backingScaleFactor());
         let lines = match height {
             Height::Fixed(h) => h,
@@ -2664,6 +2693,15 @@ fn retime_or_quit() {
     });
 }
 
+/// What the quality menu shows: its name, or the real height when the picture is another one.
+fn quality_title(name: &str, asked: Height, shown: u32) -> String {
+    match asked {
+        Height::Auto if shown > 0 => format!("Auto {shown}p"),
+        Height::Fixed(n) if shown > 0 && shown + n / 20 < n => format!("{n}p\u{2192}{shown}p"),
+        _ => name.to_owned(),
+    }
+}
+
 fn refresh() {
     with(|s| {
         let (Some(p), Some(c)) = (&s.player, &s.controls) else {
@@ -2688,6 +2726,23 @@ fn refresh() {
         if c.speed.attributedTitle().string().to_string() != speed {
             c.speed
                 .setAttributedTitle(&crate::ui::attributed(&speed, 14.0, true, BADGE_INK));
+        }
+        if s.local_path.is_none()
+            && let Some(i) = QUALITIES.iter().position(|q| q.1 == s.height)
+        {
+            let shown = p.shown_lines();
+            for (k, (name, _)) in QUALITIES.iter().enumerate() {
+                let want = if k == i {
+                    quality_title(name, s.height, shown)
+                } else {
+                    (*name).to_owned()
+                };
+                if let Some(item) = c.quality.itemAtIndex(k as isize)
+                    && item.title().to_string() != want
+                {
+                    item.setTitle(&NSString::from_str(&want));
+                }
+            }
         }
         let name = chapter_at(&s.chapters, pos).unwrap_or("");
         if c.chapter.stringValue().to_string() != name {
@@ -3614,6 +3669,20 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quality_menu_names_the_real_height() {
+        use super::{Height, quality_title};
+        assert_eq!(quality_title("1080p", Height::Fixed(1080), 1080), "1080p");
+        assert_eq!(quality_title("1080p", Height::Fixed(1080), 1078), "1080p");
+        assert_eq!(
+            quality_title("1080p", Height::Fixed(1080), 480),
+            "1080p\u{2192}480p"
+        );
+        assert_eq!(quality_title("1080p", Height::Fixed(1080), 0), "1080p");
+        assert_eq!(quality_title("Auto", Height::Auto, 720), "Auto 720p");
+        assert_eq!(quality_title("Auto", Height::Auto, 0), "Auto");
+    }
+
     #[test]
     fn the_chapter_name_follows_the_position_and_gaps_skip_the_ends() {
         let ch = vec![

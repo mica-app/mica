@@ -245,6 +245,18 @@ struct JumpState {
 const PATIENCE: f64 = 0.25;
 /// Half the usual 5 seconds between pictures that stand on their own.
 const NEAR: f64 = 2.6;
+/// How late a skip may land: this share of its distance, but not more than `LATER_MAX` s.
+const LATER_SHARE: f64 = 0.25;
+const LATER_MAX: f64 = 5.0;
+
+/// How far after the target a jump may land: `slack` if given, else a share of the distance.
+fn how_late(slack: f64, distance: f64) -> f64 {
+    if slack > 0.0 {
+        slack
+    } else {
+        (distance.abs() * LATER_SHARE).min(LATER_MAX)
+    }
+}
 
 impl Jump {
     fn to(&self, player: &Retained<AVPlayer>, item: &Retained<AVPlayerItem>, t: f64, slack: f64) {
@@ -293,14 +305,18 @@ impl Jump {
             }
         });
         let slack = self.0.slack.get();
-        // Skips are exact: the default lands on the start of a segment, up to 5 seconds early, where
-        // a second press on "forward" went nowhere.
+        // SAFETY: property read on the main thread.
+        let from = unsafe { item.currentTime().seconds() };
+        let later = how_late(slack, t - from);
+        // A skip never lands early (a second press on "forward" went nowhere), but may land
+        // late: a seek to the exact frame decodes from the keyframe before it, and a far one
+        // took 2 to 5 s to show a picture at 4K, against under 1 s when it may use the next keyframe.
         // SAFETY: plain call on the main thread; the handler comes back on the main thread.
         unsafe {
             player.seekToTime_toleranceBefore_toleranceAfter_completionHandler(
                 CMTime::with_seconds(t, 600),
                 CMTime::with_seconds(slack, 600),
-                CMTime::with_seconds(slack, 600),
+                CMTime::with_seconds(later, 600),
                 &done,
             )
         };
@@ -582,6 +598,16 @@ impl Player {
         // SAFETY: property read.
         let s = unsafe { self.player.currentTime().seconds() };
         if s.is_finite() { s.max(0.0) } else { 0.0 }
+    }
+
+    /// The lines of the picture on screen as YouTube names them (a 1920x804 film is 1080p);
+    /// 0 until the first picture.
+    pub fn shown_lines(&self) -> u32 {
+        // SAFETY: property read.
+        let size = unsafe { self.item.presentationSize() };
+        let (w, h) = (size.width, size.height);
+        let lines = if w >= h { h.max(w * 9.0 / 16.0) } else { w };
+        lines.round().max(0.0) as u32
     }
 
     /// 0 until the item knows its length.
@@ -1007,6 +1033,7 @@ impl Player {
         #[cfg(feature = "test-hooks")]
         if std::env::var_os("MICA_TEST_QUALITY").is_some() {
             self.log_quality(pos);
+            self.log_access(pos);
         }
         if self._loader.is_some()
             && self.buffer.get() < BUFFER_STEADY
@@ -1048,22 +1075,37 @@ impl Player {
         let began = std::time::Instant::now();
         let (player, item, probe) = (self.player.clone(), self.item.clone(), self.probe.clone());
         let frames = Cell::new(0);
+        let first = Cell::new(None::<u128>);
+        let waited = Cell::new(0u32);
         let block = RcBlock::new(move |t: NonNull<NSTimer>| {
             // SAFETY: property reads on the main thread; the timer is the block's own.
             unsafe {
                 let now = item.currentTime();
-                if player.timeControlStatus() == AVPlayerTimeControlStatus::Playing
-                    && now.seconds() > to - 12.0
-                    && probe.hasNewPixelBufferForItemTime(now)
-                {
-                    let _ = probe
-                        .copyPixelBufferForItemTime_itemTimeForDisplay(now, std::ptr::null_mut());
-                    frames.set(frames.get() + 1);
-                }
+                let playing = player.timeControlStatus() == AVPlayerTimeControlStatus::Playing;
                 let ms = began.elapsed().as_millis();
-                if frames.get() >= 3 || ms > 15_000 {
+                if first.get().is_none() {
+                    if playing
+                        && now.seconds() > to - 12.0
+                        && probe.hasNewPixelBufferForItemTime(now)
+                    {
+                        let _ = probe.copyPixelBufferForItemTime_itemTimeForDisplay(
+                            now,
+                            std::ptr::null_mut(),
+                        );
+                        frames.set(frames.get() + 1);
+                    }
+                    if frames.get() >= 3 {
+                        first.set(Some(ms));
+                    }
+                } else if !playing {
+                    waited.set(waited.get() + 1);
+                }
+                let done = first.get().is_some_and(|f| ms > f + 12_000);
+                if done || ms > 30_000 {
                     eprintln!(
-                        "jump: to={to:.0} moving after {ms} ms, at {:.1}, lines {}",
+                        "jump: to={to:.0} moving after {} ms, then waited {} ms in 12 s, at {:.1}, lines {}",
+                        first.get().map_or(-1, |f| f as i128),
+                        waited.get() * 8,
                         now.seconds(),
                         item.presentationSize().height
                     );
@@ -1082,6 +1124,41 @@ impl Player {
     pub fn test_dip(&self, bits: f64) {
         // SAFETY: plain property write on the main thread.
         unsafe { self.item.setPreferredPeakBitRate(bits) };
+    }
+
+    /// `MICA_TEST_QUALITY=1`: every 10 s, dropped frames and stalls from the access log and
+    /// the size on screen.
+    fn log_access(&self, pos: f64) {
+        thread_local!(static AT: Cell<Option<std::time::Instant>> = const { Cell::new(None) });
+        if AT.get().is_some_and(|t| t.elapsed().as_secs() < 10) {
+            return;
+        }
+        AT.set(Some(std::time::Instant::now()));
+        // SAFETY: property reads on the main thread.
+        unsafe {
+            let size = self.item.presentationSize();
+            let Some(log) = self.item.accessLog() else {
+                return;
+            };
+            let events = log.events();
+            let dropped: isize = events.iter().map(|e| e.numberOfDroppedVideoFrames()).sum();
+            let stalls: isize = events.iter().map(|e| e.numberOfStalls()).sum();
+            let last = events.lastObject();
+            eprintln!(
+                "access: pos={pos:.0} size={}x{} dropped={dropped} stalls={stalls} events={} indicated={:.1} observed={:.1} switch={:.1} segs={:.0}s mb={:.0} xfer={:.1}s status={}",
+                size.width,
+                size.height,
+                events.len(),
+                last.as_ref().map_or(0.0, |e| e.indicatedBitrate() / 1e6),
+                last.as_ref().map_or(0.0, |e| e.observedBitrate() / 1e6),
+                last.as_ref().map_or(0.0, |e| e.switchBitrate() / 1e6),
+                last.as_ref()
+                    .map_or(0.0, |e| e.segmentsDownloadedDuration()),
+                last.as_ref().map_or(0, |e| e.numberOfBytesTransferred()) as f64 / 1e6,
+                last.as_ref().map_or(0.0, |e| e.transferDuration()),
+                self.player.timeControlStatus().0
+            );
+        }
     }
 
     /// `MICA_TEST_QUALITY=1`: what is on screen and what the player thinks of the network.
@@ -1137,6 +1214,14 @@ mod tests {
     use super::*;
 
     const M: &str = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=256x144\nhttps://a/low\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhttps://a/hi\n";
+
+    #[test]
+    fn exact_skips_may_land_a_little_late_but_only_for_far_jumps() {
+        assert_eq!(how_late(0.0, 4.0), 1.0);
+        assert_eq!(how_late(0.0, -20.0), 5.0);
+        assert_eq!(how_late(0.0, 120.0), LATER_MAX);
+        assert_eq!(how_late(NEAR, 120.0), NEAR);
+    }
 
     #[test]
     fn auto_leaves_the_lowest_sizes_out_only_when_there_are_others() {
