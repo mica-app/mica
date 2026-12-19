@@ -13,7 +13,7 @@ mod pages;
 
 pub use data::{
     CachedBody, ChannelRow, ERROR_LOG_MAX, ErrorEntry, HTTP_CACHE_MAX_BYTES, HistoryRow,
-    PlaylistRow, SEARCH_HISTORY_MAX, StoreSettings, VideoRow, WATCH_LATER,
+    PlaylistRow, ProfileRow, SEARCH_HISTORY_MAX, StoreSettings, VideoRow, WATCH_LATER,
 };
 pub use downloads::DownloadRow;
 pub use pages::{DueFeed, PageItem, StoredPage};

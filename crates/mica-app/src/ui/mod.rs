@@ -597,6 +597,11 @@ define_class!(
             guard(|| self.run_toast_undo())
         }
 
+        #[unsafe(method(homeImportDismiss:))]
+        fn home_import_dismiss(&self, _sender: Option<&AnyObject>) {
+            guard(|| self.home_import_dismissed())
+        }
+
         #[unsafe(method(homeCatUndo:))]
         fn home_cat_undo_clicked(&self, _sender: Option<&AnyObject>) {
             guard(|| self.home_cat_undo())
@@ -1026,6 +1031,7 @@ define_class!(
                                     .iter()
                                     .map(|v| crate::pages::page_from_item(&crate::pages::item_from_row(v)))
                                     .collect();
+                                let topics = crate::pages::topics_page(&plan.home_topics);
                                 state::with_store(
                                     move |s| {
                                         let (subs, hist, wl) = s.import_account_all(
@@ -1036,6 +1042,9 @@ define_class!(
                                         let home_n = page_items.len();
                                         if !page_items.is_empty() {
                                             s.page_put("account:for_you", &page_items)?;
+                                        }
+                                        if !topics.is_empty() {
+                                            s.page_put("account:topics", &topics)?;
                                         }
                                         Ok((subs, hist, wl, home_n))
                                     },

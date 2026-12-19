@@ -44,6 +44,17 @@ pub struct HistoryRow {
     pub seconds_watched: f64,
 }
 
+/// One watched video as Home's personal rows see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileRow {
+    pub video_id: String,
+    pub title: String,
+    pub channel: String,
+    pub channel_id: Option<String>,
+    pub watched_at: i64,
+    pub is_short: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistRow {
     pub id: String,
@@ -125,13 +136,14 @@ fn import_history_rows(
         let ch_title = (!e.channel_title.is_empty()).then_some(e.channel_title.as_str());
         c.execute(
             "INSERT INTO video (id, channel_id, title, channel_title, is_short, is_live, fetched_at)
-             VALUES (?1, ?2, ?3, ?4, 0, 0, ?5)
+             VALUES (?1, ?2, ?3, ?4, ?6, 0, ?5)
              ON CONFLICT(id) DO UPDATE SET
+                 is_short = video.is_short OR excluded.is_short,
                  channel_id = coalesce(video.channel_id, excluded.channel_id),
                  title = CASE WHEN video.title = '' OR video.title = video.id
                               THEN excluded.title ELSE video.title END,
                  channel_title = coalesce(video.channel_title, excluded.channel_title)",
-            params![e.video_id, e.channel_id, e.title, ch_title, now],
+            params![e.video_id, e.channel_id, e.title, ch_title, now, e.is_short],
         )?;
         if !have.insert((e.video_id.clone(), e.watched_at_ms)) {
             continue;
@@ -559,6 +571,29 @@ impl Store {
                 }
             }
             Ok(out)
+        })
+    }
+
+    /// What Home learns from: the newest `limit` history entries with their channel id and
+    /// whether the video is a Short (from the stored video row, when there is one).
+    pub fn history_profile(&self, limit: i64) -> Result<Vec<ProfileRow>> {
+        self.read(move |c| {
+            let mut s = c.prepare(
+                "SELECT h.video_id, h.title, h.channel, v.channel_id, h.watched_at,
+                        coalesce(v.is_short, 0)
+                 FROM history h LEFT JOIN video v ON v.id = h.video_id
+                 WHERE h.deleted = 0 ORDER BY h.watched_at DESC, h.id DESC LIMIT ?1",
+            )?;
+            collect(s.query_map([limit], |r| {
+                Ok(ProfileRow {
+                    video_id: r.get(0)?,
+                    title: r.get(1)?,
+                    channel: r.get(2)?,
+                    channel_id: r.get(3)?,
+                    watched_at: r.get(4)?,
+                    is_short: r.get(5)?,
+                })
+            })?)
         })
     }
 
@@ -1440,6 +1475,7 @@ mod tests {
                 channel_id: Some("UCuAXFkgsw1L7xaCfnd5JJOw".into()),
                 channel_title: "Rick".into(),
                 watched_at_ms: 1_700_000_000_000,
+                is_short: false,
             },
             crate::import::ImportedHistory {
                 video_id: "abcdefghijk".into(),
@@ -1447,6 +1483,7 @@ mod tests {
                 channel_id: Some("UCsBjURrPoezykLs9EqgamOA".into()),
                 channel_title: "Fireship".into(),
                 watched_at_ms: 1_700_000_001_000,
+                is_short: true,
             },
         ];
 
@@ -1479,6 +1516,45 @@ mod tests {
             .map(|h| h.video_id)
             .collect();
         assert_eq!(fts_hits, ["abcdefghijk"]);
+
+        // The Short flag is stored and read back with the channel id.
+        let prof = s.history_profile(10).unwrap();
+        let short = prof.iter().find(|p| p.video_id == "abcdefghijk").unwrap();
+        assert!(short.is_short);
+        assert_eq!(
+            short.channel_id.as_deref(),
+            Some("UCsBjURrPoezykLs9EqgamOA")
+        );
+        assert!(
+            !prof
+                .iter()
+                .find(|p| p.video_id == "dQw4w9WgXcQ")
+                .unwrap()
+                .is_short
+        );
+    }
+
+    /// Manual test helper: `MICA_SEED_JSON=account.json MICA_SEED_DIR=folder cargo test -p
+    /// mica-store seed_account_json -- --ignored` fills `folder/mica.db` the way the account
+    /// import does.
+    #[test]
+    #[ignore]
+    fn seed_account_json() {
+        let (Ok(json), Ok(dir)) = (
+            std::env::var("MICA_SEED_JSON"),
+            std::env::var("MICA_SEED_DIR"),
+        ) else {
+            return;
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan =
+            crate::import::parse_account_import_json(&std::fs::read_to_string(json).unwrap())
+                .unwrap();
+        let s = Store::open(&std::path::Path::new(&dir).join("mica.db")).unwrap();
+        let n = s
+            .import_account_all(&plan.channels, &plan.history, &plan.watch_later)
+            .unwrap();
+        eprintln!("seeded {n:?}");
     }
 
     #[test]
@@ -1554,6 +1630,7 @@ mod tests {
             channel_id: None,
             channel_title: String::new(),
             watched_at_ms: 0,
+            is_short: false,
         };
         let (subs, hist, wl) = s
             .import_account_all(

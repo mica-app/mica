@@ -1736,6 +1736,7 @@ mod tests {
         "look_strength",
         "picture_text",
         "home_follows",
+        "home_import_dismissed",
         "lock_in",
         "lock_auth",
         "caption_place",

@@ -56,6 +56,19 @@ pub(crate) fn item_from_page(p: mica_store::PageItem) -> VideoItem {
     }
 }
 
+/// YouTube's topic chips from the account import, kept as a stored page for Home's subjects.
+pub(crate) fn topics_page(topics: &[String]) -> Vec<mica_store::PageItem> {
+    topics
+        .iter()
+        .enumerate()
+        .map(|(i, t)| mica_store::PageItem {
+            id: format!("topic{i}"),
+            title: t.clone(),
+            ..Default::default()
+        })
+        .collect()
+}
+
 pub(crate) fn page_from_item(v: &VideoItem) -> mica_store::PageItem {
     mica_store::PageItem {
         id: v.id.clone(),

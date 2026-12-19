@@ -123,6 +123,7 @@ const PER_PROFILE: &[&str] = &[
     "look_colour",
     "look_strength",
     "home_follows",
+    "home_import_dismissed",
     "lock_in",
     "lock_auth",
     "picture_text",

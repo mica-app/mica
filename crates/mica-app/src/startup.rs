@@ -327,6 +327,12 @@ fn google_import_from_intro(mtm: MainThreadMarker) {
                     if !page_items.is_empty() {
                         s.page_put("account:for_you", &page_items)?;
                     }
+                    if !plan.home_topics.is_empty() {
+                        s.page_put(
+                            "account:topics",
+                            &crate::pages::topics_page(&plan.home_topics),
+                        )?;
+                    }
                     let mut parts = Vec::new();
                     if subs > 0 {
                         parts.push(format!("{subs} channels"));
