@@ -132,6 +132,31 @@ pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NS
         let mut out = Vec::new();
         Entry::titles(list, &mut out);
         eprintln!("test: menu {out:?}");
+        // MICA_TEST_PICK=<title>: run that item as if it was chosen.
+        if let Ok(pick) = std::env::var("MICA_TEST_PICK") {
+            let target = MenuTarget::alloc(mtm).set_ivars(PickIvars(Cell::new(-1)));
+            // SAFETY: `init` on a freshly allocated object of this class.
+            let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
+            let mut acts = Vec::new();
+            let menu = build(mtm, list, &target, &mut acts);
+            let mut n = 0;
+            for i in 0..menu.numberOfItems() {
+                let Some(it) = menu.itemAtIndex(i) else {
+                    continue;
+                };
+                if it.action().is_none() {
+                    continue;
+                }
+                if it.title().to_string() == pick {
+                    if let Some(act) = acts.get(n) {
+                        eprintln!("test: picked {pick:?}");
+                        act();
+                    }
+                    break;
+                }
+                n += 1;
+            }
+        }
         return;
     }
     let target = MenuTarget::alloc(mtm).set_ivars(PickIvars(Cell::new(-1)));

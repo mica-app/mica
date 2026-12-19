@@ -197,10 +197,40 @@ pub fn timed<R>(_what: &str, f: impl FnOnce() -> R) -> R {
 
 /// Panic messages can carry response text; log only the file and line.
 fn quiet_panics() {
-    std::panic::set_hook(Box::new(|info| match info.location() {
-        Some(l) => eprintln!("mica: panic at {}:{}", l.file(), l.line()),
-        None => eprintln!("mica: panic"),
+    std::panic::set_hook(Box::new(|info| {
+        let at = info.location().map_or_else(
+            || "unknown place".to_owned(),
+            |l| format!("{}:{}", l.file(), l.line()),
+        );
+        eprintln!("mica: panic at {at}");
+        note_crash(&at);
     }));
+}
+
+/// Keep the place of a crash (file and line only, never what was on screen) in
+/// ~/Library/Logs/Mica/crashes.log, so a crash on someone's Mac can be found afterwards.
+fn note_crash(at: &str) {
+    use std::io::Write;
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let dir = std::path::Path::new(&home).join("Library/Logs/Mica");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("crashes.log");
+    // Keep it small: start over past 64 KB.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 64 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(f, "{secs} Mica {} panic at {at}", env!("CARGO_PKG_VERSION"));
+    }
 }
 
 thread_local! {

@@ -177,7 +177,32 @@ fn menu(mtm: MainThreadMarker, button: &NSButton) {
 
 #[cfg(feature = "test-hooks")]
 fn test_dialogs() -> bool {
-    std::env::var_os("MICA_TEST_WINDOW").is_some()
+    // MICA_TEST_MODAL=1 runs the real alert (hidden, answered by a timer) instead.
+    std::env::var_os("MICA_TEST_WINDOW").is_some() && std::env::var_os("MICA_TEST_MODAL").is_none()
+}
+
+/// Test builds: keep a real alert hidden and press its first button after a second.
+#[cfg(feature = "test-hooks")]
+fn test_modal(a: &NSAlert, f: Option<&NSTextField>) {
+    if std::env::var_os("MICA_TEST_MODAL").is_none() {
+        return;
+    }
+    a.window().setLevel(crate::TEST_LEVEL);
+    if let Some(f) = f {
+        f.setStringValue(&NSString::from_str("Modal"));
+    }
+    let block = block2::RcBlock::new(|_t: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+        if let Some(mtm) = MainThreadMarker::new() {
+            NSApplication::sharedApplication(mtm).stopModalWithCode(NSAlertFirstButtonReturn);
+        }
+    });
+    let t = unsafe {
+        objc2_foundation::NSTimer::timerWithTimeInterval_repeats_block(1.0, false, &block)
+    };
+    unsafe {
+        objc2_foundation::NSRunLoop::currentRunLoop()
+            .addTimer_forMode(&t, objc2_foundation::NSRunLoopCommonModes)
+    };
 }
 
 /// A name from the person. Nothing may be borrowed when this runs.
@@ -199,6 +224,8 @@ fn ask_name(mtm: MainThreadMarker, title: &str, ok: &str, initial: &str) -> Opti
     f.setAccessibilityLabel(Some(&NSString::from_str("Profile name")));
     a.setAccessoryView(Some(&f));
     a.window().setInitialFirstResponder(Some(&f));
+    #[cfg(feature = "test-hooks")]
+    test_modal(&a, Some(&f));
     if a.runModal() != NSAlertFirstButtonReturn {
         return None;
     }
