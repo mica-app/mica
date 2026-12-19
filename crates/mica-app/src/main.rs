@@ -203,6 +203,19 @@ fn quiet_panics() {
             || "unknown place".to_owned(),
             |l| format!("{}:{}", l.file(), l.line()),
         );
+        // A macOS (Objective-C) exception names itself; other panic text may carry response
+        // data, so only the place is kept for those.
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        let at = if msg.contains("exception") {
+            format!("{at}: {}", msg.chars().take(300).collect::<String>())
+        } else {
+            at
+        };
         eprintln!("mica: panic at {at}");
         note_crash(&at);
     }));

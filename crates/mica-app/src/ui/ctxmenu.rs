@@ -128,7 +128,9 @@ fn build(
 pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NSPoint) {
     // A menu shows even from a hidden test window, so tests print it.
     #[cfg(feature = "test-hooks")]
-    if std::env::var_os("MICA_TEST_WINDOW").is_some() {
+    if std::env::var_os("MICA_TEST_WINDOW").is_some()
+        || std::env::var_os("MICA_TEST_PICK").is_some()
+    {
         let mut out = Vec::new();
         Entry::titles(list, &mut out);
         eprintln!("test: menu {out:?}");
@@ -166,8 +168,13 @@ pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NS
     let menu = build(mtm, list, &target, &mut acts);
     menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(view));
     let i = target.ivars().0.get();
-    if let Some(act) = usize::try_from(i).ok().and_then(|i| acts.get(i)) {
-        act();
+    if let Some(act) = usize::try_from(i).ok().and_then(|i| acts.get(i)).cloned() {
+        // Run the choice on the next turn of the run loop, once the menu has fully closed:
+        // a dialog (NSAlert) opened while AppKit is still finishing the menu's screen update
+        // raises an exception, which took Mica down on "New profile…".
+        let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| act());
+        // SAFETY: a one-shot timer on the main run loop; the block owns what it runs.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.0, false, &block) };
     }
 }
 
