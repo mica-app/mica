@@ -2835,7 +2835,7 @@ fn picture_sync(s: &Session) {
         && !is_audio_only()
     {
         let scale = s.host.window().map_or(2.0, |w| w.backingScaleFactor());
-        crate::picture::sync(&s.host, p.item(), p.layer(), scale, p.master());
+        crate::picture::sync(&s.host, p.item(), p.layer(), scale, p.master_text());
     } else {
         crate::picture::stop();
     }
