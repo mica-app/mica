@@ -943,6 +943,7 @@ pub(crate) fn keeps_playing() -> bool {
 /// layer lets go of the player and the stream drops to 360p; both return with the window.
 pub(crate) fn window_hidden(hidden: bool) {
     WINDOW_HIDDEN.set(hidden);
+    crate::picture::hidden(hidden);
     with(|s| {
         if let Some(p) = &s.player {
             p.set_visible(!hidden);
@@ -2546,6 +2547,7 @@ fn tick() {
     }
     retime_or_quit();
     crate::timed("tick refresh", refresh);
+    with(|s| picture_sync(s));
     auto_hide();
     crate::timed("tick captions", captions_tick);
     with(|s| {
@@ -2827,6 +2829,18 @@ fn layout_gaps(c: &Controls, chapters: &[(u64, String)], dur: f64) {
 }
 
 /// Fit the video to the view and put the controls along the bottom.
+/// Sharpen / Smooth motion follow the player, its size and the settings (picture.rs).
+fn picture_sync(s: &Session) {
+    if let Some(p) = &s.player
+        && !is_audio_only()
+    {
+        let scale = s.host.window().map_or(2.0, |w| w.backingScaleFactor());
+        crate::picture::sync(&s.host, p.item(), p.layer(), scale, p.master());
+    } else {
+        crate::picture::stop();
+    }
+}
+
 pub(crate) fn relayout() {
     with(|s| {
         let b = s.host.bounds();
@@ -2880,6 +2894,7 @@ pub(crate) fn relayout() {
             ),
             _ => pic,
         };
+        picture_sync(s);
         crate::captions::layout(&s.host, shown, mode, s.shown);
         if full != s.fs {
             s.fs = full;
@@ -3004,6 +3019,7 @@ pub(crate) fn relayout() {
 pub(crate) fn stop() {
     // Audio-only is for the video it was chosen on, not every video after it.
     AUDIO_ONLY.set(false);
+    crate::picture::stop();
     crate::cinema::forget_fill();
     crate::keyhud::clear();
     crate::captions::clear();

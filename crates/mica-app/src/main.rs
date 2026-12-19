@@ -38,6 +38,7 @@ mod pages;
 mod palette;
 mod palette_logic;
 mod picstore;
+mod picture;
 mod playback;
 mod player;
 mod playicons;

@@ -555,8 +555,13 @@ impl Player {
         self.sound.borrow_mut().take();
     }
 
+<<<<<<< HEAD
     /// The filtered HLS master this player plays.
     pub fn master_text(&self) -> &str {
+=======
+    /// The filtered master playlist (empty for a local file).
+    pub fn master(&self) -> &str {
+>>>>>>> d4e6db2 (Sharpen lower-resolution videos and Smooth motion (picture.rs))
         &self.master
     }
 

@@ -734,7 +734,7 @@ pub const SPECS: &[SettingSpec] = &[
         ],
         Toggle,
         Some("sharpen_lowres"),
-        Pb,
+        Now,
         key
     ),
     row!(
@@ -745,7 +745,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["interpolation", "frame rate", "fps", "smooth", "60fps"],
         Toggle,
         Some("smooth_motion"),
-        Pb,
+        Now,
         key
     ),
     row!(

@@ -120,6 +120,7 @@ fn shown(s: &SettingSpec) -> bool {
         "shorts_on_home",
     ];
     s.availability == Availability::Now
+        && (s.id != "smooth_motion" || crate::picture::smooth_supported())
         && s.control != Control::Themes
         && !gone.iter().any(|g| s.id.starts_with(g))
         && !replaced.contains(&s.id)
