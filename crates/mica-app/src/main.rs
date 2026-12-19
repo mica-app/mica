@@ -119,7 +119,23 @@ fn fatal(msg: &str) -> ! {
 pub fn guard<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(feature = "test-hooks")]
     let _slow = SlowCallback::start();
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| fatal("panic in a callback"))
+    // A macOS (Objective-C) exception cannot unwind through Rust: catch it here, write its
+    // name and reason to the crash log, then stop as for a panic.
+    match objc2::exception::catch(AssertUnwindSafe(|| catch_unwind(AssertUnwindSafe(f)))) {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => fatal("panic in a callback"),
+        Err(e) => {
+            let what = e.map_or_else(|| "unknown".to_owned(), |e| format!("{e:?}"));
+            let what: String = what.chars().take(400).collect();
+            let at = std::panic::Location::caller();
+            note_crash(&format!(
+                "{}:{} macOS exception {what}",
+                at.file(),
+                at.line()
+            ));
+            fatal("macOS exception in a callback")
+        }
+    }
 }
 
 /// Test builds only: logs an outermost callback that held the main thread for more than
