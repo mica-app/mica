@@ -6,7 +6,7 @@
 //! Nothing runs until the person asks, and nothing leaves the Mac.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
@@ -28,8 +28,9 @@ use crate::speech::{self, Engine, Status};
 const RATE: u32 = 16_000;
 /// How far past the playhead the sound is sent (seconds): more only costs power.
 const AHEAD: f64 = 90.0;
-/// How far the sent sound may run ahead of the words that came back (seconds).
-const IN_FLIGHT: f64 = 40.0;
+/// The sound is sent at most this many times faster than it plays: Speech gives no sign of
+/// how far it has got through quiet stretches, so the pace is set here.
+const SPEED: f64 = 15.0;
 /// The playhead this far past what was sent (or before where it began) is a seek.
 const SEEK_FWD: f64 = 10.0;
 const SEEK_BACK: f64 = 1.0;
@@ -50,7 +51,6 @@ struct Made {
     want: AtomicU64,
     /// Film seconds sent so far: `(first, last)`.
     cover: Mutex<(f64, f64)>,
-    heard_ms: AtomicI64,
     complete: AtomicBool,
     /// Where to save the finished lines, when remembering is allowed.
     save_to: Option<std::path::PathBuf>,
@@ -108,7 +108,6 @@ extern "C" fn on_word(
         return;
     }
     let ms = |v: i64| u32::try_from(v.clamp(0, 86_400_000)).unwrap_or(0);
-    made.heard_ms.fetch_max(b, Relaxed);
     let mut cur = lock(&sink.cur);
     cur.push(Word {
         start_ms: ms(a),
@@ -158,6 +157,17 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| crate::data::err_kind(&e).to_string())
 }
 
+fn ahead() -> f64 {
+    #[cfg(feature = "test-hooks")]
+    if let Some(v) = std::env::var("MICA_TEST_MAC_AHEAD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return v;
+    }
+    AHEAD
+}
+
 fn wait(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
@@ -171,7 +181,9 @@ fn set_qos(class: u32) {
     unsafe { pthread_set_qos_class_self_np(class, 0) };
 }
 
-/// The worker: the film's sound, segment by segment, into the engine.
+/// The worker: the film's sound, segment by segment, into the engine. From the playhead to
+/// the end first; then, if it began mid-film, from the start up to where it began, so a
+/// finished film has all its lines (and can be kept).
 fn work(made: &Arc<Made>, playlist: &str) -> Result<(), String> {
     let handle = crate::runtime().handle().clone();
     let text = handle.block_on(async {
@@ -189,58 +201,43 @@ fn work(made: &Arc<Made>, playlist: &str) -> Result<(), String> {
         }
         let epoch = made.epoch.load(Relaxed);
         let want = f(&made.want);
-        let mut i = begin.partition_point(|s| *s <= want).saturating_sub(1);
-        *lock(&made.cover) = (
-            begin.get(i).copied().unwrap_or(0.0),
-            begin.get(i).copied().unwrap_or(0.0),
-        );
-        made.heard_ms.store(
-            (begin.get(i).copied().unwrap_or(0.0) * 1000.0) as i64,
-            Relaxed,
-        );
-        let Some((engine, sink)) = open_engine(made, epoch) else {
-            made.notice("Captions could not be made on this Mac", want);
-            return Err("speech did not start".into());
-        };
-        made.notice(NOTICE, want);
-        #[cfg(feature = "test-hooks")]
-        eprintln!("macsub: engine open for {} at {want:.1}s", made.lang);
-        let mut dec: Option<AacDecoder> = None;
-        let mut rs: Option<Resampler> = None;
-        let mut expected: Option<f64> = None;
-        loop {
-            // Pause here while far enough ahead; leave for a seek or stop.
-            loop {
-                if made.stop.load(Relaxed) {
-                    return Ok(());
-                }
-                if made.epoch.load(Relaxed) != epoch {
-                    continue 'epochs;
-                }
-                let fed = lock(&made.cover).1;
-                let heard = made.heard_ms.load(Relaxed) as f64 / 1000.0;
-                if fed - f(&made.pos) < AHEAD && fed - heard < IN_FLIGHT {
-                    break;
-                }
-                wait(200);
+        let first_idx = begin.partition_point(|s| *s <= want).saturating_sub(1);
+        let first_at = begin.get(first_idx).copied().unwrap_or(0.0);
+        *lock(&made.cover) = (first_at, first_at);
+        // Pass one runs to the end of the film, pass two (only when pass one began
+        // mid-film) from the start to where pass one began.
+        for pass in 0..2 {
+            if pass == 1 && first_idx == 0 {
+                break;
             }
-            let Some(info) = segs.get(i) else {
-                engine.finish();
-                let mut waited = 0;
-                while !sink.done.load(Relaxed) && waited < 60_000 {
-                    if made.stop.load(Relaxed) {
-                        return Ok(());
-                    }
-                    if made.epoch.load(Relaxed) != epoch {
-                        continue 'epochs;
-                    }
-                    wait(100);
-                    waited += 100;
-                }
-                if lock(&made.cover).0 < 1.0 && made.epoch.load(Relaxed) == epoch {
-                    made.complete.store(true, Relaxed);
-                    save(made, total);
-                }
+            let (mut i, stop_at) = if pass == 0 {
+                (first_idx, segs.len())
+            } else {
+                (0, first_idx)
+            };
+            let Some((engine, sink)) = open_engine(made, epoch) else {
+                made.notice("Captions could not be made on this Mac", want);
+                return Err("speech did not start".into());
+            };
+            if pass == 0 {
+                made.notice(NOTICE, want);
+            }
+            #[cfg(feature = "test-hooks")]
+            eprintln!(
+                "macsub: engine open for {} pass {pass} at {:.1}s",
+                made.lang, begin[i]
+            );
+            let (began, from) = (
+                std::time::Instant::now(),
+                begin.get(i).copied().unwrap_or(0.0),
+            );
+            let mut fed = from;
+            let mut first_buffer = true;
+            let mut dec: Option<AacDecoder> = None;
+            let mut rs: Option<Resampler> = None;
+            let mut expected: Option<f64> = None;
+            loop {
+                // Pause here while far enough ahead; leave for a seek or stop.
                 loop {
                     if made.stop.load(Relaxed) {
                         return Ok(());
@@ -248,46 +245,83 @@ fn work(made: &Arc<Made>, playlist: &str) -> Result<(), String> {
                     if made.epoch.load(Relaxed) != epoch {
                         continue 'epochs;
                     }
+                    let paced = began.elapsed().as_secs_f64() * SPEED >= fed - from;
+                    if paced && (pass == 1 || fed - f(&made.pos) < ahead()) {
+                        break;
+                    }
                     wait(200);
                 }
-            };
-            let bytes = handle.block_on(fetch(&info.uri))?;
-            let seg = adts::parse(&bytes).map_err(|e| e.to_string())?;
-            let ts = seg.start_secs();
-            let broke = expected.is_some_and(|e| (e - ts).abs() > 0.03);
-            if dec.is_none() || broke || dec.as_ref().is_some_and(|d| d.rate() != seg.rate) {
-                dec = Some(AacDecoder::new(&seg).map_err(|e| e.to_string())?);
-                rs = Some(Resampler::new(seg.rate, RATE, 1, 0.0));
+                if i >= stop_at {
+                    engine.finish();
+                    let mut waited = 0;
+                    while !sink.done.load(Relaxed) && waited < 60_000 {
+                        if made.stop.load(Relaxed) {
+                            return Ok(());
+                        }
+                        if made.epoch.load(Relaxed) != epoch {
+                            continue 'epochs;
+                        }
+                        wait(100);
+                        waited += 100;
+                    }
+                    break;
+                }
+                let info = &segs[i];
+                let bytes = handle.block_on(fetch(&info.uri))?;
+                let seg = adts::parse(&bytes).map_err(|e| e.to_string())?;
+                let ts = seg.start_secs();
+                let broke = expected.is_some_and(|e| (e - ts).abs() > 0.03);
+                if dec.is_none() || broke || dec.as_ref().is_some_and(|d| d.rate() != seg.rate) {
+                    dec = Some(AacDecoder::new(&seg).map_err(|e| e.to_string())?);
+                    rs = Some(Resampler::new(seg.rate, RATE, 1, 0.0));
+                }
+                let mut pcm =
+                    Vec::with_capacity(seg.frames.len() * 1024 * usize::from(seg.channels));
+                dec.as_mut()
+                    .ok_or("no decoder")?
+                    .decode(&bytes, &seg, &mut pcm)
+                    .map_err(|e| e.to_string())?;
+                expected = Some(ts + seg.secs());
+                let ch = usize::from(seg.channels).max(1);
+                let mono: Vec<f32> = pcm
+                    .chunks_exact(ch)
+                    .map(|f| f.iter().sum::<f32>() / ch as f32)
+                    .collect();
+                let mut out = Vec::with_capacity(mono.len() * 16_000 / seg.rate as usize + 16);
+                if let Some(r) = rs.as_mut() {
+                    r.push(&mono, &mut out);
+                }
+                if made.epoch.load(Relaxed) != epoch {
+                    continue 'epochs;
+                }
+                let at = if first_buffer { begin[i] } else { -1.0 };
+                first_buffer = false;
+                if !engine.feed(&out, RATE, at) {
+                    return Err("speech stopped taking sound".into());
+                }
+                #[cfg(feature = "test-hooks")]
+                eprintln!("macsub: fed segment {i} at {:.1}s", begin[i]);
+                fed = begin[i] + seg.secs();
+                if pass == 0 {
+                    lock(&made.cover).1 = fed;
+                }
+                i += 1;
             }
-            let mut pcm = Vec::with_capacity(seg.frames.len() * 1024 * usize::from(seg.channels));
-            dec.as_mut()
-                .ok_or("no decoder")?
-                .decode(&bytes, &seg, &mut pcm)
-                .map_err(|e| e.to_string())?;
-            expected = Some(ts + seg.secs());
-            let ch = usize::from(seg.channels).max(1);
-            let mono: Vec<f32> = pcm
-                .chunks_exact(ch)
-                .map(|f| f.iter().sum::<f32>() / ch as f32)
-                .collect();
-            let mut out = Vec::with_capacity(mono.len() * 16_000 / seg.rate as usize + 16);
-            if let Some(r) = rs.as_mut() {
-                r.push(&mono, &mut out);
+        }
+        if made.epoch.load(Relaxed) == epoch {
+            *lock(&made.cover) = (0.0, total);
+            made.complete.store(true, Relaxed);
+            save(made, total);
+        }
+        // Done: wait for a seek (which cannot leave [0, total]) or the end.
+        loop {
+            if made.stop.load(Relaxed) {
+                return Ok(());
             }
             if made.epoch.load(Relaxed) != epoch {
                 continue 'epochs;
             }
-            if !engine.feed(&out, RATE, begin[i]) {
-                return Err("speech stopped taking sound".into());
-            }
-            #[cfg(feature = "test-hooks")]
-            eprintln!(
-                "macsub: fed segment {i} at {:.1}s ({} samples)",
-                begin[i],
-                out.len()
-            );
-            lock(&made.cover).1 = begin[i] + seg.secs();
-            i += 1;
+            wait(200);
         }
     }
 }
@@ -295,6 +329,22 @@ fn work(made: &Arc<Made>, playlist: &str) -> Result<(), String> {
 // MARK: saved lines
 
 fn save(made: &Made, total: f64) {
+    #[cfg(feature = "test-hooks")]
+    if let Some(p) = std::env::var_os("MICA_TEST_MAC_DUMP") {
+        let all: String = lock(&made.cues)
+            .iter()
+            .filter(|c| c.text != NOTICE)
+            .map(|c| {
+                format!(
+                    "{}\t{}\t{}\n",
+                    c.start_ms,
+                    c.end_ms,
+                    c.text.replace('\n', " ")
+                )
+            })
+            .collect();
+        let _ = std::fs::write(p, all);
+    }
     let Some(path) = &made.save_to else { return };
     let mut s = format!("{FILE_HEAD}\t{}\t{total:.0}\n", made.lang);
     for c in lock(&made.cues).iter().filter(|c| c.text != NOTICE) {
@@ -546,7 +596,6 @@ pub(crate) fn start() {
             pos: AtomicU64::new(0),
             want: AtomicU64::new(0),
             cover: Mutex::new((0.0, 0.0)),
-            heard_ms: AtomicI64::new(0),
             complete: AtomicBool::new(true),
             save_to: None,
             lang,
@@ -602,7 +651,6 @@ fn launch(id: &str, lang: &str, playlist: &str, pos: f64, remember: bool) {
         pos: AtomicU64::new(pos.to_bits()),
         want: AtomicU64::new(pos.to_bits()),
         cover: Mutex::new((pos, pos)),
-        heard_ms: AtomicI64::new(0),
         complete: AtomicBool::new(false),
         save_to: remember.then(|| file_for(id)).flatten(),
         lang: lang.to_owned(),

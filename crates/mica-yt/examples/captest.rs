@@ -18,6 +18,26 @@ async fn main() {
         for t in &p.captions {
             let r = match ex.yt.caption_cues(t).await {
                 Ok(c) => {
+                    // DUMP=<dir>: every track's lines, for comparing with other captions.
+                    if let Some(d) = std::env::var_os("DUMP") {
+                        let text: String = c
+                            .iter()
+                            .map(|c| {
+                                format!(
+                                    "{}\t{}\t{}\n",
+                                    c.start_ms,
+                                    c.end_ms,
+                                    c.text.replace('\n', " ")
+                                )
+                            })
+                            .collect();
+                        let kind = if t.auto { "auto" } else { "manual" };
+                        let _ = std::fs::write(
+                            std::path::Path::new(&d)
+                                .join(format!("{id}.{}.{kind}.tsv", t.language_code)),
+                            text,
+                        );
+                    }
                     let mid = c[c.len() / 2].start_ms + 200;
                     format!(
                         "ok {} lines, sample at {mid} ms: {:?}",

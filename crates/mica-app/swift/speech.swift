@@ -160,7 +160,8 @@ public func mica_speech_open(
     return Unmanaged.passRetained(job).toOpaque()
 }
 
-/// Give mono float samples taken at `rate` Hz; `at` is the film time of the first one.
+/// Give mono float samples taken at `rate` Hz; `at` is the film time of the first one, or
+/// negative when they continue the sound given before.
 @_cdecl("mica_speech_feed")
 public func mica_speech_feed(
     _ h: UnsafeMutableRawPointer?, _ samples: UnsafePointer<Float>, _ n: Int32, _ rate: Int32,
@@ -191,8 +192,12 @@ public func mica_speech_feed(
         return inb
     }
     if err != nil || out.frameLength == 0 { return -5 }
+    // A start time only for the first buffer: after that the sound simply goes on (segment
+    // times that overlap by a sample make Speech stop with an error).
     job.cont.yield(
-        AnalyzerInput(buffer: out, bufferStartTime: CMTime(seconds: at, preferredTimescale: 1000)))
+        at < 0
+            ? AnalyzerInput(buffer: out)
+            : AnalyzerInput(buffer: out, bufferStartTime: CMTime(seconds: at, preferredTimescale: 1000)))
     return 0
 }
 
