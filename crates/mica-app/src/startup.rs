@@ -226,36 +226,143 @@ pub fn replay_intro(mtm: MainThreadMarker) {
     open_intro(mtm, sink(), reduce_motion(), frame);
 }
 
-/// Add the channels in the file chosen in the intro and tell the page how many.
+/// Add subscriptions, watch history or search history from the file chosen in the intro.
 fn import_from_intro(path: String) {
     crate::runtime().spawn(async move {
         let added = tokio::task::spawn_blocking(move || {
-            let plan = mica_store::import::import_subscriptions(Path::new(&path))?;
-            if plan.channels.is_empty() {
+            use mica_store::import::DetectedImport;
+            let detected = mica_store::import::import_any_file(Path::new(&path))?;
+            let Some(s) = store() else {
                 return Err(mica_store::StoreError::Import(
-                    "There are no channels in that file.".into(),
+                    "Mica can't save imported data right now.".into(),
                 ));
-            }
-            match store() {
-                Some(s) => s.subscribe_all(&plan.channels, plan.source),
-                None => Err(mica_store::StoreError::Import(
-                    "Mica can't save subscriptions right now.".into(),
-                )),
+            };
+            match detected {
+                DetectedImport::Subscriptions(plan) => {
+                    if plan.channels.is_empty() {
+                        return Err(mica_store::StoreError::Import(
+                            "There are no channels in that file.".into(),
+                        ));
+                    }
+                    let n = s.subscribe_all(&plan.channels, plan.source)?;
+                    Ok((
+                        format!("{n} {} added.", if n == 1 { "channel" } else { "channels" }),
+                        true,
+                    ))
+                }
+                DetectedImport::History(plan) => {
+                    if plan.entries.is_empty() {
+                        return Err(mica_store::StoreError::Import(
+                            "There are no watched videos in that file.".into(),
+                        ));
+                    }
+                    let n = s.import_history_all(&plan.entries)?;
+                    Ok((
+                        format!(
+                            "{n} watched {} imported.",
+                            if n == 1 { "video" } else { "videos" }
+                        ),
+                        false,
+                    ))
+                }
+                DetectedImport::Searches(plan) => {
+                    if plan.queries.is_empty() {
+                        return Err(mica_store::StoreError::Import(
+                            "There are no searches in that file.".into(),
+                        ));
+                    }
+                    let n = s.import_searches_all(&plan.queries)?;
+                    Ok((
+                        format!(
+                            "{n} {} imported.",
+                            if n == 1 { "search" } else { "searches" }
+                        ),
+                        false,
+                    ))
+                }
             }
         })
         .await;
-        crate::on_main(move |d| {
-            let reply = match &added {
-                Ok(Ok(n)) => Ok(*n),
-                Ok(Err(mica_store::StoreError::Import(why))) => Err(why.as_str()),
-                _ => Err("That file couldn't be imported. Try another one."),
-            };
-            intro::picked(reply);
-            if reply.is_ok() {
+        crate::on_main(move |d| match &added {
+            Ok(Ok((summary, sync_feeds))) => {
+                intro::picked(Ok(summary.clone()));
+                if *sync_feeds {
+                    crate::feedsync::refresh(|d, _| d.reload_page());
+                }
                 d.reload_page();
+            }
+            Ok(Err(mica_store::StoreError::Import(why))) => {
+                intro::picked(Err(why.as_str()));
+            }
+            _ => {
+                intro::picked(Err("That file couldn't be imported. Try another one."));
             }
         });
     });
+}
+
+/// Open the one-time Google account importer from the intro and rebuild Home behind it.
+fn google_import_from_intro(mtm: MainThreadMarker) {
+    crate::google_import::show(
+        mtm,
+        Rc::new(move |json: String| {
+            crate::runtime().spawn(async move {
+                let saved = tokio::task::spawn_blocking(move || {
+                    let plan = mica_store::import::parse_account_import_json(&json)?;
+                    let Some(s) = store() else {
+                        return Err(mica_store::StoreError::Import(
+                            "Mica can't save imported data right now.".into(),
+                        ));
+                    };
+                    let subs = s.subscribe_all(&plan.channels, "google")?;
+                    let hist = s.import_history_all(&plan.history)?;
+                    let wl = s.import_watch_later_all(&plan.watch_later)?;
+                    let page_items: Vec<mica_store::PageItem> = plan
+                        .home_videos
+                        .iter()
+                        .map(|v| crate::pages::page_from_item(&crate::pages::item_from_row(v)))
+                        .collect();
+                    let home_n = page_items.len();
+                    if !page_items.is_empty() {
+                        let _ = s.page_put("account:for_you", &page_items);
+                    }
+                    let mut parts = Vec::new();
+                    if subs > 0 {
+                        parts.push(format!("{subs} channels"));
+                    }
+                    if hist > 0 {
+                        parts.push(format!("{hist} history"));
+                    }
+                    if wl > 0 {
+                        parts.push(format!("{wl} Watch later"));
+                    }
+                    if home_n > 0 {
+                        parts.push(format!("{home_n} Home picks"));
+                    }
+                    Ok(if parts.is_empty() {
+                        "Everything from this account is already in Mica.".to_owned()
+                    } else {
+                        format!("Imported {}", parts.join(", "))
+                    })
+                })
+                .await;
+                crate::on_main(move |d| match &saved {
+                    Ok(Ok(summary)) => {
+                        intro::google_imported(Ok(summary.clone()));
+                        crate::feedsync::refresh(|d, _| d.reload_page());
+                        d.reload_page();
+                    }
+                    Ok(Err(e)) => {
+                        let msg = e.to_string();
+                        intro::google_imported(Err(msg.as_str()));
+                    }
+                    Err(_) => {
+                        intro::google_imported(Err("Couldn't read the imported account data."));
+                    }
+                });
+            });
+        }),
+    );
 }
 
 /// False (after logging) if the intro could not open.
@@ -276,9 +383,15 @@ fn open_intro(
         options.hidden_test_window = std::env::var_os("MICA_TEST_WINDOW").is_some();
         options.mute = std::env::var_os("MICA_TEST_MUTE").is_some();
     }
-    intro::show(mtm, sink, Rc::new(import_from_intro), options)
-        .inspect_err(|e| eprintln!("mica: could not show the intro: {e}"))
-        .is_ok()
+    intro::show(
+        mtm,
+        sink,
+        Rc::new(import_from_intro),
+        Rc::new(move || google_import_from_intro(mtm)),
+        options,
+    )
+    .inspect_err(|e| eprintln!("mica: could not show the intro: {e}"))
+    .is_ok()
 }
 
 #[cfg(test)]

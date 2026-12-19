@@ -53,6 +53,7 @@ fn main() {
         mtm,
         settings.clone(),
         Rc::new(move |p| sink.borrow_mut().push(p)),
+        Rc::new(|| {}),
         options,
     ) {
         eprintln!("{e}");

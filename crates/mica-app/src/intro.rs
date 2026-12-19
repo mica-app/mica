@@ -22,6 +22,8 @@ pub enum MessageError {
 pub enum Message {
     /// Open the native file panel (the page's own `source` field is not needed here).
     PickFile,
+    /// Open the one-time Google account importer.
+    ImportGoogle,
     /// The intro finished or was skipped; these are the settings to store.
     Finish(Vec<(&'static str, String)>),
 }
@@ -56,6 +58,7 @@ pub fn parse_message(json: &str) -> Result<Message, MessageError> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|_| MessageError::Json)?;
     match v.get("type").and_then(|t| t.as_str()) {
         Some("pickFile") => Ok(Message::PickFile),
+        Some("importGoogle") => Ok(Message::ImportGoogle),
         Some("finish") => Ok(Message::Finish(finish_settings(&v))),
         _ => Err(MessageError::UnknownType),
     }
@@ -95,7 +98,7 @@ pub fn is_first_launch(settings: &dyn SettingsSink) -> bool {
 const BLOCK_ALL_BUT_FILE: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}}]"#;
 
 #[cfg(target_os = "macos")]
-pub use mac::{IntroError, Options, is_open, picked, show, teardown};
+pub use mac::{IntroError, Options, google_imported, is_open, picked, show, teardown};
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 pub use mac::{run_script, snapshot_png};
 
@@ -152,6 +155,7 @@ mod mac {
     struct Ivars {
         settings: Rc<dyn SettingsSink>,
         on_import: Rc<dyn Fn(String)>,
+        on_google_import: Rc<dyn Fn()>,
         window: RefCell<Option<Retained<NSWindow>>>,
         webview: RefCell<Option<Retained<WKWebView>>>,
         done: Cell<bool>,
@@ -238,6 +242,7 @@ mod mac {
         fn handle(&self, json: &str) {
             match parse_message(json) {
                 Ok(Message::PickFile) => self.pick_file(),
+                Ok(Message::ImportGoogle) => (self.ivars().on_google_import)(),
                 Ok(Message::Finish(pairs)) => {
                     if self.ivars().done.replace(true) {
                         return;
@@ -281,6 +286,9 @@ mod mac {
                 NSString::from_str("csv"),
                 NSString::from_str("opml"),
                 NSString::from_str("xml"),
+                NSString::from_str("json"),
+                NSString::from_str("html"),
+                NSString::from_str("htm"),
             ])));
             let on_import = self.ivars().on_import.clone();
             let keep = panel.clone();
@@ -317,15 +325,29 @@ mod mac {
         static LIVE: RefCell<Option<Window>> = const { RefCell::new(None) };
     }
 
-    /// Tell the page what became of the chosen file: how many channels were added, or why not.
-    pub fn picked(result: Result<usize, &str>) {
+    /// Tell the page what became of the chosen file: summary text, or why not.
+    pub fn picked(result: Result<String, &str>) {
         let reply = match result {
-            Ok(n) => serde_json::json!({ "count": n }),
+            Ok(summary) => serde_json::json!({ "summary": summary }),
             Err(why) => serde_json::json!({ "error": why }),
         };
         LIVE.with(|l| {
             if let Some(w) = l.borrow().as_ref() {
                 let js = NSString::from_str(&format!("window.micaPicked({reply})"));
+                unsafe { w.web.evaluateJavaScript_completionHandler(&js, None) };
+            }
+        });
+    }
+
+    /// Tell the page what became of the Google account import: summary text, or why not.
+    pub fn google_imported(result: Result<String, &str>) {
+        let reply = match result {
+            Ok(summary) => serde_json::json!({ "summary": summary }),
+            Err(why) => serde_json::json!({ "error": why }),
+        };
+        LIVE.with(|l| {
+            if let Some(w) = l.borrow().as_ref() {
+                let js = NSString::from_str(&format!("window.micaGoogleImported({reply})"));
                 unsafe { w.web.evaluateJavaScript_completionHandler(&js, None) };
             }
         });
@@ -363,6 +385,7 @@ mod mac {
         mtm: MainThreadMarker,
         settings: Rc<dyn SettingsSink>,
         on_import: Rc<dyn Fn(String)>,
+        on_google_import: Rc<dyn Fn()>,
         options: Options,
     ) -> Result<(), IntroError> {
         if is_open() {
@@ -417,6 +440,7 @@ mod mac {
         let this = mtm.alloc::<Delegate>().set_ivars(Ivars {
             settings,
             on_import,
+            on_google_import,
             window: RefCell::new(None),
             webview: RefCell::new(None),
             done: Cell::new(false),
@@ -669,6 +693,10 @@ mod tests {
         assert_eq!(
             parse_message(r#"{"type":"pickFile","source":"file"}"#),
             Ok(Message::PickFile)
+        );
+        assert_eq!(
+            parse_message(r#"{"type":"importGoogle"}"#),
+            Ok(Message::ImportGoogle)
         );
         assert_eq!(parse_message("nope"), Err(MessageError::Json));
         assert_eq!(
