@@ -158,6 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     })?;
     println!("{} items", items.len());
+    #[cfg(target_os = "macos")]
     rt.block_on(async {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let _ = tokio::task::spawn_blocking(|| {
