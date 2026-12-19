@@ -27,9 +27,15 @@ fn came_back(was_up: &AtomicBool, up: bool) -> bool {
     !was_up.swap(up, Ordering::AcqRel) && up
 }
 
+static WAS_UP: AtomicBool = AtomicBool::new(true);
+
+/// Whether the Mac has a usable network path (true until the first report says otherwise).
+pub(crate) fn online() -> bool {
+    WAS_UP.load(Ordering::Acquire)
+}
+
 /// Start watching. Called once, at launch; the monitor lives as long as the app.
 pub(crate) fn start() {
-    static WAS_UP: AtomicBool = AtomicBool::new(true);
     let handler = RcBlock::new(|path: *mut c_void| {
         // SAFETY: `path` is the nw_path_t the system passes to the handler.
         let up = unsafe { nw_path_get_status(path) } == SATISFIED;

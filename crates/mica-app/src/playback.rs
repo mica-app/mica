@@ -523,7 +523,7 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
     }
     // Keys work from the first frame of the page, while the stream is still loading.
     install_runtime(mtm);
-    let local = crate::downloads::local_file(id);
+    let local = playable_local(id);
     if local.is_none() {
         crate::sponsor::begin(id);
     }
@@ -2372,7 +2372,18 @@ fn retry() {
         return;
     };
     let _ = mtm;
-    fetch(id.clone(), crate::downloads::local_file(&id));
+    fetch(id.clone(), playable_local(&id));
+}
+
+/// The downloaded file to play instead of the stream: one with a picture, or a sound-only
+/// file when the player is in audio-only mode or the Mac is offline. Otherwise the stream
+/// plays, so a sound-only or small download never takes over the Watch page.
+fn playable_local(id: &str) -> Option<std::path::PathBuf> {
+    let file = crate::downloads::local_file(id)?;
+    let sound_only = file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("m4a"));
+    (!sound_only || is_audio_only() || !crate::netwatch::online()).then_some(file)
 }
 
 /// The network is back: a video that failed for want of it starts again.
@@ -2965,6 +2976,8 @@ pub(crate) fn relayout() {
 /// Leaving the Watch screen: stop the player, drop the layer, remove timer and monitors
 /// (plan §7 "Releasing memory").
 pub(crate) fn stop() {
+    // Audio-only is for the video it was chosen on, not every video after it.
+    AUDIO_ONLY.set(false);
     crate::cinema::forget_fill();
     crate::keyhud::clear();
     crate::captions::clear();

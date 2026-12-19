@@ -649,6 +649,10 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
         }
     }
 
+    if !crate::state::may_remember() {
+        d.toast("Downloads are off in Incognito: they would be kept on this Mac.");
+        return;
+    }
     let Some(dir) = downloads_dir() else {
         d.toast("Could not prepare downloads folder.");
         return;
