@@ -1465,11 +1465,13 @@ fn await_first_frame() {
     let block = block2::RcBlock::new(|t: NonNull<NSTimer>| {
         // SAFETY: the timer passed to its own block.
         let t = unsafe { t.as_ref() };
+        if with(|s| s.player.as_ref().is_some_and(Player::is_failed)).unwrap_or(false) {
+            t.invalidate();
+            item_failed();
+            return;
+        }
         let state = with(|s| {
             let p = s.player.as_ref()?;
-            if p.is_failed() {
-                return Some((true, true));
-            }
             let local_audio = s.local_path.as_ref().is_some_and(|path| {
                 path.extension()
                     .and_then(|e| e.to_str())
@@ -2512,6 +2514,25 @@ fn starts_line(reason: &str) -> Option<String> {
     (!t.is_empty() && t.chars().count() <= 90).then(|| t.to_owned())
 }
 
+/// The player gave up on its item. A downloaded file that will not play is dropped and the
+/// stream offered; anything else gets the normal error.
+fn item_failed() {
+    let local = with(|s| s.local_path.take().map(|_| s.id.clone())).flatten();
+    crate::with_app(|d| match local {
+        Some(id) => {
+            eprintln!("mica: playback: downloaded file failed");
+            crate::downloads::mark_unplayable(&id);
+            show_notice(
+                d.mtm(),
+                "This download is damaged. Mica can stream it instead.",
+                (true, false, false),
+                "Stream instead",
+            );
+        }
+        None => show_error(d.mtm(), &YtError::NoPlayableFormat),
+    });
+}
+
 fn show_error(mtm: MainThreadMarker, e: &YtError) {
     eprintln!("mica: playback: {}", data::err_kind(e));
     let (line, retry, browser) = error_line(e);
@@ -2521,6 +2542,16 @@ fn show_error(mtm: MainThreadMarker, e: &YtError) {
         _ => None,
     };
     let line = when.as_deref().unwrap_or(line);
+    let offline = matches!(e, YtError::Offline | YtError::Timeout | YtError::Network(_));
+    show_notice(mtm, line, (retry, browser, offline), "Try again");
+}
+
+fn show_notice(
+    mtm: MainThreadMarker,
+    line: &str,
+    (retry, browser, offline): (bool, bool, bool),
+    retry_title: &str,
+) {
     // The notice must not sit under the card's picture.
     crate::with_app(|d| d.watch_first_frame());
     with(|s| {
@@ -2532,7 +2563,7 @@ fn show_error(mtm: MainThreadMarker, e: &YtError) {
         s.host.addSubview(&l);
         let mut buttons = Vec::new();
         for (show, title, action) in [
-            (retry, "Try again", sel!(retryPlay:)),
+            (retry, retry_title, sel!(retryPlay:)),
             (browser, "Open in browser", sel!(openInBrowser:)),
         ] {
             if show {
@@ -2544,7 +2575,7 @@ fn show_error(mtm: MainThreadMarker, e: &YtError) {
         s.notice = Some(Notice {
             line: l,
             buttons,
-            offline: matches!(e, YtError::Offline | YtError::Timeout | YtError::Network(_)),
+            offline,
         });
     });
     relayout();

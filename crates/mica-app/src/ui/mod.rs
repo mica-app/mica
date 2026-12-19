@@ -1738,6 +1738,26 @@ impl Delegate {
                                 w.setContentSize(NSSize::new(x, y));
                             }
                         }
+                        // `dl:ID` / `dla:ID` (sound only): start a download; `dlstat:ID`: log it.
+                        other if other.starts_with("dl:") || other.starts_with("dla:") => {
+                            let (audio, id) = other
+                                .split_once(':')
+                                .map_or((false, ""), |(k, id)| (k == "dla", id));
+                            state::settings().set::<mica_core::settings::DownloadAudioOnly>(audio);
+                            crate::downloads::start(
+                                d,
+                                &mica_store::VideoRow {
+                                    id: id.into(),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        other if other.starts_with("dlstat:") => {
+                            eprintln!(
+                                "mica: dl-test {other} {:?}",
+                                crate::downloads::status(&other[7..])
+                            );
+                        }
                         "refresh" => d.refresh(),
                         "audit" => d.test_audit(),
                         "spacing" => d.test_spacing(),

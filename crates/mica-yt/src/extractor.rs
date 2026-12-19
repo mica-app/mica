@@ -251,6 +251,16 @@ impl Extractor {
         self.yt.get_media(url, cap).await
     }
 
+    /// Download a whole media file into `sink` piece by piece (at most `cap` bytes).
+    pub async fn fetch_media_into(
+        &self,
+        url: &str,
+        cap: u64,
+        sink: &mut (dyn FnMut(&[u8]) -> std::io::Result<()> + Send),
+    ) -> Result<u64, YtError> {
+        self.yt.get_media_into(url, cap, sink).await
+    }
+
     /// Download a master playlist (for `hls::filter`).
     pub async fn fetch_master(&self, url: &str) -> Result<String, YtError> {
         self.yt.get_text(url).await
@@ -762,5 +772,37 @@ mod tests {
         assert_eq!(attempts[1].client, "android_vr");
         assert_eq!(attempts[1].result, Err(YtError::NoPlayableFormat));
         assert_eq!(server.join().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn fetch_media_into_streams_the_body_and_honours_the_cap() {
+        let (base, server) = serve_once(2, |_| (200, vec![7u8; 5000]));
+        let ex = Extractor {
+            yt: Innertube::with(ClientDef::defaults(), base.clone()).unwrap(),
+            routes: vec![],
+        };
+        let mut got = Vec::new();
+        let n = ex
+            .fetch_media_into(&format!("{base}/v"), 8000, &mut |b| {
+                got.extend_from_slice(b);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!((n, got.len()), (5000, 5000));
+        let mut sunk = 0;
+        let err = ex
+            .fetch_media_into(&format!("{base}/v"), 4000, &mut |b| {
+                sunk += b.len();
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err, YtError::TooLarge);
+        assert_eq!(
+            sunk, 0,
+            "a body over the cap is refused before any byte is written"
+        );
+        server.join().unwrap();
     }
 }

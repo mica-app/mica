@@ -213,9 +213,13 @@ pub async fn fetch_range(url: &str, start: u64, end: u64, cap: usize) -> Result<
     client()?.fetch_range(url, start, end, cap).await
 }
 
-/// Fetch an entire media file up to `cap` bytes from an allowlisted media host.
-pub async fn fetch_media(url: &str, cap: usize) -> Result<Vec<u8>, YtError> {
-    client()?.fetch_segment(url, cap).await
+/// Stream an entire media file into `sink` (nothing buffered), at most `cap` bytes.
+pub async fn fetch_media_into(
+    url: &str,
+    cap: u64,
+    sink: &mut (dyn FnMut(&[u8]) -> std::io::Result<()> + Send),
+) -> Result<u64, YtError> {
+    client()?.fetch_media_into(url, cap, sink).await
 }
 
 pub async fn comments(token: &str) -> Result<CommentPage, YtError> {

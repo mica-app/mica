@@ -29,7 +29,8 @@ use crate::ui::Delegate;
 const STORAGE_LIMIT_ERR: &str = "storage_limit";
 const STORAGE_LIMIT_TOAST: &str =
     "Storage limit reached. Remove a download or raise the limit in Settings.";
-const MAX_DIRECT_BYTES: usize = 250 * 1024 * 1024;
+/// Largest download whose length the server did not tell us; it streams to disk.
+const MAX_UNKNOWN_LENGTH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const ARTWORK_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -245,13 +246,38 @@ fn part_path_with_tag(dest: &Path, dl_id: &str, tag: &str) -> PathBuf {
     PathBuf::from(part_os)
 }
 
-fn part_path(dest: &Path, dl_id: &str) -> PathBuf {
+/// Tag of a track's part file. The expected length is in the name, so bytes of another
+/// format (another length) are never resumed into.
+fn track_tag(prefix: &str, len: Option<u64>, ext: &str) -> String {
+    let len = len.filter(|&n| n > 0).map(|n| n.to_string());
+    [Some(prefix), len.as_deref(), Some("part"), Some(ext)]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn part_path(dest: &Path, dl_id: &str, len: Option<u64>) -> PathBuf {
     let ext = dest
         .extension()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("mp4");
-    part_path_with_tag(dest, dl_id, &format!("part.{ext}"))
+    part_path_with_tag(dest, dl_id, &track_tag("", len, ext))
+}
+
+/// Bytes of a part file that can be kept: its length, or 0 (file removed) if it is longer
+/// than the whole track.
+fn resume_len(part: &Path, total: u64) -> u64 {
+    match fs::metadata(part).map(|m| m.len()) {
+        Ok(n) if n <= total => n,
+        Ok(_) => {
+            let _ = fs::remove_file(part);
+            0
+        }
+        Err(_) => 0,
+    }
 }
 
 fn storage_limit_bytes(limit: StorageLimit) -> Option<u64> {
@@ -264,6 +290,8 @@ fn storage_limit_bytes(limit: StorageLimit) -> Option<u64> {
     }
 }
 
+/// Check that `needed` bytes (the whole download `dl_id`, parts already on disk included)
+/// fit next to every other download, and reserve them. Returns what the others use.
 fn reserve_quota(
     store: &mica_store::Store,
     dl_id: &str,
@@ -273,16 +301,18 @@ fn reserve_quota(
     let mut map = reserved_map()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let db_used = u64::try_from(store.total_download_bytes().unwrap_or(0)).unwrap_or(0);
+    let db_all = u64::try_from(store.total_download_bytes().unwrap_or(0)).unwrap_or(0);
+    let db_others =
+        u64::try_from(store.total_download_bytes_excluding(dl_id).unwrap_or(0)).unwrap_or(0);
     let other_pending: u64 = map
         .iter()
         .filter(|(k, _)| k.as_str() != dl_id)
         .map(|(_, &(total, done))| total.saturating_sub(done))
         .fold(0u64, u64::saturating_add);
-    let effective_used = db_used.saturating_add(other_pending);
+    let effective_used = db_others.saturating_add(other_pending);
     check_storage_limit(effective_used, needed, limit).map_err(|_| STORAGE_LIMIT_ERR.to_owned())?;
     if needed > 0 && !dl_id.is_empty() {
-        map.insert(dl_id.to_owned(), (needed, 0));
+        map.insert(dl_id.to_owned(), (needed, db_all.saturating_sub(db_others)));
     }
     Ok(effective_used)
 }
@@ -304,69 +334,155 @@ fn matches_dl(video_id: &str, dl_id: &str) -> bool {
     })
 }
 
-fn cleanup_stale_rows_on_launch(store: &mica_store::Store) -> mica_store::Result<Vec<DownloadRow>> {
-    let mut rows = store.list_downloads()?;
-    for r in &mut rows {
+/// Bytes of the parts of row `dl_id` on disk (the artwork temp file is not part of the video).
+fn part_bytes_on_disk(dest: &Path, dl_id: &str) -> u64 {
+    files_with_prefix(dest, dl_id)
+        .filter(|p| !p.to_string_lossy().ends_with(".art.jpg"))
+        .filter_map(|p| fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+fn files_with_prefix(dest: &Path, dl_id: &str) -> impl Iterator<Item = PathBuf> {
+    let prefix = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| format!("{n}.{dl_id}."));
+    let entries = dest.parent().and_then(|d| fs::read_dir(d).ok());
+    entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(move |e| {
+            let name = e.file_name();
+            prefix
+                .as_deref()
+                .zip(name.to_str())
+                .is_some_and(|(p, n)| n.starts_with(p))
+        })
+        .map(|e| e.path())
+}
+
+/// Delete the files in `dir` that belong to no finished download and no row that can still
+/// resume: leftovers of a crash or quit, such as hidden `.mica-part` join files.
+fn sweep_orphans(dir: &Path, rows: &[DownloadRow]) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let name_of = |r: &DownloadRow| {
+        r.part_paths
+            .as_deref()
+            .and_then(|p| Path::new(p).file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+    };
+    let keep_names: Vec<String> = rows
+        .iter()
+        .filter(|r| r.state == DownloadState::Done.as_str())
+        .filter_map(name_of)
+        .collect();
+    let keep_prefixes: Vec<String> = rows
+        .iter()
+        .filter(|r| r.state != DownloadState::Done.as_str())
+        .filter_map(|r| name_of(r).map(|n| format!("{n}.{}.", r.id)))
+        .collect();
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let kept = keep_names.iter().any(|n| n == name)
+            || keep_prefixes.iter().any(|p| name.starts_with(p.as_str()));
+        if !kept && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// At launch: a row left mid-download by a quit or crash becomes `Paused` with the bytes
+/// its parts hold; its files are kept so it resumes. Files of no row are swept.
+fn recover_rows_on_launch(
+    store: &mica_store::Store,
+    dir: Option<&Path>,
+) -> mica_store::Result<Vec<(DownloadRow, Option<VideoRow>)>> {
+    for r in store.list_downloads()? {
         if matches!(
             DownloadState::parse(&r.state),
             Some(DownloadState::Queued | DownloadState::Fetching | DownloadState::Joining)
         ) {
-            r.state = DownloadState::Failed.as_str().to_owned();
-            r.bytes_done = 0;
-            r.error = Some("interrupted".to_owned());
-            let _ = store.update_download_progress(&r.id, 0, 0);
-            let _ = store.set_download_state(
+            let have = r
+                .part_paths
+                .as_deref()
+                .map_or(0, |p| part_bytes_on_disk(Path::new(p), &r.id));
+            let _ = store.update_download_progress(
                 &r.id,
-                DownloadState::Failed.as_str(),
-                Some("interrupted"),
-                None,
+                i64::try_from(have).unwrap_or(i64::MAX),
+                r.bytes_total,
             );
-            if let Some(p) = r.part_paths.as_deref() {
-                remove_files_for_row(Path::new(p), &r.id, false);
-            }
+            let _ = store.set_download_state(&r.id, DownloadState::Paused.as_str(), None, None);
         }
+    }
+    let rows = store.list_downloads_with_videos()?;
+    if let Some(dir) = dir {
+        let plain: Vec<DownloadRow> = rows.iter().map(|(r, _)| r.clone()).collect();
+        sweep_orphans(dir, &plain);
     }
     Ok(rows)
 }
 
 /// Populate the in-memory download status cache from the store at launch.
 pub(crate) fn load_cache() {
-    crate::state::with_store(cleanup_stale_rows_on_launch, |d, rows| {
-        let Some(rows) = rows else { return };
-        STATUS.with_borrow_mut(|map| {
-            for r in rows {
-                let state = DownloadState::parse(&r.state).unwrap_or(DownloadState::Failed);
-                let path = r.part_paths.map(PathBuf::from);
-                let ready =
-                    state == DownloadState::Done && path.as_ref().is_some_and(|p| p.is_file());
-                let replace = match map.get(&r.video_id) {
-                    None => true,
-                    Some(cur) => {
-                        let cur_ready = cur.state == DownloadState::Done
-                            && cur.path.as_ref().is_some_and(|p| p.is_file());
-                        !cur.active && !cur_ready && ready
+    let dir = crate::startup::data_folder().map(|d| d.join("downloads"));
+    crate::state::with_store(
+        move |s| recover_rows_on_launch(s, dir.as_deref()),
+        |d, rows| {
+            let Some(rows) = rows else { return };
+            let paused: Vec<VideoRow> = rows
+                .iter()
+                .filter(|(r, _)| r.state == DownloadState::Paused.as_str())
+                .map(|(r, v)| {
+                    v.clone().unwrap_or_else(|| VideoRow {
+                        id: r.video_id.clone(),
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            STATUS.with_borrow_mut(|map| {
+                for (r, _) in rows {
+                    let state = DownloadState::parse(&r.state).unwrap_or(DownloadState::Failed);
+                    let path = r.part_paths.map(PathBuf::from);
+                    let ready =
+                        state == DownloadState::Done && path.as_ref().is_some_and(|p| p.is_file());
+                    let replace = match map.get(&r.video_id) {
+                        None => true,
+                        Some(cur) => {
+                            let cur_ready = cur.state == DownloadState::Done
+                                && cur.path.as_ref().is_some_and(|p| p.is_file());
+                            !cur.active && !cur_ready && ready
+                        }
+                    };
+                    if replace {
+                        map.insert(
+                            r.video_id,
+                            Entry {
+                                dl_id: Some(r.id),
+                                state,
+                                bytes_done: r.bytes_done,
+                                bytes_total: r.bytes_total,
+                                path,
+                                active: false,
+                            },
+                        );
                     }
-                };
-                if replace {
-                    map.insert(
-                        r.video_id,
-                        Entry {
-                            dl_id: Some(r.id),
-                            state,
-                            bytes_done: r.bytes_done,
-                            bytes_total: r.bytes_total,
-                            path,
-                            active: false,
-                        },
-                    );
                 }
+            });
+            let current = d.ivars().watch.borrow().as_ref().map(|w| w.page.id.clone());
+            if let Some(vid) = current {
+                d.sync_download_pill(&vid);
             }
-        });
-        let current = d.ivars().watch.borrow().as_ref().map(|w| w.page.id.clone());
-        if let Some(vid) = current {
-            d.sync_download_pill(&vid);
-        }
-    });
+            for video in &paused {
+                start(d, video);
+            }
+        },
+    );
 }
 
 /// Current cached download state for a video, if any.
@@ -420,17 +536,8 @@ fn update_entry(
 }
 
 fn remove_files_for_row(path: &Path, dl_id: &str, include_saved: bool) {
-    for tag in [
-        "part.mp4",
-        "part.m4a",
-        "v.part.mp4",
-        "a.part.m4a",
-        "art.jpg",
-        "",
-        "v.part",
-        "a.part",
-    ] {
-        let _ = fs::remove_file(part_path_with_tag(path, dl_id, tag));
+    for p in files_with_prefix(path, dl_id) {
+        let _ = fs::remove_file(p);
     }
     if include_saved {
         let _ = fs::remove_file(path);
@@ -676,8 +783,21 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
     }
 
     let created_at = now_ms();
-    let seq = DL_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dl_id = format!("dl-{}-{created_at}-{seq}", row.id);
+    let resumed = take_resumable(&store, &row.id);
+    let dl_id = resumed.as_ref().map_or_else(
+        || {
+            let seq = DL_SEQ.fetch_add(1, Ordering::Relaxed);
+            format!("dl-{}-{created_at}-{seq}", row.id)
+        },
+        |r| r.id.clone(),
+    );
+    let resume_dest = resumed
+        .as_ref()
+        .and_then(|r| r.part_paths.as_deref())
+        .map(PathBuf::from);
+    let (have_done, have_total) = resumed
+        .as_ref()
+        .map_or((0, 0), |r| (r.bytes_done, r.bytes_total));
     let vid = row.id.clone();
     let title_fallback = row.title.clone();
     let vrow = row.clone();
@@ -701,7 +821,12 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
         finished_at: None,
     };
 
-    if let Err(e) = store.enqueue_video_download(&vrow, &dl_row) {
+    let queued = if resumed.is_some() {
+        store.set_download_state(&dl_id, DownloadState::Queued.as_str(), None, None)
+    } else {
+        store.enqueue_video_download(&vrow, &dl_row)
+    };
+    if let Err(e) = queued {
         eprintln!("mica: enqueue download: {e}");
         d.toast("Couldn't start download.");
         return;
@@ -712,19 +837,32 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
         Entry {
             dl_id: Some(dl_id.clone()),
             state: DownloadState::Queued,
-            bytes_done: 0,
-            bytes_total: 0,
-            path: None,
+            bytes_done: have_done,
+            bytes_total: have_total,
+            path: resume_dest.clone(),
             active: true,
         },
     );
     d.sync_download_pill(&vid);
-    d.toast("Downloading…");
+    d.toast(if resume_dest.is_some() {
+        "Resuming download…"
+    } else {
+        "Downloading…"
+    });
     d.refresh_if_downloads();
 
     let vid_task = vid.clone();
     let handle = crate::runtime().spawn(async move {
-        let outcome = run_download(&store, &dl_id, &vid, &title_fallback, prefs, dir).await;
+        let outcome = run_download(
+            &store,
+            &dl_id,
+            &vid,
+            &title_fallback,
+            prefs,
+            dir,
+            resume_dest,
+        )
+        .await;
         match outcome {
             Ok((dest, total)) => {
                 let _ = store.set_download_state(
@@ -757,7 +895,7 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
                 });
             }
             Err(err) if err == STORAGE_LIMIT_ERR => {
-                let _ = store.remove_download(&dl_id);
+                cancel_download_by_id(&store, &dl_id, None);
                 let vid_ui = vid.clone();
                 let dl_ui = dl_id.clone();
                 crate::on_main(move |d| {
@@ -776,7 +914,6 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
                 });
             }
             Err(err) => {
-                let _ = store.update_download_progress(&dl_id, 0, 0);
                 let _ = store.set_download_state(
                     &dl_id,
                     DownloadState::Failed.as_str(),
@@ -805,6 +942,57 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
             prev.abort();
         }
     });
+}
+
+/// The row a new download of `video_id` continues: the newest unfinished one, whose parts
+/// stay. Its other unfinished rows and finished ones whose file is gone are removed, so
+/// the Downloads page shows one row per video.
+fn take_resumable(store: &mica_store::Store, video_id: &str) -> Option<DownloadRow> {
+    let mut keep = None;
+    for r in store.list_downloads().ok()? {
+        if r.video_id != video_id {
+            continue;
+        }
+        let finished = r.state == DownloadState::Done.as_str();
+        let file_ok = r
+            .part_paths
+            .as_deref()
+            .is_some_and(|p| Path::new(p).is_file());
+        if finished && file_ok {
+            continue;
+        }
+        if !finished && keep.is_none() {
+            keep = Some(r);
+            continue;
+        }
+        if let Some(p) = r.part_paths.as_deref() {
+            remove_files_for_row(Path::new(p), &r.id, false);
+        }
+        let _ = store.remove_download(&r.id);
+    }
+    keep
+}
+
+/// A downloaded file that will not play: delete it and mark the row failed, so the video
+/// streams and Download starts it again.
+pub(crate) fn mark_unplayable(video_id: &str) {
+    let Some(e) = STATUS.with_borrow_mut(|m| m.remove(video_id)) else {
+        return;
+    };
+    if let Some(p) = &e.path {
+        let _ = fs::remove_file(p);
+    }
+    let (Some(dl_id), Some(store)) = (e.dl_id, crate::startup::store().cloned()) else {
+        return;
+    };
+    let _ = store.update_download_progress(&dl_id, 0, 0);
+    let _ = store.set_download_state(
+        &dl_id,
+        DownloadState::Failed.as_str(),
+        Some("damaged file"),
+        None,
+    );
+    crate::with_app(|d| d.refresh_if_downloads());
 }
 
 fn select_avc1_video(formats: &[Format], max_height: u32) -> Option<&Format> {
@@ -924,6 +1112,26 @@ fn select_from_streaming(
         })
 }
 
+/// Does the server give out the last byte of every track? Some routes' links are cut off
+/// partway through a big file (HTTP 403 past about 25 MB), so those plans are passed over.
+async fn plan_reachable(plan: &DownloadPlan) -> bool {
+    let tracks: Vec<&StreamTrack> = match plan {
+        DownloadPlan::Dash { video, audio, .. } => vec![video, audio],
+        DownloadPlan::Single { track, .. } => vec![track],
+    };
+    for t in tracks {
+        if let Some(last) = t.content_length.filter(|&n| n > 0).map(|n| n - 1)
+            && matches!(
+                crate::data::fetch_range(&t.url, last, last, 1024).await,
+                Err(YtError::StreamForbidden)
+            )
+        {
+            return false;
+        }
+    }
+    true
+}
+
 async fn resolve_download(vid: &str, prefs: DownloadPrefs) -> Result<ResolvedDownload, String> {
     if crate::lockin::covers(mica_core::lock::What::App) {
         return Err("locked".to_owned());
@@ -939,6 +1147,7 @@ async fn resolve_download(vid: &str, prefs: DownloadPrefs) -> Result<ResolvedDow
                 Ok(pr) => {
                     if let Some(sd) = pr.streaming.as_ref()
                         && let Some(plan) = select_from_streaming(sd, max_h, prefs.audio_only)
+                        && plan_reachable(&plan).await
                     {
                         let resolved = ResolvedDownload {
                             plan,
@@ -1154,6 +1363,34 @@ async fn build_mux_meta(
     (meta, art_guard)
 }
 
+fn report_progress(
+    store: &mica_store::Store,
+    dl_id: &str,
+    vid: &str,
+    agg_done: u64,
+    display_total: i64,
+) {
+    update_reserved_done(dl_id, agg_done);
+    let done_i64 = i64::try_from(agg_done).unwrap_or(display_total);
+    let _ = store.update_download_progress(dl_id, done_i64, display_total);
+    let vid_ui = vid.to_owned();
+    let dl_ui = dl_id.to_owned();
+    crate::on_main(move |d| {
+        update_entry(
+            &vid_ui,
+            &dl_ui,
+            DownloadState::Fetching,
+            done_i64,
+            display_total,
+            None,
+            true,
+        );
+        d.sync_download_pill(&vid_ui);
+    });
+}
+
+/// Fetch one track into `part`. With a known length the part is continued from the bytes
+/// it already holds (HTTP `Range`); without one it is streamed from the start.
 #[allow(clippy::too_many_arguments)]
 async fn download_track_to_part(
     store: &mica_store::Store,
@@ -1166,11 +1403,19 @@ async fn download_track_to_part(
     effective_used: u64,
     limit: Option<u64>,
 ) -> Result<u64, String> {
-    let _ = fs::remove_file(part);
     if let Some(total) = track.content_length.filter(|&n| n > 0) {
-        let mut done: u64 = 0;
+        let mut done = resume_len(part, total);
         let display_total =
             i64::try_from(combined_total.max(base_done + total)).unwrap_or(i64::MAX);
+        if done > 0 {
+            report_progress(
+                store,
+                dl_id,
+                vid,
+                base_done.saturating_add(done),
+                display_total,
+            );
+        }
         while let Some((start, end)) = next_range(done, total) {
             let chunk =
                 crate::data::fetch_range(&track.url, start, end, (CHUNK_BYTES as usize) + 1024)
@@ -1191,55 +1436,46 @@ async fn download_track_to_part(
             .await
             .map_err(|e| e.to_string())??;
             done += write_len;
-            let agg_done = base_done.saturating_add(done);
-            update_reserved_done(dl_id, agg_done);
-            let done_i64 = i64::try_from(agg_done).unwrap_or(display_total);
-            let _ = store.update_download_progress(dl_id, done_i64, display_total);
-            let vid_ui = vid.to_owned();
-            let dl_ui = dl_id.to_owned();
-            crate::on_main(move |d| {
-                update_entry(
-                    &vid_ui,
-                    &dl_ui,
-                    DownloadState::Fetching,
-                    done_i64,
-                    display_total,
-                    None,
-                    true,
-                );
-                d.sync_download_pill(&vid_ui);
-            });
+            report_progress(
+                store,
+                dl_id,
+                vid,
+                base_done.saturating_add(done),
+                display_total,
+            );
         }
         Ok(total)
     } else {
+        let _ = fs::remove_file(part);
         let already_used = effective_used.saturating_add(base_done);
         let remaining_cap = limit
-            .map(|l| l.saturating_sub(already_used))
-            .unwrap_or(MAX_DIRECT_BYTES as u64)
-            .min(MAX_DIRECT_BYTES as u64) as usize;
+            .map_or(MAX_UNKNOWN_LENGTH_BYTES, |l| l.saturating_sub(already_used))
+            .min(MAX_UNKNOWN_LENGTH_BYTES);
         if remaining_cap == 0 {
             return Err(STORAGE_LIMIT_ERR.to_owned());
         }
-        let bytes = match crate::data::fetch_media(&track.url, remaining_cap).await {
-            Ok(b) => b,
-            Err(YtError::TooLarge) if limit.is_some() && remaining_cap < MAX_DIRECT_BYTES => {
-                return Err(STORAGE_LIMIT_ERR.to_owned());
+        let mut file = fs::File::create(part).map_err(|e| e.to_string())?;
+        let mut sink = |b: &[u8]| file.write_all(b);
+        let len = match crate::data::fetch_media_into(&track.url, remaining_cap, &mut sink).await {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = fs::remove_file(part);
+                return Err(match e {
+                    YtError::TooLarge
+                        if limit.is_some() && remaining_cap < MAX_UNKNOWN_LENGTH_BYTES =>
+                    {
+                        STORAGE_LIMIT_ERR.to_owned()
+                    }
+                    e => crate::data::err_kind(&e).to_owned(),
+                });
             }
-            Err(e) => return Err(crate::data::err_kind(&e).to_owned()),
         };
-        let len = bytes.len() as u64;
-        reserve_quota(store, dl_id, len, limit)?;
         let agg_done = base_done.saturating_add(len);
+        reserve_quota(store, dl_id, agg_done, limit)?;
         let done_i64 = i64::try_from(agg_done).unwrap_or(i64::MAX);
         let total_i64 = i64::try_from(combined_total.max(agg_done)).unwrap_or(done_i64);
-        let part_write = part.to_path_buf();
-        tokio::task::spawn_blocking(move || {
-            fs::write(&part_write, &bytes).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())??;
         let _ = store.update_download_progress(dl_id, done_i64, total_i64);
-        update_reserved_done(dl_id, len);
+        update_reserved_done(dl_id, agg_done);
         Ok(len)
     }
 }
@@ -1251,6 +1487,7 @@ async fn run_download(
     title_fallback: &str,
     prefs: DownloadPrefs,
     dir: PathBuf,
+    resume_dest: Option<PathBuf>,
 ) -> Result<(PathBuf, i64), String> {
     let _reserve_guard = ReserveGuard(dl_id.to_owned());
     let resolved = resolve_download(vid, prefs).await?;
@@ -1268,8 +1505,22 @@ async fn run_download(
     } else {
         raw_title
     };
-    let name = saved_file_name(title, vid, resolved.plan.ext());
-    let dest = dir.join(name);
+    // A resumed download keeps its file name, so its parts are found again; parts under
+    // another name or container are of no use.
+    let dest = match resume_dest {
+        Some(old)
+            if old.parent() == Some(dir.as_path())
+                && old.extension().and_then(|e| e.to_str()) == Some(resolved.plan.ext()) =>
+        {
+            old
+        }
+        old => {
+            if let Some(old) = old {
+                remove_files_for_row(&old, dl_id, false);
+            }
+            dir.join(saved_file_name(title, vid, resolved.plan.ext()))
+        }
+    };
 
     let dest_str = dest.to_string_lossy().into_owned();
     let _ = store.set_download_path(dl_id, resolved.plan.quality(), &dest_str);
@@ -1296,10 +1547,10 @@ async fn run_download(
 
     match &resolved.plan {
         DownloadPlan::Dash { video, audio, .. } => {
-            let v_part = part_path_with_tag(&dest, dl_id, "v.part.mp4");
-            let a_part = part_path_with_tag(&dest, dl_id, "a.part.m4a");
-            let _v_cleanup = PartCleanup(Some(v_part.clone()));
-            let _a_cleanup = PartCleanup(Some(a_part.clone()));
+            let v_part =
+                part_path_with_tag(&dest, dl_id, &track_tag("v", video.content_length, "mp4"));
+            let a_part =
+                part_path_with_tag(&dest, dl_id, &track_tag("a", audio.content_length, "m4a"));
 
             let v_done = download_track_to_part(
                 store,
@@ -1344,8 +1595,7 @@ async fn run_download(
         DownloadPlan::Single {
             track, audio_only, ..
         } => {
-            let part = part_path(&dest, dl_id);
-            let mut single_cleanup = PartCleanup(Some(part.clone()));
+            let part = part_path(&dest, dl_id, track.content_length);
             let done = download_track_to_part(
                 store,
                 dl_id,
@@ -1397,10 +1647,10 @@ async fn run_download(
                 .map_err(|e| e.to_string())??;
                 abort_guard.disarm();
                 dest_cleanup.disarm();
-                single_cleanup.disarm();
             }
         }
     }
+    remove_files_for_row(&dest, dl_id, false);
 
     let final_bytes = fs::metadata(&dest)
         .map(|m| i64::try_from(m.len()).unwrap_or(i64::MAX))
@@ -1489,11 +1739,11 @@ mod tests {
         assert!(long_a.contains("[vidAAAAAAAA].mp4"));
 
         assert_eq!(
-            part_path(Path::new("/tmp/video.mp4"), "dl-1"),
+            part_path(Path::new("/tmp/video.mp4"), "dl-1", None),
             PathBuf::from("/tmp/video.mp4.dl-1.part.mp4")
         );
         assert_eq!(
-            part_path(Path::new("/tmp/audio.m4a"), "dl-1"),
+            part_path(Path::new("/tmp/audio.m4a"), "dl-1", None),
             PathBuf::from("/tmp/audio.m4a.dl-1.part.m4a")
         );
         assert_eq!(
@@ -1769,7 +2019,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_by_id_keeps_newer_row_and_cleanup_marks_stale_failed() {
+    fn cancel_by_id_keeps_newer_row_and_launch_keeps_parts_of_interrupted_row() {
         let tmp = TempDir::new("cleanup");
         let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
 
@@ -1779,8 +2029,8 @@ mod tests {
             ..Default::default()
         };
         let saved = tmp.0.join("Test video [vid12345678].mp4");
-        let part_old = part_path(&saved, "dl-old");
-        let part_new = part_path(&saved, "dl-new");
+        let part_old = part_path(&saved, "dl-old", None);
+        let part_new = part_path(&saved, "dl-new", None);
         let part_new_v = part_path_with_tag(&saved, "dl-new", "v.part.mp4");
         let part_new_a = part_path_with_tag(&saved, "dl-new", "a.part.m4a");
         let part_new_art = part_path_with_tag(&saved, "dl-new", "art.jpg");
@@ -1788,6 +2038,8 @@ mod tests {
         for p in [&part_new, &part_new_v, &part_new_a, &part_new_art] {
             fs::write(p, b"new").unwrap();
         }
+        let hidden_join = tmp.0.join(".Test video [vid12345678].mp4.abcd.mica-part");
+        fs::write(&hidden_join, b"half a join").unwrap();
 
         let dl_old = DownloadRow {
             id: "dl-old".into(),
@@ -1819,15 +2071,17 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "dl-new");
 
-        // Startup cleanup marks stale interrupted fetching row as failed, zeroes bytes, removes .part.
-        let cleaned = cleanup_stale_rows_on_launch(&store).unwrap();
+        // Startup keeps the parts of an interrupted row and marks it paused with the bytes held.
+        let cleaned = recover_rows_on_launch(&store, Some(&tmp.0)).unwrap();
         assert_eq!(cleaned.len(), 1);
-        assert_eq!(cleaned[0].state, "failed");
-        assert_eq!(cleaned[0].bytes_done, 0);
-        for p in [&part_new, &part_new_v, &part_new_a, &part_new_art] {
-            assert!(!p.exists(), "{} should be removed", p.display());
+        assert_eq!(cleaned[0].0.state, "paused");
+        assert_eq!(cleaned[0].0.bytes_done, 3 * 3);
+        for p in [&part_new, &part_new_v, &part_new_a] {
+            assert!(p.exists(), "{} should be kept", p.display());
         }
-        assert_eq!(store.total_download_bytes().unwrap(), 0);
+        assert_eq!(store.total_download_bytes().unwrap(), 9);
+        assert!(!hidden_join.exists(), "a join file of no row is swept");
+        assert!(part_new_art.exists(), "the row's own temp files stay");
 
         // Full remove cleans completed saved file + DB row.
         fs::write(&saved, b"saved").unwrap();
@@ -1874,7 +2128,7 @@ mod tests {
     fn part_path_is_mux_joinable_and_abort_removes_orphaned_output() {
         let tmp = TempDir::new("part-mux");
         let dest = tmp.0.join("Sample [vid12345678].m4a");
-        let part = part_path(&dest, "dl-mux");
+        let part = part_path(&dest, "dl-mux", None);
         let ok = std::process::Command::new("say")
             .args(["-o", part.to_str().unwrap(), "--data-format=aac", "hello"])
             .status()
@@ -1948,12 +2202,147 @@ mod tests {
         store.update_download_progress("dl-nocl", 60, 60).unwrap();
         update_reserved_done("dl-nocl", 60);
 
-        // Reserving `len = 40` additional audio bytes must fit in 100 (`60 + 40 <= 100`).
-        assert!(reserve_quota(&store, "dl-nocl", 40, Some(100)).is_ok());
-        // Reserving `len = 41` must fail (`60 + 41 > 100`).
+        // The whole download is `needed`: 60 on disk (counted once) plus 40 more fits in 100.
+        assert!(reserve_quota(&store, "dl-nocl", 100, Some(100)).is_ok());
         assert_eq!(
-            reserve_quota(&store, "dl-nocl", 41, Some(100)),
+            reserve_quota(&store, "dl-nocl", 101, Some(100)),
             Err(STORAGE_LIMIT_ERR.to_owned())
+        );
+    }
+
+    #[test]
+    fn resumed_download_does_not_count_its_own_bytes_twice() {
+        let tmp = TempDir::new("quota-resume");
+        let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
+        let video = VideoRow {
+            id: "vidresume01".into(),
+            ..Default::default()
+        };
+        let mut row = take_row("dl-resume", &video.id, DownloadState::Paused);
+        row.bytes_done = 600;
+        row.bytes_total = 1000;
+        store.enqueue_video_download(&video, &row).unwrap();
+        let _guard = ReserveGuard("dl-resume".into());
+        // 600 of 1000 are on disk and in the database; the whole 1000 fits in a limit of 1000.
+        assert_eq!(reserve_quota(&store, "dl-resume", 1000, Some(1000)), Ok(0));
+    }
+
+    fn take_row(id: &str, video_id: &str, state: DownloadState) -> DownloadRow {
+        DownloadRow {
+            id: id.into(),
+            video_id: video_id.into(),
+            playlist_id: None,
+            state: state.as_str().into(),
+            quality: "1080p".into(),
+            audio_only: false,
+            bytes_total: 0,
+            bytes_done: 0,
+            part_paths: None,
+            file_bookmark: None,
+            error: None,
+            created_at: 1,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn a_new_download_reuses_the_unfinished_row_and_drops_duplicates() {
+        let tmp = TempDir::new("reuse");
+        let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
+        let video = VideoRow {
+            id: "vidreuse001".into(),
+            ..Default::default()
+        };
+        let dest = tmp.0.join("A [vidreuse001].mp4");
+        let mut rows = Vec::new();
+        for (i, st) in [
+            DownloadState::Failed,
+            DownloadState::Failed,
+            DownloadState::Done,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut r = take_row(&format!("dl-{i}"), &video.id, st);
+            r.created_at = i as i64 + 1;
+            r.part_paths = Some(dest.to_string_lossy().into_owned());
+            store.enqueue_video_download(&video, &r).unwrap();
+            rows.push(r);
+        }
+        let other = take_row("dl-other", "vidother001", DownloadState::Failed);
+        store.enqueue_download(&other).unwrap();
+        let old_part = part_path(&dest, "dl-0", Some(10));
+        let kept_part = part_path(&dest, "dl-1", Some(10));
+        fs::write(&old_part, b"x").unwrap();
+        fs::write(&kept_part, b"yy").unwrap();
+
+        // The file of the Done row is missing, so that row is stale too.
+        let kept = take_resumable(&store, &video.id).unwrap();
+        assert_eq!(kept.id, "dl-1", "the newest unfinished row is continued");
+        assert!(kept_part.exists());
+        assert!(!old_part.exists());
+        let ids: Vec<String> = store
+            .list_downloads()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, vec!["dl-1", "dl-other"]);
+
+        // A finished download with its file on disk is left alone and nothing is resumable.
+        store.remove_download("dl-1").unwrap();
+        fs::write(&dest, b"video").unwrap();
+        let mut done = take_row("dl-done", &video.id, DownloadState::Done);
+        done.part_paths = Some(dest.to_string_lossy().into_owned());
+        store.enqueue_download(&done).unwrap();
+        assert!(take_resumable(&store, &video.id).is_none());
+        assert!(dest.exists());
+    }
+
+    #[test]
+    fn resume_len_keeps_a_shorter_part_and_drops_a_longer_one() {
+        let tmp = TempDir::new("resume-len");
+        let part = tmp.0.join("p.part");
+        assert_eq!(resume_len(&part, 10), 0);
+        fs::write(&part, b"abcd").unwrap();
+        assert_eq!(resume_len(&part, 10), 4);
+        assert_eq!(resume_len(&part, 4), 4);
+        assert_eq!(resume_len(&part, 3), 0);
+        assert!(!part.exists());
+    }
+
+    #[test]
+    fn part_names_carry_the_track_length() {
+        assert_eq!(track_tag("v", Some(42), "mp4"), "v.42.part.mp4");
+        assert_eq!(track_tag("", Some(42), "m4a"), "42.part.m4a");
+        assert_eq!(track_tag("a", None, "m4a"), "a.part.m4a");
+        assert_eq!(track_tag("", Some(0), "mp4"), "part.mp4");
+    }
+
+    #[test]
+    fn sweep_keeps_finished_files_and_resumable_parts_only() {
+        let tmp = TempDir::new("sweep");
+        let done = tmp.0.join("Done [vidsweep001].mp4");
+        let failed_dest = tmp.0.join("Fail [vidsweep002].mp4");
+        let mut r1 = take_row("dl-a", "vidsweep001", DownloadState::Done);
+        r1.part_paths = Some(done.to_string_lossy().into_owned());
+        let mut r2 = take_row("dl-b", "vidsweep002", DownloadState::Failed);
+        r2.part_paths = Some(failed_dest.to_string_lossy().into_owned());
+        let resumable = part_path(&failed_dest, "dl-b", Some(9));
+        let old_attempt = part_path(&failed_dest, "dl-gone", Some(9));
+        let join_temp = tmp.0.join(".Done [vidsweep001].mp4.0123abcd.mica-part");
+        let partial_out = failed_dest.clone();
+        for f in [&done, &resumable, &old_attempt, &join_temp, &partial_out] {
+            fs::write(f, b"x").unwrap();
+        }
+        sweep_orphans(&tmp.0, &[r1, r2]);
+        assert!(done.exists());
+        assert!(resumable.exists());
+        assert!(!old_attempt.exists());
+        assert!(!join_temp.exists());
+        assert!(
+            !partial_out.exists(),
+            "half-written output of an unfinished row"
         );
     }
 }
