@@ -1024,12 +1024,14 @@ define_class!(
                                     .collect();
                                 state::with_store(
                                     move |s| {
-                                        let subs = s.subscribe_all(&plan.channels, "google")?;
-                                        let hist = s.import_history_all(&plan.history)?;
-                                        let wl = s.import_watch_later_all(&plan.watch_later)?;
+                                        let (subs, hist, wl) = s.import_account_all(
+                                            &plan.channels,
+                                            &plan.history,
+                                            &plan.watch_later,
+                                        )?;
                                         let home_n = page_items.len();
                                         if !page_items.is_empty() {
-                                            let _ = s.page_put("account:for_you", &page_items);
+                                            s.page_put("account:for_you", &page_items)?;
                                         }
                                         Ok((subs, hist, wl, home_n))
                                     },

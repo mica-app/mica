@@ -585,8 +585,10 @@ impl Delegate {
                         return;
                     }
                     crate::ui::set_paging(generation, true, f.continuation.clone());
+                    let nothing =
+                        f.videos.is_empty() && f.shorts.is_empty() && f.channels.is_empty();
                     d.set_search_channels(generation, f.channels);
-                    let empty_notice = f.videos.is_empty().then_some(f.notice).flatten();
+                    let empty_notice = nothing.then_some(f.notice).flatten();
                     d.on_videos(generation, Ok(f.videos));
                     if let Some(notice) = empty_notice {
                         d.show_status(&notice, false);

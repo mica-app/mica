@@ -226,7 +226,7 @@ fn allowed() -> bool {
 /// it drops the stills. Main thread only.
 #[allow(dead_code)]
 pub(crate) fn rest_on(pic: &NSView, id: &str) {
-    if !allowed() {
+    if !allowed() || crate::state::get::<mica_core::settings::PrivateSession>() {
         return;
     }
     leave();
@@ -236,6 +236,14 @@ pub(crate) fn rest_on(pic: &NSView, id: &str) {
     let id = id.to_owned();
     crate::runtime().spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // A card the pointer only crossed fetches nothing.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        crate::on_main(move |_| {
+            let _ = tx.send(seq == FLICK_GEN.get());
+        });
+        if !rx.await.unwrap_or(false) {
+            return;
+        }
         let mut stills = Vec::new();
         for n in 1..=3 {
             let Some(url) = images::thumb_url_named(&id, &format!("mq{n}")) else {

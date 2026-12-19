@@ -316,9 +316,8 @@ fn google_import_from_intro(mtm: MainThreadMarker) {
                             "Mica can't save imported data right now.".into(),
                         ));
                     };
-                    let subs = s.subscribe_all(&plan.channels, "google")?;
-                    let hist = s.import_history_all(&plan.history)?;
-                    let wl = s.import_watch_later_all(&plan.watch_later)?;
+                    let (subs, hist, wl) =
+                        s.import_account_all(&plan.channels, &plan.history, &plan.watch_later)?;
                     let page_items: Vec<mica_store::PageItem> = plan
                         .home_videos
                         .iter()
@@ -326,7 +325,7 @@ fn google_import_from_intro(mtm: MainThreadMarker) {
                         .collect();
                     let home_n = page_items.len();
                     if !page_items.is_empty() {
-                        let _ = s.page_put("account:for_you", &page_items);
+                        s.page_put("account:for_you", &page_items)?;
                     }
                     let mut parts = Vec::new();
                     if subs > 0 {

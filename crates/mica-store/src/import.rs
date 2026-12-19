@@ -52,7 +52,8 @@ pub struct HistoryImportPlan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchImportPlan {
-    pub queries: Vec<String>,
+    /// `(query, time in ms)`, newest first; time is 0 when the entry had none.
+    pub queries: Vec<(String, i64)>,
     pub skipped: usize,
     pub duplicates: usize,
 }
@@ -608,90 +609,134 @@ fn strip_watched_prefix(raw: &str) -> &str {
     raw.strip_prefix("Watched ").unwrap_or(raw)
 }
 
+/// Walk the top-level JSON array one element at a time (no tree of the whole file).
+/// `f` returns whether it wants more; the rest is counted without being kept.
+/// Returns how many elements were left unread.
+fn each_element(s: &str, f: impl FnMut(serde_json::Value) -> bool, what: &str) -> Result<usize> {
+    use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
+    struct Each<F>(F);
+    impl<'de, F: FnMut(serde_json::Value) -> bool> Visitor<'de> for Each<F> {
+        type Value = usize;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an array")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(
+            mut self,
+            mut seq: A,
+        ) -> std::result::Result<usize, A::Error> {
+            while let Some(v) = seq.next_element::<serde_json::Value>()? {
+                if !(self.0)(v) {
+                    let mut rest = 0;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {
+                        rest += 1;
+                    }
+                    return Ok(rest);
+                }
+            }
+            Ok(0)
+        }
+    }
+    let mut de = serde_json::Deserializer::from_str(s);
+    let rest = de.deserialize_seq(Each(f)).map_err(|e| {
+        if e.is_data() {
+            StoreError::Import(format!("expected a JSON array of {what} entries"))
+        } else {
+            StoreError::Import("this is not valid JSON".into())
+        }
+    })?;
+    de.end()
+        .map_err(|_| StoreError::Import("this is not valid JSON".into()))?;
+    Ok(rest)
+}
+
+/// The title of a video whose name Takeout no longer has comes as a bare link: keep the id,
+/// which the title refresh replaces.
+fn history_title(raw: &str, id: &str) -> String {
+    let t = clean_title(strip_watched_prefix(raw), id);
+    if t.starts_with("http://") || t.starts_with("https://") {
+        id.to_owned()
+    } else {
+        t
+    }
+}
+
 /// Google Takeout's `watch-history.json`: array of objects with `title`, `titleUrl`,
-/// optional `subtitles: [{ name, url }]`, and `time`.
+/// optional `subtitles: [{ name, url }]`, and `time`. Takeout lists newest first, so over
+/// `MAX_HISTORY_ENTRIES` the oldest are left out and counted in `skipped`.
 pub fn takeout_watch_history_json(bytes: &[u8]) -> Result<HistoryImportPlan> {
     let s = text_with_limit(bytes, MAX_HISTORY_BYTES, "watch history")?;
-    let val: serde_json::Value =
-        serde_json::from_str(s).map_err(|_| StoreError::Import("this is not valid JSON".into()))?;
-    let arr = val.as_array().ok_or_else(|| {
-        StoreError::Import("expected a JSON array of watch history entries".into())
-    })?;
-
     let mut entries = Vec::new();
     let mut seen: HashSet<(String, i64)> = HashSet::new();
     let mut skipped = 0usize;
     let mut duplicates = 0usize;
 
-    for item in arr {
-        let Some(obj) = item.as_object() else {
-            skipped += 1;
-            continue;
-        };
-        let raw_title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
-        if raw_title == "Watched a video that has been removed" {
-            skipped += 1;
-            continue;
-        }
-        let Some(url) = obj
-            .get("titleUrl")
-            .or_else(|| obj.get("url"))
-            .and_then(|v| v.as_str())
-        else {
-            skipped += 1;
-            continue;
-        };
-        let Some(video_id) = extract_video_id(url) else {
-            skipped += 1;
-            continue;
-        };
-        let watched_at_ms = obj
-            .get("time")
-            .and_then(|v| v.as_str())
-            .and_then(parse_rfc3339_ms)
-            .unwrap_or(0)
-            .clamp(0, MAX_TIMESTAMP_MS);
+    skipped += each_element(
+        s,
+        |item| {
+            let Some(obj) = item.as_object() else {
+                skipped += 1;
+                return true;
+            };
+            let raw_title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            if raw_title == "Watched a video that has been removed" {
+                skipped += 1;
+                return true;
+            }
+            let Some(url) = obj
+                .get("titleUrl")
+                .or_else(|| obj.get("url"))
+                .and_then(|v| v.as_str())
+            else {
+                skipped += 1;
+                return true;
+            };
+            let Some(video_id) = extract_video_id(url) else {
+                skipped += 1;
+                return true;
+            };
+            let watched_at_ms = obj
+                .get("time")
+                .and_then(|v| v.as_str())
+                .and_then(parse_rfc3339_ms)
+                .unwrap_or(0)
+                .clamp(0, MAX_TIMESTAMP_MS);
 
-        if !seen.insert((video_id.to_owned(), watched_at_ms)) {
-            duplicates += 1;
-            continue;
-        }
-        if entries.len() == MAX_HISTORY_ENTRIES {
-            return Err(StoreError::Import(format!(
-                "the file lists more than {MAX_HISTORY_ENTRIES} history entries"
-            )));
-        }
+            if !seen.insert((video_id.to_owned(), watched_at_ms)) {
+                duplicates += 1;
+                return true;
+            }
+            let (channel_id, channel_title) = obj
+                .get("subtitles")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .and_then(|v| v.as_object())
+                .map(|sub| {
+                    let cid = sub
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .and_then(channel_of)
+                        .filter(|id| channel_id_ok(id))
+                        .map(str::to_owned);
+                    let name = sub
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(|n| clean_text(n, MAX_TITLE_CHARS))
+                        .unwrap_or_default();
+                    (cid, name)
+                })
+                .unwrap_or((None, String::new()));
 
-        let (channel_id, channel_title) = obj
-            .get("subtitles")
-            .and_then(|v| v.as_array())
-            .and_then(|a| a.first())
-            .and_then(|v| v.as_object())
-            .map(|sub| {
-                let cid = sub
-                    .get("url")
-                    .and_then(|v| v.as_str())
-                    .and_then(channel_of)
-                    .filter(|id| channel_id_ok(id))
-                    .map(str::to_owned);
-                let name = sub
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .map(|n| clean_text(n, MAX_TITLE_CHARS))
-                    .unwrap_or_default();
-                (cid, name)
-            })
-            .unwrap_or((None, String::new()));
-
-        let title = clean_title(strip_watched_prefix(raw_title), video_id);
-        entries.push(ImportedHistory {
-            video_id: video_id.to_owned(),
-            title,
-            channel_id,
-            channel_title,
-            watched_at_ms,
-        });
-    }
+            entries.push(ImportedHistory {
+                video_id: video_id.to_owned(),
+                title: history_title(raw_title, video_id),
+                channel_id,
+                channel_title,
+                watched_at_ms,
+            });
+            entries.len() < MAX_HISTORY_ENTRIES
+        },
+        "watch history",
+    )?;
 
     Ok(HistoryImportPlan {
         entries,
@@ -741,46 +786,143 @@ fn next_anchor(s: &str) -> Option<(String, String, &str)> {
     None
 }
 
-/// Google Takeout's `watch-history.html`: extracts video watch links, titles, and
-/// adjacent channel links in linear time without regexes.
+/// Offset in seconds east of UTC for the zone names Takeout prints after the time.
+/// Unknown names count as UTC: the order of entries stays right.
+fn zone_offset_secs(tz: &str) -> i64 {
+    if let Some(rest) = tz.strip_prefix("GMT").or_else(|| tz.strip_prefix("UTC"))
+        && let Some(sign) = rest
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '+' | '-' | '\u{2212}'))
+    {
+        let (h, m) = rest[sign.len_utf8()..]
+            .split_once(':')
+            .unwrap_or((&rest[sign.len_utf8()..], "0"));
+        let secs = h.parse::<i64>().unwrap_or(0) * 3600 + m.parse::<i64>().unwrap_or(0) * 60;
+        return if sign == '+' { secs } else { -secs };
+    }
+    let h = match tz {
+        "EST" | "CDT" => -5,
+        "EDT" => -4,
+        "CST" | "MDT" => -6,
+        "MST" | "PDT" => -7,
+        "PST" => -8,
+        "CET" | "BST" | "WAT" => 1,
+        "CEST" | "EET" | "SAST" => 2,
+        "EEST" | "MSK" | "EAT" => 3,
+        "JST" | "KST" => 9,
+        "AEST" => 10,
+        "AEDT" => 11,
+        "NZST" => 12,
+        "NZDT" => 13,
+        _ => 0,
+    };
+    match tz {
+        "IST" => 19_800,
+        "PKT" => 18_000,
+        _ => h * 3600,
+    }
+}
+
+/// The first `Dec 12, 2024, 9:14:03 PM IST` style date in `text` (English Takeout), in ms.
+fn parse_takeout_date(text: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let text = text.replace(['\u{202f}', '\u{a0}'], " ");
+    let w: Vec<&str> = text.split_whitespace().collect();
+    for i in 0..w.len().saturating_sub(4) {
+        let Some(month) = MONTHS.iter().position(|m| w[i].starts_with(m)) else {
+            continue;
+        };
+        let day = w[i + 1].trim_end_matches(',').parse::<u32>().ok();
+        let year = w[i + 2].trim_end_matches(',').parse::<i64>().ok();
+        let (Some(day), Some(year)) = (day, year) else {
+            continue;
+        };
+        let mut clock = w[i + 3].split(':');
+        let hour = clock.next().and_then(|h| h.parse::<i64>().ok());
+        let min = clock.next().and_then(|h| h.parse::<i64>().ok());
+        let sec = clock
+            .next()
+            .and_then(|h| h.parse::<i64>().ok())
+            .unwrap_or(0);
+        let (Some(hour), Some(min)) = (hour, min) else {
+            continue;
+        };
+        let pm = match w[i + 4] {
+            "AM" => false,
+            "PM" => true,
+            _ => continue,
+        };
+        let month = month as u32 + 1;
+        if !(1..=12).contains(&hour)
+            || min > 59
+            || sec > 59
+            || day == 0
+            || day > days_in_month(year, month)
+        {
+            continue;
+        }
+        let hour = hour % 12 + if pm { 12 } else { 0 };
+        let offset = w
+            .get(i + 5)
+            .map_or(0, |tz| zone_offset_secs(tz.trim_end_matches('.')));
+        let secs =
+            days_from_civil(year, month, day) * 86_400 + hour * 3600 + min * 60 + sec - offset;
+        return Some(secs.checked_mul(1000)?.clamp(0, MAX_TIMESTAMP_MS));
+    }
+    None
+}
+
+/// The date printed right after a video link: the text up to the next watch link.
+fn date_after(s: &str) -> Option<i64> {
+    let mut end = s.len().min(800);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let window = &s[..end];
+    let stop = ["watch?v=", "youtu.be/", "/shorts/"]
+        .iter()
+        .filter_map(|m| window.find(m))
+        .min()
+        .unwrap_or(window.len());
+    parse_takeout_date(&strip_html_tags(&window[..stop]))
+}
+
+/// One parsed HTML entry before undated ones get an order-based time.
+struct HtmlEntry {
+    video_id: String,
+    title: String,
+    channel_id: Option<String>,
+    channel_title: String,
+    at: Option<i64>,
+}
+
+/// Google Takeout's `watch-history.html`: extracts video watch links, titles, channel links
+/// and the date printed after each entry, in linear time without regexes. Entries without a
+/// date get times a minute apart counting back from the file's newest date (the file is
+/// newest first). Over `MAX_HISTORY_ENTRIES` the oldest are left out and counted in `skipped`.
 pub fn takeout_watch_history_html(bytes: &[u8]) -> Result<HistoryImportPlan> {
     let s = text_with_limit(bytes, MAX_HISTORY_BYTES, "watch history")?;
-    let mut entries = Vec::new();
-    let mut seen: HashSet<(String, i64)> = HashSet::new();
+    let mut raw: Vec<HtmlEntry> = Vec::new();
+    let mut seen: HashSet<(String, Option<i64>)> = HashSet::new();
     let mut skipped = 0usize;
     let mut duplicates = 0usize;
 
-    let push_entry = |entries: &mut Vec<ImportedHistory>,
-                      seen: &mut HashSet<(String, i64)>,
-                      duplicates: &mut usize,
-                      video_id: String,
-                      title: String,
-                      channel_id: Option<String>,
-                      channel_title: String|
-     -> Result<()> {
-        let watched_at_ms = 0;
-        if !seen.insert((video_id.clone(), watched_at_ms)) {
-            *duplicates += 1;
-            return Ok(());
+    let mut push = |e: HtmlEntry, skipped: &mut usize| {
+        if !seen.insert((e.video_id.clone(), e.at)) {
+            duplicates += 1;
+        } else if raw.len() == MAX_HISTORY_ENTRIES {
+            *skipped += 1;
+        } else {
+            raw.push(e);
         }
-        if entries.len() == MAX_HISTORY_ENTRIES {
-            return Err(StoreError::Import(format!(
-                "the file lists more than {MAX_HISTORY_ENTRIES} history entries"
-            )));
-        }
-        entries.push(ImportedHistory {
-            title: clean_title(strip_watched_prefix(&title), &video_id),
-            video_id,
-            channel_id,
-            channel_title: clean_text(&channel_title, MAX_TITLE_CHARS),
-            watched_at_ms,
-        });
-        Ok(())
     };
 
     if s.contains("outer-cell") {
         for block in s.split("outer-cell").skip(1) {
-            let mut vid: Option<(String, String)> = None;
+            let mut vid: Option<(String, String, Option<i64>)> = None;
             let mut ch: Option<(String, String)> = None;
             let mut rest = block;
             while let Some((href, text, next)) = next_anchor(rest) {
@@ -788,7 +930,7 @@ pub fn takeout_watch_history_html(bytes: &[u8]) -> Result<HistoryImportPlan> {
                 if vid.is_none()
                     && let Some(id) = extract_video_id(&href)
                 {
-                    vid = Some((id.to_owned(), text));
+                    vid = Some((id.to_owned(), text, date_after(next)));
                     continue;
                 }
                 if ch.is_none()
@@ -798,68 +940,77 @@ pub fn takeout_watch_history_html(bytes: &[u8]) -> Result<HistoryImportPlan> {
                     break;
                 }
             }
-            if let Some((video_id, title)) = vid {
+            if let Some((video_id, title, at)) = vid {
                 let (channel_id, channel_title) = match ch {
                     Some((cid, name)) => (Some(cid), name),
                     None => (None, String::new()),
                 };
-                push_entry(
-                    &mut entries,
-                    &mut seen,
-                    &mut duplicates,
-                    video_id,
-                    title,
-                    channel_id,
-                    channel_title,
-                )?;
+                push(
+                    HtmlEntry {
+                        title: history_title(&title, &video_id),
+                        video_id,
+                        channel_id,
+                        channel_title: clean_text(&channel_title, MAX_TITLE_CHARS),
+                        at,
+                    },
+                    &mut skipped,
+                );
             } else {
                 skipped += 1;
             }
         }
     } else {
         let mut rest = s;
-        let mut pending: Option<(String, String)> = None;
+        let mut pending: Option<(String, String, Option<i64>)> = None;
+        let mut flush = |p: Option<(String, String, Option<i64>)>,
+                         cid: Option<String>,
+                         cname: String,
+                         skipped: &mut usize| {
+            if let Some((video_id, title, at)) = p {
+                push(
+                    HtmlEntry {
+                        title: history_title(&title, &video_id),
+                        video_id,
+                        channel_id: cid,
+                        channel_title: clean_text(&cname, MAX_TITLE_CHARS),
+                        at,
+                    },
+                    skipped,
+                );
+            }
+        };
         while let Some((href, text, next)) = next_anchor(rest) {
             rest = next;
             if let Some(id) = extract_video_id(&href) {
-                if let Some((prev_id, prev_title)) = pending.take() {
-                    push_entry(
-                        &mut entries,
-                        &mut seen,
-                        &mut duplicates,
-                        prev_id,
-                        prev_title,
-                        None,
-                        String::new(),
-                    )?;
-                }
-                pending = Some((id.to_owned(), text));
+                flush(pending.take(), None, String::new(), &mut skipped);
+                pending = Some((id.to_owned(), text, date_after(next)));
             } else if let Some(cid) = channel_of(&href).filter(|c| channel_id_ok(c))
-                && let Some((prev_id, prev_title)) = pending.take()
+                && pending.is_some()
             {
-                push_entry(
-                    &mut entries,
-                    &mut seen,
-                    &mut duplicates,
-                    prev_id,
-                    prev_title,
-                    Some(cid.to_owned()),
-                    text,
-                )?;
+                flush(pending.take(), Some(cid.to_owned()), text, &mut skipped);
             }
         }
-        if let Some((prev_id, prev_title)) = pending.take() {
-            push_entry(
-                &mut entries,
-                &mut seen,
-                &mut duplicates,
-                prev_id,
-                prev_title,
-                None,
-                String::new(),
-            )?;
-        }
+        flush(pending.take(), None, String::new(), &mut skipped);
     }
+
+    let newest = raw.iter().filter_map(|e| e.at).max();
+    let mut cursor = newest.unwrap_or_else(crate::now_ms) + 60_000;
+    let entries = raw
+        .into_iter()
+        .map(|e| {
+            cursor = match e.at {
+                Some(t) => t,
+                None => cursor - 60_000,
+            };
+            ImportedHistory {
+                video_id: e.video_id,
+                title: e.title,
+                channel_id: e.channel_id,
+                channel_title: e.channel_title,
+                watched_at_ms: cursor.max(0),
+            }
+        })
+        .collect();
 
     Ok(HistoryImportPlan {
         entries,
@@ -869,46 +1020,46 @@ pub fn takeout_watch_history_html(bytes: &[u8]) -> Result<HistoryImportPlan> {
 }
 
 /// Google Takeout's `search-history.json`: array of objects whose `title` starts with
-/// `"Searched for "`.
+/// `"Searched for "` (other entries, such as visits, are skipped), newest first. Each query
+/// keeps its `time`; over `MAX_HISTORY_ENTRIES` the oldest are left out and counted in `skipped`.
 pub fn takeout_search_history_json(bytes: &[u8]) -> Result<SearchImportPlan> {
     let s = text_with_limit(bytes, MAX_HISTORY_BYTES, "search history")?;
-    let val: serde_json::Value =
-        serde_json::from_str(s).map_err(|_| StoreError::Import("this is not valid JSON".into()))?;
-    let arr = val.as_array().ok_or_else(|| {
-        StoreError::Import("expected a JSON array of search history entries".into())
-    })?;
-
-    let mut queries = Vec::new();
+    let mut queries: Vec<(String, i64)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut skipped = 0usize;
     let mut duplicates = 0usize;
 
-    for item in arr {
-        let Some(raw) = item
-            .as_object()
-            .and_then(|o| o.get("title"))
-            .and_then(|v| v.as_str())
-        else {
-            skipped += 1;
-            continue;
-        };
-        let stripped = raw.strip_prefix("Searched for ").unwrap_or(raw);
-        let cleaned = clean_text(stripped, MAX_TITLE_CHARS);
-        if cleaned.is_empty() {
-            skipped += 1;
-            continue;
-        }
-        if !seen.insert(cleaned.clone()) {
-            duplicates += 1;
-            continue;
-        }
-        if queries.len() == MAX_HISTORY_ENTRIES {
-            return Err(StoreError::Import(format!(
-                "the file lists more than {MAX_HISTORY_ENTRIES} search queries"
-            )));
-        }
-        queries.push(cleaned);
-    }
+    skipped += each_element(
+        s,
+        |item| {
+            let Some(stripped) = item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .and_then(|t| t.strip_prefix("Searched for "))
+            else {
+                skipped += 1;
+                return true;
+            };
+            let cleaned = clean_text(stripped, MAX_TITLE_CHARS);
+            if cleaned.is_empty() {
+                skipped += 1;
+                return true;
+            }
+            if !seen.insert(cleaned.clone()) {
+                duplicates += 1;
+                return true;
+            }
+            let at = item
+                .get("time")
+                .and_then(|v| v.as_str())
+                .and_then(parse_rfc3339_ms)
+                .unwrap_or(0)
+                .clamp(0, MAX_TIMESTAMP_MS);
+            queries.push((cleaned, at));
+            queries.len() < MAX_HISTORY_ENTRIES
+        },
+        "search history",
+    )?;
 
     Ok(SearchImportPlan {
         queries,
@@ -1105,6 +1256,7 @@ pub fn parse_account_import_json(json: &str) -> Result<AccountImportPlan> {
     // History
     if let Some(arr) = root.get("history").and_then(|v| v.as_array()) {
         let mut seen: HashSet<(String, i64)> = HashSet::new();
+        plan.skipped += arr.len().saturating_sub(MAX_HISTORY_ENTRIES);
         for item in arr.iter().take(MAX_HISTORY_ENTRIES) {
             let Some(obj) = item.as_object() else {
                 plan.skipped += 1;
@@ -1501,16 +1653,89 @@ mod tests {
     #[test]
     fn takeout_search_history_json_strips_prefix_and_dedupes() {
         let raw = r#"[
-            {"title": "Searched for rust async"},
-            {"title": "Searched for   rust\tasync  "},
+            {"title": "Searched for rust async", "time": "2026-12-18T10:00:00Z"},
+            {"title": "Searched for   rust\tasync  ", "time": "2026-12-17T10:00:00Z"},
             {"title": "Searched for   "},
             {"no_title": true},
-            {"title": "sqlite fts5"}
+            {"title": "Visited https://example.com"},
+            {"title": "Searched for sqlite fts5", "time": "2026-12-16T10:00:00Z"}
         ]"#;
         let plan = takeout_search_history_json(raw.as_bytes()).unwrap();
-        assert_eq!(plan.queries, ["rust async", "sqlite fts5"]);
+        assert_eq!(
+            plan.queries,
+            [
+                ("rust async".to_owned(), 1_797_588_000_000),
+                ("sqlite fts5".to_owned(), 1_797_415_200_000)
+            ]
+        );
         assert_eq!(plan.duplicates, 1);
-        assert_eq!(plan.skipped, 2);
+        assert_eq!(plan.skipped, 3);
+    }
+
+    #[test]
+    fn history_over_the_limit_keeps_the_newest_and_counts_the_rest() {
+        let n = MAX_HISTORY_ENTRIES + 5;
+        let items: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    r#"{{"title":"Watched v{i}","titleUrl":"https://www.youtube.com/watch?v={:011}","time":"2026-12-18T00:00:00Z"}}"#,
+                    i
+                )
+            })
+            .collect();
+        let raw = format!("[{}]", items.join(","));
+        let plan = takeout_watch_history_json(raw.as_bytes()).unwrap();
+        assert_eq!(plan.entries.len(), MAX_HISTORY_ENTRIES);
+        assert_eq!(plan.skipped, 5);
+        assert_eq!(plan.entries[0].video_id, format!("{:011}", 0));
+        assert!(takeout_watch_history_json(b"{}").is_err());
+        assert!(takeout_watch_history_json(b"[1,").is_err());
+    }
+
+    #[test]
+    fn removed_video_titles_that_are_links_become_the_id() {
+        let raw = r#"[{"title":"Watched https://www.youtube.com/watch?v=dQw4w9WgXcQ","titleUrl":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","time":"2026-12-18T00:00:00Z"}]"#;
+        let plan = takeout_watch_history_json(raw.as_bytes()).unwrap();
+        assert_eq!(plan.entries[0].title, "dQw4w9WgXcQ");
+    }
+
+    #[test]
+    fn takeout_dates_parse_with_zones() {
+        // 2024-12-12 21:14:03 IST = 15:44:03 UTC
+        let want = parse_rfc3339_ms("2024-12-12T15:44:03Z").unwrap();
+        assert_eq!(
+            parse_takeout_date("Watched x Dec 12, 2024, 9:14:03\u{202f}PM IST"),
+            Some(want)
+        );
+        assert_eq!(
+            parse_takeout_date("Dec 12, 2024, 3:44:03 PM UTC"),
+            Some(want)
+        );
+        assert_eq!(
+            parse_takeout_date("Dec 12, 2024, 9:14:03 PM GMT+05:30"),
+            Some(want)
+        );
+        assert_eq!(parse_takeout_date("12:00 AM nothing"), None);
+        assert_eq!(
+            parse_takeout_date("Jan 1, 2024, 12:00:00 AM UTC"),
+            parse_rfc3339_ms("2024-01-01T00:00:00Z")
+        );
+    }
+
+    #[test]
+    fn html_history_reads_dates_and_orders_undated_entries() {
+        let html = r#"<div class="outer-cell"><div class="content-cell">
+            Watched&nbsp;<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">A</a><br>
+            <a href="https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA">Fireship</a><br>
+            Dec 12, 2024, 9:14:03 PM IST</div></div>
+        <div class="outer-cell"><div class="content-cell">
+            Watched <a href="https://www.youtube.com/watch?v=abcdefghijk">B</a><br>no date here</div></div>
+        <div class="outer-cell"><div class="content-cell">
+            Watched <a href="https://www.youtube.com/watch?v=bbbbbbbbbbb">C</a></div></div>"#;
+        let plan = takeout_watch_history_html(html.as_bytes()).unwrap();
+        let t = parse_rfc3339_ms("2024-12-12T15:44:03Z").unwrap();
+        let times: Vec<i64> = plan.entries.iter().map(|e| e.watched_at_ms).collect();
+        assert_eq!(times, [t, t - 60_000, t - 120_000]);
     }
 
     #[test]
@@ -1533,7 +1758,7 @@ mod tests {
         std::fs::write(&sh, r#"[{"title":"Searched for mica"}]"#).unwrap();
         assert!(matches!(
             import_any_file(&sh).unwrap(),
-            DetectedImport::Searches(p) if p.queries == ["mica"]
+            DetectedImport::Searches(p) if p.queries.len() == 1 && p.queries[0].0 == "mica"
         ));
 
         let html = dir.join("watch-history.html");

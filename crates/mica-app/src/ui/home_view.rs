@@ -1291,27 +1291,25 @@ impl Delegate {
         let generation = self.ivars().generation.get();
         state::with_store(
             |s| {
-                Ok((
-                    s.history(800)?,
-                    s.feed(300)?,
-                    s.page_get("account:for_you")?,
-                ))
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |t| t.as_millis() as i64);
+                let hist: Vec<(String, i64)> = s
+                    .history(800)?
+                    .into_iter()
+                    .map(|h| (h.channel, h.watched_at))
+                    .collect();
+                let top = mica_core::personal::top_channels_decayed(&hist, now, 3);
+                let ids = s.channel_ids_by_name(&top)?;
+                Ok((top, ids, s.feed(300)?, s.page_get("account:for_you")?))
             },
             move |d, r| {
                 if generation != d.ivars().generation.get() {
                     return;
                 }
-                let Some((hist, feed, account_page)) = r else {
+                let Some((top, ids, feed, account_page)) = r else {
                     return;
                 };
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |t| t.as_millis() as i64);
-                let hist: Vec<(String, i64)> = hist
-                    .into_iter()
-                    .map(|h| (h.channel, h.watched_at))
-                    .collect();
-                let top = mica_core::personal::top_channels_decayed(&hist, now, 3);
                 let of = |name: &str| -> Vec<(String, Option<String>, VideoItem)> {
                     feed.iter()
                         .filter(|(v, _)| {
@@ -1368,9 +1366,14 @@ impl Delegate {
                         ));
                     }
                 }
+                // Top channels the subscription feed hasn't got enough of: fetch their own videos.
+                let mut fetch: Vec<(String, String, String)> = Vec::new();
                 for name in &top {
                     let found = of(name);
                     if found.len() < 3 {
+                        if let Some((_, id, title)) = ids.iter().find(|i| i.0 == *name) {
+                            fetch.push((name.clone(), id.clone(), title.clone()));
+                        }
                         continue;
                     }
                     let (title, id) = (found[0].0.clone(), found[0].1.clone());
@@ -1386,6 +1389,40 @@ impl Delegate {
                     ui.input.personal = rows;
                 }
                 d.home_apply();
+                if fetch.is_empty() {
+                    return;
+                }
+                crate::runtime().spawn(async move {
+                    for (name, id, title) in fetch {
+                        let Ok(mut items) =
+                            data::home_videos(&data::HomeSource::Channel(id.clone())).await
+                        else {
+                            continue;
+                        };
+                        items.truncate(home::ROW_N);
+                        if items.len() < 3 {
+                            continue;
+                        }
+                        crate::on_main(move |d| {
+                            if generation != d.ivars().generation.get() {
+                                return;
+                            }
+                            let key = format!("personal:{name}");
+                            if let Some(ui) = d.ivars().home.borrow_mut().as_mut() {
+                                if ui.input.personal.iter().any(|r| r.0 == key) {
+                                    return;
+                                }
+                                ui.input.personal.push((
+                                    key,
+                                    format!("New from {title}"),
+                                    Some(format!("channel:{id}")),
+                                    items,
+                                ));
+                            }
+                            d.home_apply();
+                        });
+                    }
+                });
             },
         );
     }

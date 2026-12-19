@@ -491,12 +491,18 @@ fn channel_renderer(r: &Value) -> Option<ChannelItem> {
 fn promo_notice(r: &Value) -> Option<String> {
     let title = text(&r["title"]).unwrap_or_default();
     let body = text(&r["bodyText"]).unwrap_or_default();
-    let combined = format!("{title} {body}").to_ascii_lowercase();
-    if combined.contains("confirm your age")
-        || (combined.contains("age") && combined.contains("inappropriate"))
-    {
+    // Whole words only, so "page" and "message" are not "age".
+    let words: Vec<String> = format!("{title} {body}")
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let combined = format!(" {} ", words.join(" "));
+    let has = |w: &str| combined.contains(&format!(" {w} "));
+    if has("confirm your age") || (has("age") && has("inappropriate")) {
         Some("YouTube requires sign-in to confirm your age for this search.".into())
-    } else if !title.is_empty() && combined.contains("sign in") {
+    } else if !title.is_empty() && has("sign in") {
         Some("YouTube requires sign-in to view results for this search.".into())
     } else {
         None
@@ -1217,6 +1223,20 @@ pub fn parse_channel(id: &str, v: &Value) -> ChannelPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn promo_notice_matches_whole_words_only() {
+        let promo = |t: &str, b: &str| {
+            promo_notice(
+                &serde_json::json!({"title": {"simpleText": t}, "bodyText": {"simpleText": b}}),
+            )
+        };
+        assert!(promo("Confirm your age", "").is_some());
+        assert!(promo("Inappropriate for some", "Verify your age").is_some());
+        assert!(promo("No results on this page", "Check the message inappropriate").is_none());
+        assert!(promo("Sign in", "to see more").is_some());
+        assert!(promo("Designing", "signing in the page").is_none());
+    }
 
     #[test]
     fn ids_are_validated() {

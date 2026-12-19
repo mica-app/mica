@@ -78,6 +78,128 @@ fn put_setting_on(c: &Connection, key: &str, json: &str) -> rusqlite::Result<usi
     )
 }
 
+/// Subscribe to `chs`. With `revive` false, channels the user unsubscribed stay unsubscribed.
+fn subscribe_rows(c: &Connection, chs: &[ChannelRow], source: &str, revive: bool) -> Result<usize> {
+    let now = now_ms();
+    let mut new = 0;
+    for ch in chs {
+        let was: Option<bool> = c
+            .query_row(
+                "SELECT deleted FROM subscription WHERE channel_id = ?1",
+                [&ch.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if was == Some(true) && !revive {
+            continue;
+        }
+        upsert_channel(c, ch, now)?;
+        if was != Some(false) {
+            new += 1;
+        }
+        c.execute(
+            "INSERT INTO subscription (channel_id, added_at, source, updated_at)
+             VALUES (?1, ?2, ?3, ?2)
+             ON CONFLICT(channel_id) DO UPDATE SET deleted = 0, updated_at = excluded.updated_at
+                 WHERE deleted = 1",
+            params![ch.id, now, source],
+        )?;
+    }
+    Ok(new)
+}
+
+/// Insert history rows, skipping a `(video_id, watched_at)` pair that already exists. Existing
+/// richer video rows are not clobbered. Returns how many rows were inserted.
+fn import_history_rows(
+    c: &Connection,
+    entries: &[crate::import::ImportedHistory],
+    now: i64,
+) -> Result<usize> {
+    let mut have: std::collections::HashSet<(String, i64)> = {
+        let mut st = c.prepare("SELECT video_id, watched_at FROM history WHERE deleted = 0")?;
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut inserted = 0usize;
+    for e in entries {
+        let ch_title = (!e.channel_title.is_empty()).then_some(e.channel_title.as_str());
+        c.execute(
+            "INSERT INTO video (id, channel_id, title, channel_title, is_short, is_live, fetched_at)
+             VALUES (?1, ?2, ?3, ?4, 0, 0, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                 channel_id = coalesce(video.channel_id, excluded.channel_id),
+                 title = CASE WHEN video.title = '' OR video.title = video.id
+                              THEN excluded.title ELSE video.title END,
+                 channel_title = coalesce(video.channel_title, excluded.channel_title)",
+            params![e.video_id, e.channel_id, e.title, ch_title, now],
+        )?;
+        if !have.insert((e.video_id.clone(), e.watched_at_ms)) {
+            continue;
+        }
+        c.execute(
+            "INSERT INTO history (video_id, title, channel, watched_at, seconds_watched, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+            params![e.video_id, e.title, e.channel_title, e.watched_at_ms, now],
+        )?;
+        inserted += 1;
+    }
+    Ok(inserted)
+}
+
+/// Add `videos` to the `WATCH_LATER` playlist. Existing non-deleted items keep their place;
+/// deleted tombstones are restored at the end. Returns how many items were added or restored.
+fn import_watch_later_rows(c: &Connection, videos: &[VideoRow], now: i64) -> Result<usize> {
+    c.execute(
+        "INSERT OR IGNORE INTO playlist (id, kind, title, created_at, updated_at)
+         VALUES (?1, 'watch_later', 'Watch later', 0, 0)",
+        [WATCH_LATER],
+    )?;
+    let mut next: f64 = c.query_row(
+        "SELECT coalesce(max(position), 0) FROM playlist_item WHERE playlist_id = ?1",
+        [WATCH_LATER],
+        |r| r.get(0),
+    )?;
+    let mut inserted = 0usize;
+    for v in videos {
+        upsert_video(c, v, now)?;
+        let deleted: Option<bool> = c
+            .query_row(
+                "SELECT deleted FROM playlist_item WHERE playlist_id = ?1 AND video_id = ?2",
+                params![WATCH_LATER, v.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match deleted {
+            Some(false) => continue,
+            Some(true) => {
+                next += 1.0;
+                c.execute(
+                    "UPDATE playlist_item SET deleted = 0, position = ?3, updated_at = ?4
+                     WHERE playlist_id = ?1 AND video_id = ?2",
+                    params![WATCH_LATER, v.id, next, now],
+                )?;
+                inserted += 1;
+            }
+            None => {
+                next += 1.0;
+                c.execute(
+                    "INSERT INTO playlist_item (playlist_id, video_id, position, added_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?4)",
+                    params![WATCH_LATER, v.id, next, now],
+                )?;
+                inserted += 1;
+            }
+        }
+    }
+    if inserted > 0 {
+        c.execute(
+            "UPDATE playlist SET updated_at = ?2 WHERE id = ?1",
+            params![WATCH_LATER, now],
+        )?;
+    }
+    Ok(inserted)
+}
+
 fn upsert_channel(c: &Connection, ch: &ChannelRow, now: i64) -> rusqlite::Result<()> {
     c.execute(
         "INSERT INTO channel (id, title, handle, avatar_url, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5)
@@ -171,30 +293,31 @@ impl Store {
         let (chs, source) = (chs.to_vec(), source.to_owned());
         self.write(move |c| {
             let t = c.transaction()?;
-            let now = now_ms();
-            let mut new = 0;
-            for ch in &chs {
-                upsert_channel(&t, ch, now)?;
-                let was: Option<bool> = t
-                    .query_row(
-                        "SELECT deleted FROM subscription WHERE channel_id = ?1",
-                        [&ch.id],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                if was != Some(false) {
-                    new += 1;
-                }
-                t.execute(
-                    "INSERT INTO subscription (channel_id, added_at, source, updated_at)
-                     VALUES (?1, ?2, ?3, ?2)
-                     ON CONFLICT(channel_id) DO UPDATE SET deleted = 0, updated_at = excluded.updated_at
-                         WHERE deleted = 1",
-                    params![ch.id, now, source],
-                )?;
-            }
+            let new = subscribe_rows(&t, &chs, &source, true)?;
             t.commit()?;
             Ok(new)
+        })
+    }
+
+    /// Google account import in one transaction: subscriptions (channels the user
+    /// unsubscribed stay unsubscribed), watch history and Watch later. Returns the three
+    /// counts of new rows; on error nothing is saved.
+    pub fn import_account_all(
+        &self,
+        channels: &[ChannelRow],
+        history: &[crate::import::ImportedHistory],
+        watch_later: &[VideoRow],
+    ) -> Result<(usize, usize, usize)> {
+        let (channels, history, watch_later) =
+            (channels.to_vec(), history.to_vec(), watch_later.to_vec());
+        self.write(move |c| {
+            let t = c.transaction()?;
+            let now = now_ms();
+            let subs = subscribe_rows(&t, &channels, "google", false)?;
+            let hist = import_history_rows(&t, &history, now)?;
+            let wl = import_watch_later_rows(&t, &watch_later, now)?;
+            t.commit()?;
+            Ok((subs, hist, wl))
         })
     }
 
@@ -301,56 +424,23 @@ impl Store {
         let entries = entries.to_vec();
         self.write(move |c| {
             let t = c.transaction()?;
-            let now = now_ms();
-            let mut inserted = 0usize;
-            for e in &entries {
-                let ch_title = if e.channel_title.is_empty() {
-                    None
-                } else {
-                    Some(e.channel_title.as_str())
-                };
-                t.execute(
-                    "INSERT INTO video (id, channel_id, title, channel_title, is_short, is_live, fetched_at)
-                     VALUES (?1, ?2, ?3, ?4, 0, 0, ?5)
-                     ON CONFLICT(id) DO UPDATE SET
-                         channel_id = coalesce(video.channel_id, excluded.channel_id),
-                         title = CASE WHEN video.title = '' OR video.title = video.id
-                                      THEN excluded.title ELSE video.title END,
-                         channel_title = coalesce(video.channel_title, excluded.channel_title)",
-                    params![e.video_id, e.channel_id, e.title, ch_title, now],
-                )?;
-                let exists: bool = t
-                    .query_row(
-                        "SELECT 1 FROM history WHERE video_id = ?1 AND watched_at = ?2 AND deleted = 0 LIMIT 1",
-                        params![e.video_id, e.watched_at_ms],
-                        |_| Ok(true),
-                    )
-                    .optional()?
-                    .unwrap_or(false);
-                if exists {
-                    continue;
-                }
-                t.execute(
-                    "INSERT INTO history (video_id, title, channel, watched_at, seconds_watched, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-                    params![e.video_id, e.title, e.channel_title, e.watched_at_ms, now],
-                )?;
-                inserted += 1;
-            }
+            let inserted = import_history_rows(&t, &entries, now_ms())?;
             t.commit()?;
             Ok(inserted)
         })
     }
 
-    /// Bulk-import search queries in one transaction while respecting `SEARCH_HISTORY_MAX`.
-    /// Returns how many new distinct queries were added.
-    pub fn import_searches_all(&self, queries: &[String]) -> Result<usize> {
+    /// Bulk-import `(query, time in ms)` searches in one transaction. Searches keep their own
+    /// times (never later than now) and never move an existing search to an older time or
+    /// raise its count, so imports sit below the user's newer searches and the
+    /// `SEARCH_HISTORY_MAX` trim drops the oldest first. Returns how many new queries were added.
+    pub fn import_searches_all(&self, queries: &[(String, i64)]) -> Result<usize> {
         let queries = queries.to_vec();
         self.write(move |c| {
             let t = c.transaction()?;
             let now = now_ms();
             let mut inserted = 0usize;
-            for raw in &queries {
+            for (raw, at) in &queries {
                 let q = raw.trim();
                 if q.is_empty() {
                     continue;
@@ -364,10 +454,10 @@ impl Store {
                     .optional()?
                     .unwrap_or(false);
                 t.execute(
-                    "INSERT INTO search_history (query, last_used_at)
-                         VALUES (?1, max(?2, (SELECT coalesce(max(last_used_at), 0) + 1 FROM search_history)))
-                     ON CONFLICT(query) DO UPDATE SET last_used_at = excluded.last_used_at, count = count + 1",
-                    params![q, now],
+                    "INSERT INTO search_history (query, last_used_at) VALUES (?1, ?2)
+                     ON CONFLICT(query) DO UPDATE SET
+                         last_used_at = max(last_used_at, excluded.last_used_at)",
+                    params![q, (*at).clamp(0, now)],
                 )?;
                 if !exists {
                     inserted += 1;
@@ -390,55 +480,7 @@ impl Store {
         let videos = videos.to_vec();
         self.write(move |c| {
             let t = c.transaction()?;
-            let now = now_ms();
-            t.execute(
-                "INSERT OR IGNORE INTO playlist (id, kind, title, created_at, updated_at)
-                 VALUES (?1, 'watch_later', 'Watch later', 0, 0)",
-                [WATCH_LATER],
-            )?;
-            let mut next: f64 = t.query_row(
-                "SELECT coalesce(max(position), 0) FROM playlist_item WHERE playlist_id = ?1",
-                [WATCH_LATER],
-                |r| r.get(0),
-            )?;
-            let mut inserted = 0usize;
-            for v in &videos {
-                upsert_video(&t, v, now)?;
-                let deleted: Option<bool> = t
-                    .query_row(
-                        "SELECT deleted FROM playlist_item WHERE playlist_id = ?1 AND video_id = ?2",
-                        params![WATCH_LATER, v.id],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                match deleted {
-                    Some(false) => continue,
-                    Some(true) => {
-                        next += 1.0;
-                        t.execute(
-                            "UPDATE playlist_item SET deleted = 0, position = ?3, updated_at = ?4
-                             WHERE playlist_id = ?1 AND video_id = ?2",
-                            params![WATCH_LATER, v.id, next, now],
-                        )?;
-                        inserted += 1;
-                    }
-                    None => {
-                        next += 1.0;
-                        t.execute(
-                            "INSERT INTO playlist_item (playlist_id, video_id, position, added_at, updated_at)
-                             VALUES (?1, ?2, ?3, ?4, ?4)",
-                            params![WATCH_LATER, v.id, next, now],
-                        )?;
-                        inserted += 1;
-                    }
-                }
-            }
-            if inserted > 0 {
-                t.execute(
-                    "UPDATE playlist SET updated_at = ?2 WHERE id = ?1",
-                    params![WATCH_LATER, now],
-                )?;
-            }
+            let inserted = import_watch_later_rows(&t, &videos, now_ms())?;
             t.commit()?;
             Ok(inserted)
         })
@@ -493,6 +535,30 @@ impl Store {
             collect(s.query_map([page(limit)], |r| {
                 Ok((video_from(r, 0)?, r.get(9)?, r.get(10)?))
             })?)
+        })
+    }
+
+    /// The channel id and name Mica knows for each channel name (compared in lowercase), taking
+    /// the id that most videos carry. Names with no known id are left out.
+    pub fn channel_ids_by_name(&self, names: &[String]) -> Result<Vec<(String, String, String)>> {
+        let names = names.to_vec();
+        self.read(move |c| {
+            let mut out = Vec::new();
+            for n in &names {
+                let row: Option<(String, String)> = c
+                    .query_row(
+                        "SELECT channel_id, channel_title FROM video
+                         WHERE channel_id IS NOT NULL AND lower(channel_title) = lower(?1)
+                         GROUP BY channel_id ORDER BY count(*) DESC LIMIT 1",
+                        [n],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((id, title)) = row {
+                    out.push((n.to_lowercase(), id, title));
+                }
+            }
+            Ok(out)
         })
     }
 
@@ -1418,8 +1484,9 @@ mod tests {
     #[test]
     fn import_searches_all_respects_cap_and_dedupes() {
         let (_t, s) = store("import-searches");
-        let queries: Vec<String> = (0..(SEARCH_HISTORY_MAX + 15))
-            .map(|i| format!("query-{i:03}"))
+        let base = now_ms() - 10_000_000;
+        let queries: Vec<(String, i64)> = (0..(SEARCH_HISTORY_MAX + 15))
+            .map(|i| (format!("query-{i:03}"), base + i * 1000))
             .collect();
         assert_eq!(
             s.import_searches_all(&queries).unwrap(),
@@ -1431,13 +1498,81 @@ mod tests {
         assert_eq!(count, SEARCH_HISTORY_MAX);
         // Re-importing an existing query returns 0 new.
         assert_eq!(
-            s.import_searches_all(&["query-214".to_owned(), "  ".to_owned()])
+            s.import_searches_all(&[("query-214".to_owned(), base), ("  ".to_owned(), base)])
                 .unwrap(),
             0
         );
-        // Most recent queries are retained.
+        // The newest by time are retained, an older re-import does not move them.
         assert_eq!(s.recent_searches("query-214", 1).unwrap(), ["query-214"]);
         assert!(s.recent_searches("query-000", 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn imported_searches_never_outrank_or_delete_the_users_own() {
+        let (_t, s) = store("import-searches-order");
+        s.record_search("my own search").unwrap();
+        // Takeout lists newest first.
+        let base = now_ms() - 100_000_000;
+        let queries: Vec<(String, i64)> = (0..300)
+            .map(|i| (format!("old-{i:03}"), base - i * 1000))
+            .collect();
+        s.import_searches_all(&queries).unwrap();
+        assert_eq!(s.recent_searches("my own", 5).unwrap(), ["my own search"]);
+        assert_eq!(s.recent_searches("old-000", 5).unwrap(), ["old-000"]);
+        assert!(s.recent_searches("old-299", 5).unwrap().is_empty());
+        // Importing a query the user already made keeps its time and count.
+        s.import_searches_all(&[("my own search".to_owned(), base)])
+            .unwrap();
+        let (count, at): (i64, i64) = s
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT count, last_used_at FROM search_history WHERE query = 'my own search'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        assert!(at > base);
+    }
+
+    #[test]
+    fn account_import_keeps_unsubscribed_channels_unsubscribed() {
+        let (_t, s) = store("import-account");
+        let ch = |id: &str| ChannelRow {
+            id: id.into(),
+            title: id.into(),
+            handle: None,
+            avatar_url: None,
+        };
+        s.subscribe_all(&[ch("UCaaaaaaaaaaaaaaaaaaaaaa")], "manual")
+            .unwrap();
+        s.unsubscribe("UCaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+        let h = crate::import::ImportedHistory {
+            video_id: "dQw4w9WgXcQ".into(),
+            title: "t".into(),
+            channel_id: None,
+            channel_title: String::new(),
+            watched_at_ms: 0,
+        };
+        let (subs, hist, wl) = s
+            .import_account_all(
+                &[
+                    ch("UCaaaaaaaaaaaaaaaaaaaaaa"),
+                    ch("UCbbbbbbbbbbbbbbbbbbbbbb"),
+                ],
+                &[h.clone(), h],
+                &[],
+            )
+            .unwrap();
+        assert_eq!((subs, hist, wl), (1, 1, 0));
+        let ids: Vec<String> = s
+            .subscriptions()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, ["UCbbbbbbbbbbbbbbbbbbbbbb"]);
     }
 
     #[test]

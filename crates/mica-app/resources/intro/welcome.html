@@ -203,7 +203,7 @@ let left=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)
 $('#google').onclick=()=>{$('#note').textContent='Sign in to Google to bring your subscriptions, history and Home feed.';post({type:'importGoogle'})};
 $('#subs').onclick=()=>{$('#note').textContent='Choose a Takeout file (subscriptions.csv, watch-history.json/.html, search-history.json) or OPML.';post({type:'pickFile'})};
 window.micaGoogleImported=r=>{$('#note').textContent=r.error||r.summary||'Imported.';if(!r.error){$('#google').textContent='Google imported';$('#google').disabled=true}};
-window.micaPicked=r=>{$('#note').textContent=r.error||r.summary||(r.count!=null?`${r.count} ${r.count==1?'channel':'channels'} added.`:'Imported.');if(!r.error){$('#subs').textContent='File imported';$('#subs').disabled=true}};
+window.micaPicked=r=>{$('#note').textContent=r.error||r.summary||(r.count!=null?`${r.count} ${r.count==1?'channel':'channels'} added.`:'Imported.');if(!r.error)$('#subs').textContent='Import another file'};
 addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k=='escape')mode=='film'?choose():go();if(k=='m'&&loud)$('#snd').click();if(k=='enter'&&mode=='kit'&&document.activeElement==document.body)go();if(mode=='kit'&&(k=='arrowright'||k=='arrowleft')){picked=true;paint((cur+(k=='arrowright'?1:5))%6)}});
 
 const load=Object.values(A).map(u=>{const i=new Image;i.src=u;return i.decode().catch(()=>0)});

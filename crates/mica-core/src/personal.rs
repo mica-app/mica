@@ -10,11 +10,21 @@ pub const MIN_WATCHES: usize = 3;
 const WINDOW_MS: i64 = 28 * 86_400_000;
 const DAY_MS: f64 = 86_400_000.0;
 const HALF_LIFE_DAYS: f64 = 14.0;
-const DECAY_FLOOR: f64 = 0.15;
+const DECAY_FLOOR: f64 = 0.02;
+/// A channel counts with this many watches in the last 60 days...
+const RECENT_WATCHES: usize = 3;
+const RECENT_DAYS: i64 = 60;
+/// ...or with this much decayed weight (two watches this week).
+const MIN_SCORE: f64 = 2.0;
 
 fn decay_weight(watched_at: i64, now_ms: i64) -> f64 {
     let age_days = (now_ms.saturating_sub(watched_at).max(0) as f64) / DAY_MS;
     0.5_f64.powf(age_days / HALF_LIFE_DAYS).max(DECAY_FLOOR)
+}
+
+/// Auto-generated music channels ("Artist - Topic") are not channels someone follows.
+fn is_topic_channel(name: &str) -> bool {
+    name.to_lowercase().ends_with(" - topic")
 }
 
 /// The most-watched channels of the last four weeks, most watched first (ties: the one
@@ -22,7 +32,11 @@ fn decay_weight(watched_at: i64, now_ms: i64) -> f64 {
 pub fn top_channels(history: &[(String, i64)], now_ms: i64, max: usize) -> Vec<String> {
     let recent: Vec<&(String, i64)> = history
         .iter()
-        .filter(|(c, t)| !c.trim().is_empty() && now_ms.saturating_sub(*t) <= WINDOW_MS)
+        .filter(|(c, t)| {
+            !c.trim().is_empty()
+                && !is_topic_channel(c.trim())
+                && now_ms.saturating_sub(*t) <= WINDOW_MS
+        })
         .collect();
     if recent.len() < MIN_ENTRIES {
         return Vec::new();
@@ -42,8 +56,8 @@ pub fn top_channels(history: &[(String, i64)], now_ms: i64, max: usize) -> Vec<S
 }
 
 /// The most-watched channels across all history using exponential time decay
-/// (14-day half-life with a 0.15 floor) so older imported history still ranks
-/// favorite channels immediately. `history` is (channel name, watched at ms).
+/// (14-day half-life with a 0.02 floor, so a channel watched a lot years ago stays below
+/// one watched this week). A channel needs 3 watches in the last 60 days or enough decayed weight. `history` is (channel name, watched at ms).
 pub fn top_channels_decayed(history: &[(String, i64)], now_ms: i64, max: usize) -> Vec<String> {
     if max == 0 {
         return Vec::new();
@@ -52,7 +66,7 @@ pub fn top_channels_decayed(history: &[(String, i64)], now_ms: i64, max: usize) 
         .iter()
         .filter_map(|(c, t)| {
             let trimmed = c.trim();
-            (!trimmed.is_empty()).then_some((trimmed, *t))
+            (!trimmed.is_empty() && !is_topic_channel(trimmed)).then_some((trimmed, *t))
         })
         .collect();
     if valid.len() < MIN_ENTRIES {
@@ -61,14 +75,14 @@ pub fn top_channels_decayed(history: &[(String, i64)], now_ms: i64, max: usize) 
     let mut by: HashMap<String, (usize, f64, i64)> = HashMap::new();
     for (c, t) in valid {
         let e = by.entry(c.to_lowercase()).or_insert((0, 0.0, i64::MIN));
-        e.0 += 1;
+        e.0 += usize::from(now_ms.saturating_sub(t) <= RECENT_DAYS * 86_400_000);
         e.1 += decay_weight(t, now_ms);
         e.2 = e.2.max(t);
     }
     let mut v: Vec<(String, usize, f64, i64)> = by
         .into_iter()
         .filter_map(|(name, (count, score, last))| {
-            (count >= 2).then_some((name, count, score, last))
+            (count >= RECENT_WATCHES || score >= MIN_SCORE).then_some((name, count, score, last))
         })
         .collect();
     v.sort_by(|a, b| {
@@ -77,112 +91,6 @@ pub fn top_channels_decayed(history: &[(String, i64)], now_ms: i64, max: usize) 
             .then_with(|| a.0.cmp(&b.0))
     });
     v.into_iter().take(max).map(|(c, _, _, _)| c).collect()
-}
-
-const STOP_WORDS: &[&str] = &[
-    "about", "after", "again", "against", "all", "also", "always", "and", "any", "are", "back",
-    "because", "been", "before", "being", "between", "both", "but", "can", "come", "could", "day",
-    "days", "did", "does", "doing", "done", "down", "each", "even", "ever", "every", "find",
-    "first", "for", "from", "get", "getting", "going", "good", "great", "had", "has", "have",
-    "her", "here", "him", "his", "how", "into", "its", "just", "know", "last", "let", "like",
-    "made", "make", "many", "may", "more", "most", "much", "need", "never", "new", "not", "now",
-    "off", "old", "one", "only", "other", "our", "out", "over", "own", "put", "really", "right",
-    "same", "say", "see", "she", "should", "some", "still", "such", "take", "than", "that", "the",
-    "their", "them", "then", "there", "these", "they", "thing", "things", "this", "those",
-    "through", "time", "today", "too", "two", "under", "use", "using", "very", "want", "was",
-    "way", "well", "were", "what", "when", "where", "which", "while", "who", "why", "will", "with",
-    "without", "would", "year", "years", "you", "your",
-];
-
-const NOISE_WORDS: &[&str] = &[
-    "official",
-    "video",
-    "videos",
-    "full",
-    "hd",
-    "4k",
-    "1080p",
-    "720p",
-    "shorts",
-    "short",
-    "music",
-    "audio",
-    "lyric",
-    "lyrics",
-    "live",
-    "livestream",
-    "stream",
-    "feat",
-    "ft",
-    "part",
-    "episode",
-    "season",
-    "trailer",
-    "teaser",
-    "clip",
-    "clips",
-    "watch",
-    "subscribe",
-    "channel",
-    "youtube",
-    "best",
-    "top",
-    "remix",
-    "cover",
-    "version",
-    "extended",
-    "remastered",
-    "original",
-    "mix",
-    "hour",
-    "hours",
-    "min",
-    "mins",
-    "minute",
-    "minutes",
-    "week",
-    "weeks",
-    "month",
-    "months",
-];
-
-/// Extract clean topic keywords from watched/searched titles, scored by
-/// recency-decayed frequency (14-day half-life with a 0.15 floor).
-/// `titles` is (title, timestamp ms).
-pub fn top_topics(titles: &[(String, i64)], now_ms: i64, max: usize) -> Vec<String> {
-    if max == 0 {
-        return Vec::new();
-    }
-    let mut by: HashMap<String, (f64, i64)> = HashMap::new();
-    for (title, t) in titles {
-        let w = decay_weight(*t, now_ms);
-        let mut seen = std::collections::HashSet::new();
-        for raw in title.split(|c: char| !c.is_alphanumeric()) {
-            let tok = raw.to_lowercase();
-            if tok.chars().count() < 3 || tok.chars().all(|c| c.is_ascii_digit()) {
-                continue;
-            }
-            if STOP_WORDS.contains(&tok.as_str()) || NOISE_WORDS.contains(&tok.as_str()) {
-                continue;
-            }
-            if !seen.insert(tok.clone()) {
-                continue;
-            }
-            let e = by.entry(tok).or_insert((0.0, i64::MIN));
-            e.0 += w;
-            e.1 = e.1.max(*t);
-        }
-    }
-    let mut v: Vec<(String, f64, i64)> = by
-        .into_iter()
-        .map(|(tok, (score, last))| (tok, score, last))
-        .collect();
-    v.sort_by(|a, b| {
-        b.1.total_cmp(&a.1)
-            .then_with(|| b.2.cmp(&a.2))
-            .then_with(|| a.0.cmp(&b.0))
-    });
-    v.into_iter().take(max).map(|(tok, _, _)| tok).collect()
 }
 
 #[cfg(test)]
@@ -220,23 +128,28 @@ mod tests {
     }
 
     #[test]
-    fn decayed_includes_old_takeout_history_and_prefers_recent() {
-        let mut v = Vec::new();
-        // Only old entries (> 28 days ago): top_channels returns empty, decayed ranks them.
-        v.extend((0..5).map(|i| h("ArchiveA", 60 + i)));
-        v.extend((0..3).map(|i| h("ArchiveB", 90 + i)));
-        v.extend((0..2).map(|i| h("ArchiveC", 120 + i)));
-        assert!(top_channels(&v, NOW, 3).is_empty());
-        assert_eq!(
-            top_channels_decayed(&v, NOW, 3),
-            ["archivea", "archiveb", "archivec"]
-        );
+    fn decayed_prefers_recent_and_needs_recent_watches() {
+        // Three watches in the last 60 days count; two a month ago do not.
+        let mut v: Vec<(String, i64)> = (0..3).map(|i| h("Steady", 30 + i)).collect();
+        v.extend((0..2).map(|i| h("Twice", 30 + i)));
+        v.extend((0..6).map(|i| h(&format!("Filler{i}"), 100 + i)));
+        assert_eq!(top_channels_decayed(&v, NOW, 5), ["steady"]);
 
-        // Recent watches outrank equal count of old watches.
-        let mut mix = vec![h("Recent", 1), h("recent", 2)];
-        mix.extend((0..2).map(|i| h("Stale", 90 + i)));
-        mix.extend((0..4).map(|i| h(&format!("Filler{i}"), 10 + i)));
-        assert_eq!(top_channels_decayed(&mix, NOW, 2), ["recent", "stale"]);
+        // A channel watched a lot years ago stays below one watched this week.
+        let mut mix: Vec<(String, i64)> = (0..100).map(|_| h("Ancient", 1500)).collect();
+        mix.extend((0..3).map(|i| h("ThisWeek", i)));
+        assert_eq!(top_channels_decayed(&mix, NOW, 2), ["thisweek", "ancient"]);
+        mix.truncate(20);
+        mix.extend((0..3).map(|i| h("ThisWeek", i)));
+        assert_eq!(top_channels_decayed(&mix, NOW, 2), ["thisweek"]);
+    }
+
+    #[test]
+    fn topic_channels_are_not_followed_channels() {
+        let mut v: Vec<(String, i64)> = (0..5).map(|i| h("Some Band - Topic", i)).collect();
+        v.extend((0..8).map(|i| h("Real Channel", i)));
+        assert_eq!(top_channels_decayed(&v, NOW, 3), ["real channel"]);
+        assert!(top_channels(&v, NOW, 3) == ["real channel"]);
     }
 
     #[test]
@@ -247,32 +160,5 @@ mod tests {
         let singles: Vec<(String, i64)> = (0..10).map(|i| h(&format!("Solo{i}"), i)).collect();
         assert!(top_channels_decayed(&singles, NOW, 3).is_empty());
         assert!(top_channels_decayed(&singles, NOW, 0).is_empty());
-    }
-
-    #[test]
-    fn top_topics_filters_noise_and_ranks_by_recency_decay() {
-        let titles = vec![
-            h(
-                "Official Rust Video: Async Patterns (Full 4K HD) #shorts",
-                1,
-            ),
-            h("Rust compiler internals in 2026!", 2),
-            h("Building with Rust & SQLite", 3),
-            h("Old Gardening Tips for the Garden", 120),
-            h("Old Gardening Tools 101", 120),
-            h("Old Gardening Soil Guide", 120),
-            h("Old Gardening Seeds", 120),
-        ];
-        let topics = top_topics(&titles, NOW, 4);
-        assert_eq!(topics[0], "rust");
-        assert!(!topics.iter().any(|t| t == "official"));
-        assert!(!topics.iter().any(|t| t == "video"));
-        assert!(!topics.iter().any(|t| t == "full"));
-        assert!(!topics.iter().any(|t| t == "shorts"));
-        assert!(!topics.iter().any(|t| t == "2026"));
-        assert!(!topics.iter().any(|t| t == "101"));
-        assert!(!topics.iter().any(|t| t == "the"));
-        assert!(!topics.iter().any(|t| t == "for"));
-        assert!(top_topics(&titles, NOW, 0).is_empty());
     }
 }
