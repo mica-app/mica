@@ -278,6 +278,7 @@ impl Delegate {
         let host = crate::timed("playback start", || {
             adopted.unwrap_or_else(|| crate::playback::start(mtm, &page.id, next))
         });
+        crate::playback::set_channel(&page.id, page.channel_id.clone());
         if poster.is_some() {
             crate::playback::clear_backdrop();
         }
@@ -624,6 +625,7 @@ impl Delegate {
         let next = crate::playlists::next_after(&page.id)
             .unwrap_or_else(|| page.related.first().map(|r| r.id.clone()));
         crate::playback::set_next(&page.id, next);
+        crate::playback::set_channel(&page.id, page.channel_id.clone());
         crate::timed("side fill", || crate::watchside::fill(rows, &chapters));
         if let Some(s) = skel {
             crate::ui::remove_after_fade(s.outer);

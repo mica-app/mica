@@ -902,6 +902,17 @@ impl Player {
         );
     }
 
+    /// The sound at `fade` (0 to 1) of the chosen volume, without changing that volume: the
+    /// sleep timer's fade-out.
+    pub fn set_fade(&self, fade: f32) {
+        let level = prefs().volume * fade.clamp(0.0, 1.0) * self.gain;
+        match self.sound.borrow().as_ref() {
+            Some(s) => s.set_volume(level),
+            // SAFETY: plain call.
+            None => unsafe { self.player.setVolume(level) },
+        }
+    }
+
     /// Test builds: is the layer ready to display, and the width, height and mean of the
     /// bytes of the frame the player is on (a black picture reads near 0).
     #[cfg(feature = "test-hooks")]

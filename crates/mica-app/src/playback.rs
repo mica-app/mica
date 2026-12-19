@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 
 use mica_core::settings::{
-    Autoplay, BackgroundPlay, CaptionsDefault, DefaultQuality, Quality, ResumePlayback,
-    SmartQuality,
+    Autoplay, BackgroundPlay, CaptionsDefault, DefaultQuality, DefaultSpeed, HoldSpace2x, Quality,
+    ResumePlayback, SkipSeconds, SleepDefaultTime, SmartQuality, SpeedPerChannel,
 };
 use mica_yt::YtError;
 use objc2::rc::Retained;
@@ -18,6 +18,7 @@ use objc2_foundation::*;
 
 use crate::keys::Act;
 use crate::player::{self, Height, Player};
+use crate::sleep;
 use crate::system::{self, Pip};
 use crate::theme::*;
 use crate::ui::{Route, label, pill_button, rect, text_button};
@@ -376,6 +377,10 @@ struct Session {
     key_monitor: Option<Retained<AnyObject>>,
     hide_obs: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     ended_handled: bool,
+    /// The channel of this video, once the page knows it (per-channel speed).
+    channel: Option<String>,
+    /// The person chose a speed for this video: the default or the channel's no longer applies.
+    speed_touched: bool,
     /// Space or a click before the stream was ready: start paused.
     hold: bool,
     /// Held from a place part way in: it plays until its first picture, then pauses, so
@@ -442,6 +447,9 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
     end_held(id);
     if !AUTOPLAYED.replace(false) {
         CHAIN.with_borrow_mut(Vec::clear);
+        if sleep::get() == sleep::Timer::Off {
+            sleep::set(sleep::from_default(state::get::<SleepDefaultTime>()));
+        }
     }
     CHAIN.with_borrow_mut(|c| c.push(id.to_owned()));
     // SAFETY: `init` on a freshly allocated view.
@@ -483,6 +491,8 @@ pub(crate) fn start(mtm: MainThreadMarker, id: &str, next: Option<String>) -> Re
             key_monitor: None,
             hide_obs: None,
             ended_handled: false,
+            channel: None,
+            speed_touched: false,
             hold: false,
             pause_after_first: false,
             pip: None,
@@ -719,6 +729,7 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
         s.ended_handled = false;
         s.captions_checked = false;
     });
+    start_speed();
     crate::cinema::sound_resume();
     crate::timed("first frame hook", await_first_frame);
     crate::timed("system install", system::install);
@@ -953,7 +964,14 @@ fn install_runtime(mtm: MainThreadMarker) {
             KEYBOARD_NAV.set(false);
             return e.as_ptr();
         }
-        if guard(|| on_key(ev)) {
+        let taken = if ev.r#type() == NSEventType::KeyUp {
+            ev.keyCode() == 49
+                && SPACE.get().is_some()
+                && MainThreadMarker::new().is_some_and(|m| guard(|| space_up(m)))
+        } else {
+            guard(|| on_key(ev))
+        };
+        if taken {
             std::ptr::null_mut()
         } else {
             e.as_ptr()
@@ -962,7 +980,7 @@ fn install_runtime(mtm: MainThreadMarker) {
     // SAFETY: the handler returns the event or null to swallow it.
     let monitor = unsafe {
         NSEvent::addLocalMonitorForEventsMatchingMask_handler(
-            NSEventMask::KeyDown | NSEventMask::LeftMouseDown,
+            NSEventMask::KeyDown | NSEventMask::KeyUp | NSEventMask::LeftMouseDown,
             &keys,
         )
     };
@@ -1109,6 +1127,10 @@ fn on_key(ev: &NSEvent) -> bool {
     if a == Act::Leave && !is_full_screen() && !crate::keyhud::help_open() {
         return false;
     }
+    if a == Act::PlayPause && name == "space" && state::get::<HoldSpace2x>() {
+        space_down(ev.isARepeat());
+        return true;
+    }
     run_act(mtm, a);
     true
 }
@@ -1205,6 +1227,7 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
             None
         }
         Act::Seek(d) => {
+            let d = crate::keys::skip_len(d, state::get::<SkipSeconds>());
             seek_by(f64::from(d));
             if let Some(host) = with(|s| s.player.is_some().then(|| s.host.clone())).flatten() {
                 crate::keyhud::skipped(&host, f64::from(d), pic_rect(&host));
@@ -1232,9 +1255,13 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
             let p = s.player.as_ref()?;
             let r = crate::keys::step_speed(p.speed().max(0.25), d);
             p.set_speed(r as f32);
-            Some(format!("Speed {r}x"))
+            Some(r)
         })
-        .flatten(),
+        .flatten()
+        .map(|r| {
+            speed_chosen(r);
+            format!("Speed {r}x")
+        }),
         Act::Percent(n) => with(|s| {
             let p = s.player.as_ref()?;
             if p.is_live() {
@@ -1551,6 +1578,7 @@ fn pick_speed(mtm: MainThreadMarker, i: isize) {
     };
     let ok = with(|s| s.player.as_ref().map(|p| p.set_speed(r as f32))).flatten();
     if ok.is_some() {
+        speed_chosen(r);
         refresh();
         say(mtm, &format!("Speed {r}x"));
     }
@@ -1876,6 +1904,226 @@ pub(crate) fn show_captions() {
                 .selectItemAtIndex(caption_selected(p).map_or(0, |i| i as isize + 1));
         }
     });
+}
+
+/// The channel's own speed, if the person ever chose one for it.
+fn channel_speed(channel: &str) -> Option<f64> {
+    let key = format!("speed.{channel}");
+    state::read_now(|s| s.setting_rows())?
+        .into_iter()
+        .find(|r| r.0 == key)
+        .and_then(|r| r.1.parse::<f64>().ok())
+        .map(|r| r.clamp(0.25, 2.0))
+}
+
+/// What a video starts at: its channel's speed (when remembered), else the default speed.
+fn wanted_speed(channel: Option<&str>) -> f64 {
+    channel
+        .filter(|_| state::get::<SpeedPerChannel>())
+        .and_then(channel_speed)
+        .unwrap_or_else(|| f64::from(state::get::<DefaultSpeed>().rate()))
+}
+
+/// Put a new video at its start speed, unless the person already chose one for it.
+fn start_speed() {
+    let Some((channel, touched)) = with(|s| (s.channel.clone(), s.speed_touched)) else {
+        return;
+    };
+    if touched {
+        return;
+    }
+    let want = wanted_speed(channel.as_deref());
+    let changed = with(|s| {
+        s.player
+            .as_ref()
+            .filter(|p| (p.speed() - want).abs() > 0.01)
+            .map(|p| p.set_speed(want as f32))
+            .is_some()
+    })
+    .unwrap_or(false);
+    if changed {
+        refresh();
+    }
+}
+
+/// The watch page knows the channel of video `id`.
+pub(crate) fn set_channel(id: &str, channel: Option<String>) {
+    with(|s| {
+        if s.id == id && channel.is_some() {
+            s.channel = channel;
+        }
+    });
+    start_speed();
+}
+
+/// The person picked a speed: it stays for this video and, if asked, for its channel.
+fn speed_chosen(r: f64) {
+    let channel = with(|s| {
+        s.speed_touched = true;
+        s.channel.clone()
+    })
+    .flatten();
+    if let Some(c) = channel
+        && state::get::<SpeedPerChannel>()
+        && state::may_remember()
+    {
+        let (key, value) = (format!("speed.{c}"), r.to_string());
+        state::write(move |s| s.put_setting(&key, &value));
+    }
+}
+
+thread_local! {
+    /// Space is down: when the 2x hold began (if it did) and the speed to go back to.
+    static SPACE: std::cell::Cell<Option<SpaceHold>> = const { std::cell::Cell::new(None) };
+    static SPACE_PRESS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(Clone, Copy)]
+struct SpaceHold {
+    /// The speed before the hold, once it speeds up.
+    prior: Option<f32>,
+    /// The last key repeat seen; some means repeats arrive, so a lost key-up can be told.
+    repeat: Option<std::time::Instant>,
+}
+
+const HOLD_AFTER: f64 = 0.4;
+
+/// Space went down (or repeated) with Hold Space for 2x on: a tap pauses on release, a
+/// hold plays at 2x until release.
+fn space_down(repeat: bool) {
+    if let Some(mut h) = SPACE.get() {
+        if repeat {
+            h.repeat = Some(std::time::Instant::now());
+            SPACE.set(Some(h));
+        }
+        return;
+    }
+    SPACE.set(Some(SpaceHold {
+        prior: None,
+        repeat: None,
+    }));
+    let press = SPACE_PRESS.get().wrapping_add(1);
+    SPACE_PRESS.set(press);
+    let go = block2::RcBlock::new(move |_t: NonNull<NSTimer>| {
+        guard(|| {
+            if SPACE_PRESS.get() != press {
+                return;
+            }
+            let Some(mut h) = SPACE.get().filter(|h| h.prior.is_none()) else {
+                return;
+            };
+            let before = with(|s| {
+                let p = s.player.as_ref().filter(|p| p.is_playing())?;
+                let r = p.speed() as f32;
+                p.set_speed(2.0);
+                Some(r)
+            })
+            .flatten();
+            if before.is_some() {
+                h.prior = before;
+                SPACE.set(Some(h));
+                if let Some(m) = MainThreadMarker::new() {
+                    say(m, "2×");
+                }
+            }
+        })
+    });
+    // SAFETY: the block only touches main-thread state.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(HOLD_AFTER, false, &go) };
+}
+
+/// Space came up. True if a press of ours ends: a tap pauses or plays, a hold goes back.
+fn space_up(mtm: MainThreadMarker) -> bool {
+    let Some(h) = SPACE.take() else { return false };
+    SPACE_PRESS.set(SPACE_PRESS.get().wrapping_add(1));
+    match h.prior {
+        Some(r) => {
+            with(|s| s.player.as_ref().map(|p| p.set_speed(r)));
+            crate::keyhud::dismiss();
+            refresh();
+        }
+        None => run_act(mtm, Act::PlayPause),
+    }
+    true
+}
+
+/// While the hold lasts: keep the pill up, and give up when the key repeats stopped
+/// (the key-up went to another window).
+fn space_hold_tick(mtm: MainThreadMarker) {
+    let Some(h) = SPACE.get().filter(|h| h.prior.is_some()) else {
+        return;
+    };
+    if h.repeat
+        .is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(1500))
+    {
+        space_up(mtm);
+    } else {
+        say(mtm, "2×");
+    }
+}
+
+thread_local!(static SLEEP_FADE: RefCell<Option<Retained<NSTimer>>> = const { RefCell::new(None) });
+
+/// The person picked a sleep timer (or off).
+pub(crate) fn set_sleep(mtm: MainThreadMarker, t: sleep::Timer, said: &str) {
+    sleep::set(t);
+    end_sleep_fade();
+    say(mtm, said);
+}
+
+fn end_sleep_fade() {
+    if let Some(t) = SLEEP_FADE.with_borrow_mut(Option::take) {
+        t.invalidate();
+    }
+    with(|s| s.player.as_ref().map(|p| p.set_fade(1.0)));
+}
+
+/// Called every tick and every 100 ms while fading: fade the sound over the last five
+/// seconds, then pause.
+fn sleep_step() {
+    let timer = sleep::get();
+    let Some(left) = with(|s| {
+        let p = s.player.as_ref()?;
+        let video_left = if p.is_live() || p.duration() <= 0.0 {
+            f64::MAX
+        } else {
+            (p.duration() - p.position()) / p.speed().max(0.25)
+        };
+        sleep::left(timer, std::time::Instant::now(), video_left)
+    })
+    .flatten() else {
+        if timer == sleep::Timer::Off && SLEEP_FADE.with_borrow(Option::is_some) {
+            end_sleep_fade();
+        }
+        return;
+    };
+    if left > sleep::FADE_SECS {
+        if SLEEP_FADE.with_borrow(Option::is_some) {
+            end_sleep_fade();
+        }
+        return;
+    }
+    with(|s| {
+        s.player
+            .as_ref()
+            .map(|p| p.set_fade(sleep::fade_gain(left)))
+    });
+    if SLEEP_FADE.with_borrow(Option::is_none) {
+        let block = block2::RcBlock::new(|_t: NonNull<NSTimer>| guard(sleep_step));
+        // SAFETY: the block only touches main-thread state; `end_sleep_fade` stops it.
+        let t = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.1, true, &block) };
+        SLEEP_FADE.set(Some(t));
+    }
+    // The end of a video is `tick`'s to handle (it stops the next one from starting).
+    if left <= 0.0 && matches!(timer, sleep::Timer::At(_)) {
+        with(|s| s.player.as_ref().map(Player::pause));
+        sleep::set(sleep::Timer::Off);
+        end_sleep_fade();
+        refresh();
+        if let Some(m) = MainThreadMarker::new() {
+            say(m, "Paused by the sleep timer");
+        }
+    }
 }
 
 fn seek_by(d: f64) {
@@ -2297,8 +2545,17 @@ fn tick() {
             ended = true;
             save = Some((s.id.clone(), dur, dur));
             autoplay = CHAIN.with_borrow(|c| pick_autoplay(s.next.as_deref(), c));
+            if sleep::get() == sleep::Timer::EndOfVideo {
+                autoplay = None;
+                sleep::set(sleep::Timer::Off);
+                p.set_fade(1.0);
+            }
         }
     });
+    sleep_step();
+    if let Some(m) = MainThreadMarker::new() {
+        space_hold_tick(m);
+    }
     let too_slow = with(|s| {
         let slow = s.height == Height::Auto
             && !s.low_ok
@@ -3209,6 +3466,25 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
         eprintln!("real {step} ok (mouse click state)");
         return;
     }
+    // `sleep:20` arms the timer for 20 seconds, `sleep:end` for the end of the video.
+    if let Some(v) = step.strip_prefix("sleep:") {
+        let t = match v.parse::<u64>() {
+            Ok(n) => {
+                sleep::Timer::At(std::time::Instant::now() + std::time::Duration::from_secs(n))
+            }
+            Err(_) if v == "end" => sleep::Timer::EndOfVideo,
+            Err(_) => sleep::Timer::Off,
+        };
+        set_sleep(mtm, t, "Sleep timer");
+        eprintln!("real {step}");
+        return;
+    }
+    // `holddown:space` and `holdup:space`: only the press or only the release.
+    let (down, up, step) = match (step.strip_prefix("holddown:"), step.strip_prefix("holdup:")) {
+        (Some(k), _) => (true, false, k),
+        (_, Some(k)) => (false, true, k),
+        _ => (true, true, step),
+    };
     let (shift, name) = step
         .strip_prefix("shift+")
         .map_or((false, step), |r| (true, r));
@@ -3233,20 +3509,25 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
     } else {
         NSEventModifierFlags::empty()
     };
-    let ev = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-        NSEventType::KeyDown,
-        NSPoint::new(0.0, 0.0),
-        flags,
-        0.0,
-        win.windowNumber(),
-        None,
-        &NSString::from_str(&chars),
-        &NSString::from_str(&chars.to_lowercase()),
-        false,
-        code,
-    );
-    if let Some(ev) = ev {
-        NSApplication::sharedApplication(mtm).sendEvent(&ev);
+    for (kind, wanted) in [(NSEventType::KeyDown, down), (NSEventType::KeyUp, up)] {
+        if !wanted {
+            continue;
+        }
+        let ev = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            kind,
+            NSPoint::new(0.0, 0.0),
+            flags,
+            0.0,
+            win.windowNumber(),
+            None,
+            &NSString::from_str(&chars),
+            &NSString::from_str(&chars.to_lowercase()),
+            false,
+            code,
+        );
+        if let Some(ev) = ev {
+            NSApplication::sharedApplication(mtm).sendEvent(&ev);
+        }
     }
     let st = with(|s| {
         s.player.as_ref().map(|p| {

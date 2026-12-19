@@ -48,6 +48,7 @@ mod settings;
 mod shorts;
 #[allow(dead_code)] // the in-memory stub is for tests and examples
 mod sink;
+mod sleep;
 mod soundtrack;
 mod spaces;
 mod sponsor;

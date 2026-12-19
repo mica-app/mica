@@ -325,15 +325,15 @@ pub const COMMANDS: &[Command] = &[
     ),
     c!(
         "playback.back_10",
-        "Back 10 seconds",
-        ["Playback", "Back 10 seconds"],
+        "Skip back",
+        ["Playback", "Skip back"],
         ["j", "left"],
         playing
     ),
     c!(
         "playback.forward_10",
-        "Forward 10 seconds",
-        ["Playback", "Forward 10 seconds"],
+        "Skip forward",
+        ["Playback", "Skip forward"],
         ["l", "right"],
         playing
     ),
@@ -363,6 +363,41 @@ pub const COMMANDS: &[Command] = &[
         "Faster",
         ["Playback", "Speed", "Faster"],
         ["shift+."],
+        playing
+    ),
+    c!(
+        "playback.sleep_off",
+        "Sleep timer off",
+        ["Playback", "Sleep timer", "Off"],
+        [],
+        playing
+    ),
+    c!(
+        "playback.sleep_end",
+        "Sleep at the end of the video",
+        ["Playback", "Sleep timer", "End of this video"],
+        [],
+        playing
+    ),
+    c!(
+        "playback.sleep_15",
+        "Sleep in 15 minutes",
+        ["Playback", "Sleep timer", "15 minutes"],
+        [],
+        playing
+    ),
+    c!(
+        "playback.sleep_30",
+        "Sleep in 30 minutes",
+        ["Playback", "Sleep timer", "30 minutes"],
+        [],
+        playing
+    ),
+    c!(
+        "playback.sleep_60",
+        "Sleep in 1 hour",
+        ["Playback", "Sleep timer", "1 hour"],
+        [],
         playing
     ),
     c!(
