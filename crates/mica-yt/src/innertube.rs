@@ -984,6 +984,36 @@ impl Innertube {
         range: Option<(u64, u64)>,
         cap: usize,
     ) -> Result<Vec<u8>, YtError> {
+        read_capped(self.media_response(url, range).await?, cap).await
+    }
+
+    /// GET of a whole media file, handed to `sink` piece by piece so nothing is held in memory. Fails with `TooLarge` past `cap` bytes; returns the bytes sent.
+    pub async fn get_media_into(
+        &self,
+        url: &str,
+        cap: u64,
+        sink: &mut (dyn FnMut(&[u8]) -> std::io::Result<()> + Send),
+    ) -> Result<u64, YtError> {
+        let mut resp = self.media_response(url, None).await?;
+        if resp.content_length().is_some_and(|n| n > cap) {
+            return Err(YtError::TooLarge);
+        }
+        let mut total = 0u64;
+        while let Some(c) = resp.chunk().await.map_err(YtError::from_reqwest)? {
+            total += c.len() as u64;
+            if total > cap {
+                return Err(YtError::TooLarge);
+            }
+            sink(&c).map_err(|_| YtError::InvalidInput("write failed"))?;
+        }
+        Ok(total)
+    }
+
+    async fn media_response(
+        &self,
+        url: &str,
+        range: Option<(u64, u64)>,
+    ) -> Result<reqwest::Response, YtError> {
         let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
         // Media comes only from googlevideo, checked before any request is sent.
         if !(self.loopback && is_loopback(&u)) && !media_url_allowed(u.as_str()) {
@@ -1003,7 +1033,7 @@ impl Innertube {
             403 => return Err(YtError::StreamForbidden),
             s => return Err(YtError::Http(s)),
         }
-        read_capped(resp, cap).await
+        Ok(resp)
     }
 
     /// GET of a JPEG, PNG or WebP (≤ 1 MB) from the image hosts only, also after redirects.
