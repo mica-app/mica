@@ -1725,6 +1725,8 @@ fn captions_tick() {
         if names.is_empty() {
             c.captions.addItemWithTitle(ns_string!("No captions"));
             c.captions.setEnabled(false);
+            set_caption(p, None);
+            s.caption_choice = Some(None);
             return;
         }
         c.captions.addItemWithTitle(ns_string!("Captions off"));

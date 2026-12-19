@@ -17,8 +17,6 @@ use crate::data;
 const KEEP: usize = 4;
 /// How often the line on screen is looked up (a seek shows its line within this).
 const TICK_SECS: f64 = 0.1;
-/// How long a "could not load" line stays.
-const NOTICE_MS: u32 = 4_000;
 
 thread_local! {
     static OFFERED: RefCell<Vec<(String, Vec<CaptionTrack>)>> = const { RefCell::new(Vec::new()) };
@@ -119,25 +117,27 @@ pub(crate) fn pick(i: Option<usize>) {
     crate::runtime().spawn(async move {
         let r = data::caption_cues(&track).await;
         crate::on_main(move |_| {
-            if EPOCH.get() != epoch || SELECTED.get().is_none() {
-                return;
-            }
-            match r {
-                Ok(c) => CUES.set(c),
-                Err(_) => {
-                    eprintln!("mica: captions could not be loaded");
-                    let now = (crate::playback::position().unwrap_or(0.0) * 1000.0) as u32;
-                    CUES.set(vec![Cue {
-                        start_ms: now,
-                        end_ms: now + NOTICE_MS,
-                        text: "Captions could not be loaded".into(),
-                    }]);
-                }
-            }
-            start_timer();
-            tick();
+            apply_cues(epoch, r);
         });
     });
+}
+
+fn apply_cues(epoch: u32, r: Result<Vec<Cue>, mica_yt::YtError>) {
+    if EPOCH.get() != epoch || SELECTED.get().is_none() {
+        return;
+    }
+    match r {
+        Ok(c) => {
+            CUES.set(c);
+            start_timer();
+            tick();
+        }
+        Err(_) => {
+            eprintln!("mica: captions could not be loaded");
+            stop();
+            crate::playback::show_captions();
+        }
+    }
 }
 
 fn start_timer() {
@@ -171,8 +171,8 @@ fn stop() {
     CUES.take();
     if let Some(t) = TIMER.take() {
         t.invalidate();
-        crate::captions::set_text(String::new());
     }
+    crate::captions::set_text(String::new());
 }
 
 /// Leaving the video.
@@ -224,5 +224,32 @@ mod tests {
             langs,
             [("en", false), ("en", true), ("ja", false), ("hi-IN", false)]
         );
+    }
+
+    #[test]
+    fn failed_load_clears_selection_and_leaves_no_error_cue() {
+        crate::captions::set_text("Old caption".into());
+        let epoch = EPOCH.get();
+        SELECTED.set(Some(0));
+        apply_cues(epoch, Err(mica_yt::YtError::Http(403)));
+        assert_eq!(selected(), None);
+        assert!(CUES.with_borrow(Vec::is_empty));
+        assert!(crate::captions::is_text_empty_for_test());
+    }
+
+    #[test]
+    fn stop_clears_text_even_without_active_timer() {
+        TIMER.take();
+        SELECTED.set(Some(1));
+        CUES.set(vec![Cue {
+            start_ms: 0,
+            end_ms: 5000,
+            text: "Lingering".into(),
+        }]);
+        crate::captions::set_text("Lingering".into());
+        stop();
+        assert_eq!(selected(), None);
+        assert!(CUES.with_borrow(Vec::is_empty));
+        assert!(crate::captions::is_text_empty_for_test());
     }
 }

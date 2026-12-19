@@ -661,7 +661,12 @@ impl Player {
     pub fn set_caption(&self, i: Option<usize>) {
         // SAFETY: plain calls with an option taken from the same group.
         unsafe {
-            let Some(g) = self.legible() else { return };
+            let Some(g) = self.legible() else {
+                if i.is_none() {
+                    crate::captions::selection(&self.item, false);
+                }
+                return;
+            };
             let opt = i.and_then(|i| g.options().iter().nth(i));
             if i.is_none() || opt.is_some() {
                 self.item

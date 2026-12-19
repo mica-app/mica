@@ -253,6 +253,11 @@ pub(crate) fn set_text(t: String) {
     show();
 }
 
+#[cfg(test)]
+pub(crate) fn is_text_empty_for_test() -> bool {
+    TEXT.with_borrow(String::is_empty)
+}
+
 /// Draw the current text in the video's view (making it on the first line).
 fn show() {
     let text = TEXT.with_borrow(Clone::clone);
@@ -261,6 +266,7 @@ fn show() {
     };
     if text.is_empty() {
         if let Some(v) = VIEW.with_borrow(Clone::clone) {
+            v.set_text("");
             v.setHidden(true);
         }
         return;
@@ -274,9 +280,10 @@ fn show() {
             v
         }
     };
-    // The first line also asks the playback code to lay the video out, which places us.
-    // The picture's own rectangle is only known once frames flow, so each new line asks again.
-    crate::playback::relayout();
+    // Only ask playback to lay out when the picture geometry is not yet known.
+    if LAST.with_borrow(Option::is_none) {
+        crate::playback::relayout();
+    }
     view.set_text(&text);
     place_now();
 }
@@ -285,6 +292,10 @@ fn place_now() {
     let Some(view) = VIEW.with_borrow(Clone::clone) else {
         return;
     };
+    if TEXT.with_borrow(String::is_empty) {
+        view.setHidden(true);
+        return;
+    }
     let Some((host, pic, mode)) = LAST.with_borrow(|l| {
         l.as_ref()
             .and_then(|(h, p, m)| h.load().map(|h| (h, *p, *m)))
@@ -505,6 +516,11 @@ impl CaptionView {
 
     fn set_text(&self, t: &str) {
         *self.ivars().text.borrow_mut() = t.to_owned();
+        if t.is_empty()
+            && let Some(f) = self.ivars().field.borrow().as_ref()
+        {
+            f.setStringValue(ns_string!(""));
+        }
         // SAFETY: plain string value on the main thread.
         unsafe { self.setAccessibilityValue(Some(&NSString::from_str(t))) };
     }
