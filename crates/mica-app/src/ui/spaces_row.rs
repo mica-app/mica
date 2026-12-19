@@ -121,6 +121,7 @@ fn route_icon(r: &Route) -> &'static str {
             "Subscriptions" => icons::SUBS,
             "History" => icons::HISTORY,
             "Playlists" => icons::PLAYLISTS,
+            "Downloads" => icons::DOWNLOADS,
             "Music" => icons::MUSIC,
             "Gaming" => icons::GAMING,
             "News" => icons::NEWS,

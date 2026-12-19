@@ -181,6 +181,24 @@ pub async fn image_bytes(url: &str) -> Result<Vec<u8>, YtError> {
     client()?.yt.get_image(url).await
 }
 
+/// Resolve a direct MP4/M4A download source for `id`.
+pub async fn download_source(
+    id: &str,
+    audio_only: bool,
+) -> Result<mica_yt::DownloadSource, YtError> {
+    client()?.download_source(id, audio_only).await
+}
+
+/// Fetch one inclusive byte range (`bytes=start-end`) from an allowlisted media host.
+pub async fn fetch_range(url: &str, start: u64, end: u64, cap: usize) -> Result<Vec<u8>, YtError> {
+    client()?.fetch_range(url, start, end, cap).await
+}
+
+/// Fetch an entire media file up to `cap` bytes from an allowlisted media host.
+pub async fn fetch_media(url: &str, cap: usize) -> Result<Vec<u8>, YtError> {
+    client()?.fetch_segment(url, cap).await
+}
+
 pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
     allowed(What::Comments)?;
     let v = client()?

@@ -963,16 +963,36 @@ impl Innertube {
     /// GET of one media segment (at most `cap` bytes) from googlevideo hosts only, also after
     /// redirects. No cookies or identifying headers: the same client as playlists.
     pub async fn get_media(&self, url: &str, cap: usize) -> Result<Vec<u8>, YtError> {
+        self.get_media_inner(url, None, cap).await
+    }
+
+    /// Inclusive HTTP `Range` GET (`bytes=start-end`) of a media file (at most `cap` bytes),
+    /// checked against the allowlist before and after redirects.
+    pub async fn get_media_range(
+        &self,
+        url: &str,
+        start: u64,
+        end: u64,
+        cap: usize,
+    ) -> Result<Vec<u8>, YtError> {
+        self.get_media_inner(url, Some((start, end)), cap).await
+    }
+
+    async fn get_media_inner(
+        &self,
+        url: &str,
+        range: Option<(u64, u64)>,
+        cap: usize,
+    ) -> Result<Vec<u8>, YtError> {
         let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
         if !self.url_allowed(&u) {
             return Err(YtError::UntrustedUrl);
         }
-        let resp = self
-            .media_http
-            .get(u)
-            .send()
-            .await
-            .map_err(YtError::from_reqwest)?;
+        let mut req = self.media_http.get(u);
+        if let Some((start, end)) = range {
+            req = req.header("Range", format!("bytes={start}-{end}"));
+        }
+        let resp = req.send().await.map_err(YtError::from_reqwest)?;
         if !(self.loopback && is_loopback(resp.url())) && !media_url_allowed(resp.url().as_str()) {
             return Err(YtError::UntrustedUrl);
         }
@@ -1388,6 +1408,24 @@ mod tests {
         ] {
             assert!(
                 matches!(yt.get_image(u).await, Err(YtError::UntrustedUrl)),
+                "{u}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn get_media_range_rejects_untrusted_urls() {
+        let yt = Innertube::new().unwrap();
+        for u in [
+            "http://rr1---sn-abc.googlevideo.com/videoplayback",
+            "https://evil.example/videoplayback",
+            "https://www.youtube.com/watch?v=x",
+        ] {
+            assert!(
+                matches!(
+                    yt.get_media_range(u, 0, 1023, 2048).await,
+                    Err(YtError::UntrustedUrl)
+                ),
                 "{u}"
             );
         }

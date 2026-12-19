@@ -53,6 +53,16 @@ impl fmt::Debug for Master {
     }
 }
 
+/// Resolved direct download stream for offline saving.
+#[derive(Debug, Clone)]
+pub struct DownloadSource {
+    pub url: String,
+    pub content_length: Option<u64>,
+    pub ext: &'static str,
+    pub quality: String,
+    pub title: String,
+}
+
 /// What the player needs: the HLS master plus metadata.
 #[derive(Clone)]
 pub struct Playable {
@@ -198,5 +208,98 @@ impl Extractor {
     /// Download a master playlist (for `hls::filter`).
     pub async fn fetch_master(&self, url: &str) -> Result<String, YtError> {
         self.yt.get_text(url).await
+    }
+
+    /// Fetch a byte range (`bytes=start-end`) from an allowlisted media host.
+    pub async fn fetch_range(
+        &self,
+        url: &str,
+        start: u64,
+        end: u64,
+        cap: usize,
+    ) -> Result<Vec<u8>, YtError> {
+        self.yt.get_media_range(url, start, end, cap).await
+    }
+
+    /// Resolve a direct MP4 or M4A download source for `video_id` across the route chain.
+    pub async fn download_source(
+        &self,
+        video_id: &str,
+        audio_only: bool,
+    ) -> Result<DownloadSource, YtError> {
+        let mut first_err: Option<YtError> = None;
+        for r in &self.routes {
+            match self
+                .try_download_route(video_id, &r.client, audio_only)
+                .await
+            {
+                Ok(src) => return Ok(src),
+                Err(e) => {
+                    let stop = !e.try_next_route();
+                    first_err.get_or_insert(e.clone());
+                    if stop {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        Err(first_err.unwrap_or(YtError::NoPlayableFormat))
+    }
+
+    async fn try_download_route(
+        &self,
+        video_id: &str,
+        client: &str,
+        audio_only: bool,
+    ) -> Result<DownloadSource, YtError> {
+        let pr: PlayerResponse = self.yt.player(video_id, client).await?.into_playable()?;
+        let sd = pr.streaming.as_ref().ok_or(YtError::NoPlayableFormat)?;
+        let title = pr
+            .details
+            .as_ref()
+            .map(|d| d.title.clone())
+            .unwrap_or_default();
+        let pick_audio = || {
+            sd.adaptive_formats
+                .iter()
+                .filter(|f| {
+                    f.is_audio()
+                        && f.codecs().starts_with("mp4a")
+                        && f.url.as_deref().is_some_and(media_url_allowed)
+                })
+                .max_by_key(|f| f.bitrate)
+                .and_then(|f| {
+                    Some(DownloadSource {
+                        url: f.url.clone()?,
+                        content_length: f.content_length,
+                        ext: "m4a",
+                        quality: "audio".into(),
+                        title: title.clone(),
+                    })
+                })
+        };
+        if audio_only {
+            return pick_audio().ok_or(YtError::NoPlayableFormat);
+        }
+        let pick_video = sd
+            .formats
+            .iter()
+            .filter(|f| {
+                f.mime_type.starts_with("video/mp4")
+                    && f.url.as_deref().is_some_and(media_url_allowed)
+            })
+            .max_by_key(|f| (f.height.unwrap_or(0), f.bitrate))
+            .and_then(|f| {
+                Some(DownloadSource {
+                    url: f.url.clone()?,
+                    content_length: f.content_length,
+                    ext: "mp4",
+                    quality: format!("{}p", f.height.unwrap_or(360)),
+                    title: title.clone(),
+                })
+            });
+        pick_video
+            .or_else(pick_audio)
+            .ok_or(YtError::NoPlayableFormat)
     }
 }

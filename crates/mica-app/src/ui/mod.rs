@@ -92,7 +92,7 @@ const SHELF_ID: &str = "shorts-shelf";
 
 /// Every place a command or the bar can open, by name. `Route::Page` holds an index into
 /// this list, so saved routes and command ids keep their meaning. Index 0 is Home.
-pub(crate) const SIDE: [&str; 11] = [
+pub(crate) const SIDE: [&str; 12] = [
     "Home",
     "Shorts",
     "Subscriptions",
@@ -104,10 +104,17 @@ pub(crate) const SIDE: [&str; 11] = [
     "Gaming",
     "News",
     "Help",
+    "Downloads",
 ];
 
 /// The tabs of Library, in order.
-pub(crate) const LIBRARY_TABS: [&str; 4] = ["Carry on", "Watch later", "History", "Playlists"];
+pub(crate) const LIBRARY_TABS: [&str; 5] = [
+    "Carry on",
+    "Watch later",
+    "History",
+    "Playlists",
+    "Downloads",
+];
 
 pub(crate) fn sidebar_pinned(name: &str) -> bool {
     use mica_core::settings as s;
@@ -161,7 +168,7 @@ impl Route {
             Route::Page(i) => match SIDE[*i] {
                 "Shorts" => Some(1),
                 "Subscriptions" => Some(2),
-                "Carry on" | "Watch later" | "History" | "Playlists" => Some(3),
+                "Carry on" | "Watch later" | "History" | "Playlists" | "Downloads" => Some(3),
                 _ => None,
             },
             Route::Playlist(_) => Some(3),
@@ -283,6 +290,7 @@ define_class!(
             guard(|| {
                 self.build();
                 crate::lockin::load(self);
+                crate::downloads::load_cache();
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 if let Ok(spec) = std::env::var("MICA_TEST_SET") {
                     test_settings_later(spec);
@@ -745,6 +753,17 @@ define_class!(
                     return;
                 };
                 crate::playlists::toggle_later(self, &row);
+            })
+        }
+
+        #[unsafe(method(downloadVideo:))]
+        fn download_video(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let Some(row) = self.watch_video_row() else {
+                    self.toast("Couldn't download that. Try again.");
+                    return;
+                };
+                crate::downloads::start(self, &row);
             })
         }
 
@@ -1262,6 +1281,7 @@ impl Delegate {
                 "History" => Screen::History,
                 "Playlists" => Screen::Playlists,
                 "Watch later" | "Carry on" => Screen::WatchLater,
+                "Downloads" => Screen::Downloads,
                 "Help" => Screen::Help,
                 _ => Screen::Explore,
             },
@@ -1276,6 +1296,16 @@ impl Delegate {
     }
 
     /// Go to a place by name (a command, the ⌘K bar or a menu item asks for it).
+    pub(crate) fn refresh_if_downloads(&self) {
+        let is_dl = matches!(
+            *self.ivars().route.borrow(),
+            Route::Page(i) if SIDE[i] == "Downloads"
+        );
+        if is_dl {
+            self.load_downloads();
+        }
+    }
+
     pub(crate) fn go_named(&self, name: &str) {
         if name == "Settings" {
             crate::settings::show(self.mtm(), None, None);

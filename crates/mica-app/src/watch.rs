@@ -330,7 +330,9 @@ impl Delegate {
         let share = pill_button(mtm, "Copy link", t, sel!(copyLink:), false);
         share.setToolTip(Some(&NSString::from_str("Copy the video's link")));
         let add = pill_button(mtm, "Add to playlist", t, sel!(addToPlaylist:), false);
-        let pills = vec![save, add, share];
+        let download = pill_button(mtm, "Download", t, sel!(downloadVideo:), false);
+        download.setToolTip(Some(&NSString::from_str("Save video offline")));
+        let pills = vec![save, add, download, share];
         for b in pills.iter().chain([&subscribe]) {
             if let Some(l) = b.layer() {
                 l.setCornerRadius(15.0);
@@ -625,6 +627,7 @@ impl Delegate {
         }
         crate::timed("layout watch", || self.layout_watch());
         self.sync_save_pill(&page.id);
+        self.sync_download_pill(&page.id);
         crate::timed("start comments", || {
             self.start_comments(page.comments_token)
         });
@@ -1577,6 +1580,45 @@ impl Delegate {
                     "Save to Watch later"
                 })));
             }
+        }
+        self.layout_watch();
+    }
+
+    /// Download pill reflects whether this video is queued, downloading, or saved offline.
+    pub(crate) fn sync_download_pill(&self, video: &str) {
+        {
+            let g = self.ivars().watch.borrow();
+            let Some(w) = g.as_ref().filter(|w| w.page.id == video) else {
+                return;
+            };
+            let Some(b) = w.pills.get(2) else {
+                return;
+            };
+            use mica_core::downloads::DownloadState;
+            let st = crate::downloads::status(video);
+            let (title, tip): (String, &'static str) = match st {
+                Some((DownloadState::Done, _, _, Some(p))) if p.exists() => {
+                    ("Downloaded".into(), "Downloaded. Click to reveal in Finder")
+                }
+                Some((
+                    DownloadState::Queued | DownloadState::Fetching | DownloadState::Joining,
+                    done,
+                    total,
+                    _,
+                )) => {
+                    let t = if total > 0 {
+                        let pct = (done.saturating_mul(100) / total).clamp(0, 100);
+                        format!("Downloading {pct}%")
+                    } else {
+                        "Downloading…".into()
+                    };
+                    (t, "Downloading offline copy")
+                }
+                _ => ("Download".into(), "Save video offline"),
+            };
+            b.setAttributedTitle(&attributed(&title, 14.0, true, pal().ink));
+            b.setToolTip(Some(&NSString::from_str(tip)));
+            b.setAccessibilityLabel(Some(&NSString::from_str(tip)));
         }
         self.layout_watch();
     }

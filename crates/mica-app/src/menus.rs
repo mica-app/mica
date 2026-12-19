@@ -43,6 +43,7 @@ const IMPLEMENTED: &[&str] = &[
     "go.history",
     "go.playlists",
     "go.watch_later",
+    "go.downloads",
     "video.copy_link",
     "window.minimize",
     "help.intro",

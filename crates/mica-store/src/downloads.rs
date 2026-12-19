@@ -72,6 +72,83 @@ impl Store {
         })
     }
 
+    /// Upsert video metadata and enqueue its download row in one transaction.
+    pub fn enqueue_video_download(
+        &self,
+        video: &crate::data::VideoRow,
+        row: &DownloadRow,
+    ) -> Result<()> {
+        let video = video.clone();
+        let row = row.clone();
+        self.write(move |c| {
+            let t = c.transaction()?;
+            crate::data::upsert_video(&t, &video, row.created_at)?;
+            t.execute(
+                &format!(
+                    "INSERT INTO download ({DL_COLS})
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                ),
+                params![
+                    row.id,
+                    row.video_id,
+                    row.playlist_id,
+                    row.state,
+                    row.quality,
+                    i64::from(row.audio_only),
+                    row.bytes_total,
+                    row.bytes_done,
+                    row.part_paths,
+                    row.file_bookmark,
+                    row.error,
+                    row.created_at,
+                    row.finished_at,
+                ],
+            )?;
+            t.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Update the stored quality label and saved path (`part_paths`) for a download.
+    pub fn set_download_path(&self, id: &str, quality: &str, path: &str) -> Result<()> {
+        let id = id.to_owned();
+        let quality = quality.to_owned();
+        let path = path.to_owned();
+        self.write(move |c| {
+            c.execute(
+                "UPDATE download SET quality = ?2, part_paths = ?3 WHERE id = ?1",
+                params![id, quality, path],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// List all downloads paired with their stored video metadata, newest first.
+    pub fn list_downloads_with_videos(
+        &self,
+    ) -> Result<Vec<(DownloadRow, Option<crate::data::VideoRow>)>> {
+        let d_cols = "d.id, d.video_id, d.playlist_id, d.state, d.quality, d.audio_only, \
+                      d.bytes_total, d.bytes_done, d.part_paths, d.file_bookmark, d.error, \
+                      d.created_at, d.finished_at";
+        let v_cols = crate::data::VIDEO_COLS;
+        self.read(|c| {
+            let mut stmt = c.prepare(&format!(
+                "SELECT {d_cols}, {v_cols} FROM download d
+                 LEFT JOIN video v ON v.id = d.video_id
+                 ORDER BY d.created_at DESC"
+            ))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let dl = row_from(r)?;
+                    let vid_id: Option<String> = r.get(13)?;
+                    let video = vid_id.map(|_| crate::data::video_from(r, 13)).transpose()?;
+                    Ok((dl, video))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
     /// List all downloads, newest first (`created_at DESC`).
     pub fn list_downloads(&self) -> Result<Vec<DownloadRow>> {
         self.read(|c| {

@@ -554,6 +554,7 @@ impl Delegate {
                 self.layout_page_head(self.views().head.frame().size.width);
                 self.load_playlists()
             }
+            "Downloads" => self.load_downloads(),
             "Subscriptions" => {
                 self.subscriptions_head();
                 self.load_subscriptions()
@@ -594,6 +595,42 @@ impl Delegate {
                 Ok(out)
             },
         );
+    }
+
+    pub(crate) fn load_downloads(&self) {
+        use mica_core::downloads::DownloadState;
+        self.load_store("No downloads yet. Open a video and click Download.", |s| {
+            Ok(s.list_downloads_with_videos()?
+                .into_iter()
+                .map(|(dl, vid)| {
+                    let mut item = vid.as_ref().map_or_else(
+                        || VideoItem {
+                            id: dl.video_id.clone(),
+                            title: dl.video_id.clone(),
+                            ..Default::default()
+                        },
+                        item_from_row,
+                    );
+                    let status = match DownloadState::parse(&dl.state) {
+                        Some(DownloadState::Done) => format!("Downloaded · {}", dl.quality),
+                        Some(DownloadState::Queued) => "Queued".into(),
+                        Some(DownloadState::Fetching | DownloadState::Joining) => {
+                            if dl.bytes_total > 0 {
+                                let pct = (dl.bytes_done.saturating_mul(100) / dl.bytes_total)
+                                    .clamp(0, 100);
+                                format!("Downloading {pct}%")
+                            } else {
+                                "Downloading…".into()
+                            }
+                        }
+                        Some(DownloadState::Paused) => "Paused".into(),
+                        _ => "Failed".into(),
+                    };
+                    item.views = Some(status);
+                    item
+                })
+                .collect())
+        });
     }
 
     pub(crate) fn load_playlist(&self, id: String, empty: &'static str) {

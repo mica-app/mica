@@ -10,6 +10,7 @@ mod corner;
 mod customize;
 mod data;
 mod dearrow;
+mod downloads;
 mod feedsync;
 mod fonts;
 mod gallery;
