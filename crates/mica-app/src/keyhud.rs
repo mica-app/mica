@@ -138,8 +138,33 @@ pub(crate) fn dismiss() {
     });
 }
 
+thread_local! {
+    /// The last skip: when, and the total so far in that direction.
+    static SKIP_RUN: std::cell::Cell<Option<(std::time::Instant, f64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Skips in one direction less than a second apart (a held arrow key, quick presses) add up,
+/// so the sign shows the whole jump, as the player itself does.
+fn skip_total(secs: f64, now: std::time::Instant) -> f64 {
+    SKIP_RUN.with(|r| {
+        let total = match r.get() {
+            Some((t, sum))
+                if now.duration_since(t) < std::time::Duration::from_secs(1)
+                    && (sum > 0.0) == (secs > 0.0) =>
+            {
+                sum + secs
+            }
+            _ => secs,
+        };
+        r.set(Some((now, total)));
+        total
+    })
+}
+
 /// Skipping: two arrows and the seconds at the side it goes to, as on YouTube.
 pub(crate) fn skipped(host: &NSView, secs: f64, pic: NSRect) {
+    let secs = skip_total(secs, std::time::Instant::now());
     let ahead = secs > 0.0;
     let x = pic.origin.x + pic.size.width * if ahead { 0.84 } else { 0.16 };
     let svg = if ahead {
@@ -147,7 +172,7 @@ pub(crate) fn skipped(host: &NSView, secs: f64, pic: NSRect) {
     } else {
         crate::playicons::BEHIND
     };
-    let words = format!("{} seconds", secs.abs());
+    let words = format!("{} seconds", secs.abs().round());
     sign(
         host,
         svg,
@@ -300,5 +325,21 @@ pub(crate) fn clear() {
             t.invalidate();
         }
         h.pill.removeFromSuperview();
+    }
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::skip_total;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn held_skips_add_up_and_reset() {
+        let t = Instant::now();
+        assert_eq!(skip_total(5.0, t), 5.0);
+        assert_eq!(skip_total(5.0, t + Duration::from_millis(300)), 10.0);
+        assert_eq!(skip_total(5.0, t + Duration::from_millis(600)), 15.0);
+        assert_eq!(skip_total(-5.0, t + Duration::from_millis(700)), -5.0);
+        assert_eq!(skip_total(5.0, t + Duration::from_secs(5)), 5.0);
     }
 }

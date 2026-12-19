@@ -18,6 +18,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+/// The designated requirement of every Mica release: the "Mica Release" self-signed
+/// certificate (SHA-1 of the leaf), which never changes for the life of the app.
+pub const MICA_REQUIREMENT: &str = r#"identifier "app.mica.Mica" and certificate leaf = H"a7d25213d739f44de7e76f28be57eccfde3f5f21""#;
+
 pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/mica-app/mica/releases/latest";
 
 const MAX_API_BYTES: usize = 512 * 1024;
@@ -592,12 +596,14 @@ impl Drop for WorkDir {
 /// Verify optional SHA-256, attach `.dmg`, copy `Mica.app` to staging beside `bundle_path`,
 /// and atomically swap.
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn stage_and_swap_dmg(
     work: &mut WorkDir,
     dmg_path: &Path,
     expected_sha256: Option<&str>,
     bundle_path: &Path,
     version: &str,
+    requirement: &str,
     cancel: &AtomicBool,
     push_ui: &impl Fn(&str, Option<&str>, Option<u32>, &str, Option<&str>),
 ) -> Result<(), UpdateError> {
@@ -651,8 +657,11 @@ fn stage_and_swap_dmg(
         ));
     }
 
+    // Only a bundle signed with Mica's own certificate may replace this one: a validly sealed
+    // bundle signed by anyone else (an ad-hoc CI build, a stranger) is refused.
     let codesign_ok = std::process::Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
+        .arg(format!("-R={requirement}"))
         .arg(&mounted_app)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -1233,7 +1242,8 @@ mod mac {
                 .ok_or_else(|| UpdateError::MissingChecksum(release.dmg.name.clone()))?;
             Some(digest)
         } else {
-            None
+            // A release without checksums is never installed.
+            return Err(UpdateError::MissingChecksum(release.dmg.name.clone()));
         };
 
         if cancel.load(AtomicOrdering::Acquire) {
@@ -1274,6 +1284,7 @@ mod mac {
             expected_sha256.as_deref(),
             bundle_path,
             version,
+            MICA_REQUIREMENT,
             cancel,
             push_ui,
         )
@@ -1665,8 +1676,19 @@ mod mac {
                             Some(&ver),
                             Some(100),
                             &bytes,
-                            Some("All set — opening your updated Mica in a moment."),
+                            Some("Open it now, or keep going: the new version starts next time."),
                         );
+                        // Never quit on its own: a video or download may be running. Only a
+                        // test run, which has nobody to click, reopens by itself.
+                        if test_tag().is_none() {
+                            LIVE.with(|l| {
+                                if let Some(live) = l.borrow().as_ref() {
+                                    *live.delegate.ivars().ready_bundle.borrow_mut() =
+                                        Some(bundle_path.clone());
+                                }
+                            });
+                            return;
+                        }
                         let bundle_for_timer = bundle_path.clone();
                         LIVE.with(|l| {
                             if let Some(live) = l.borrow().as_ref() {
@@ -2097,6 +2119,9 @@ not-a-valid-hash  Mica-bad.dmg
     }
 
     #[cfg(target_os = "macos")]
+    /// Any validly sealed bundle: the test bundles are ad hoc, not signed with Mica's certificate.
+    const TEST_REQ: &str = "always";
+
     #[test]
     fn dmg_mount_verify_stage_and_swap_dry_run() {
         let dir = tmp_dir("dmg-dry-run");
@@ -2148,6 +2173,27 @@ not-a-valid-hash  Mica-bad.dmg
         fs::create_dir_all(installed_app.join("Contents/MacOS")).unwrap();
         fs::write(installed_app.join("Contents/MacOS/mica"), "v1-binary").unwrap();
 
+        let mut refused = WorkDir::new("dry-run-refused").unwrap();
+        let refused_res = stage_and_swap_dmg(
+            &mut refused,
+            &dmg_path,
+            Some(&digest),
+            &installed_app,
+            "v1.2.0",
+            MICA_REQUIREMENT,
+            &AtomicBool::new(false),
+            &|_, _, _, _, _| {},
+        );
+        assert!(
+            matches!(refused_res, Err(UpdateError::Install(_))),
+            "an app not signed with Mica's certificate must be refused"
+        );
+        drop(refused); // detaches its image
+        assert_eq!(
+            fs::read_to_string(installed_app.join("Contents/MacOS/mica")).unwrap(),
+            "v1-binary"
+        );
+
         let mut work = WorkDir::new("dry-run").unwrap();
         let cancel = AtomicBool::new(false);
         stage_and_swap_dmg(
@@ -2156,6 +2202,7 @@ not-a-valid-hash  Mica-bad.dmg
             Some(&digest),
             &installed_app,
             "v1.2.0",
+            TEST_REQ,
             &cancel,
             &|_, _, _, _, _| {},
         )
@@ -2201,6 +2248,7 @@ not-a-valid-hash  Mica-bad.dmg
             None,
             &installed_app,
             "v1.2.0",
+            TEST_REQ,
             &cancel,
             &|_, _, _, _, _| {},
         );

@@ -155,6 +155,13 @@ fn build(features: &str) -> Result<PathBuf> {
     // the sandbox entitlements (crates/mica-app/Mica.entitlements) come with releases.
     // Never --deep: it signs nested code with the wrong options.
     let a = path_str(&app)?;
+    // MICA_SIGN=release signs with the "Mica Release" certificate (its SHA-1) from the
+    // owner's login Keychain: the only signature the updater accepts. Other builds stay ad hoc.
+    let identity = if std::env::var("MICA_SIGN").as_deref() == Ok("release") {
+        "A7D25213D739F44DE7E76F28BE57ECCFDE3F5F21"
+    } else {
+        "-"
+    };
     run(
         "/usr/bin/codesign",
         &[
@@ -163,7 +170,7 @@ fn build(features: &str) -> Result<PathBuf> {
             "runtime",
             "--timestamp=none",
             "-s",
-            "-",
+            identity,
             a,
         ],
     )?;

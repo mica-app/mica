@@ -1902,13 +1902,16 @@ mod tests {
 
         // Aborting run_mux_join mid-flight removes any output written by Mux::join.
         let handle = rt.spawn(run_mux_join(None, part.clone(), meta));
-        rt.block_on(async {
+        let finished_first = rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             handle.abort();
-            let _ = handle.await;
+            handle.await.is_ok()
         });
         drop(rt);
-        assert!(!dest.exists(), "aborted Mux::join must not leave output");
+        // On a busy machine the join can finish before the abort lands; then the file is real.
+        if !finished_first {
+            assert!(!dest.exists(), "aborted Mux::join must not leave output");
+        }
     }
 
     #[test]

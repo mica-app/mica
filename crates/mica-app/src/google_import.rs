@@ -706,7 +706,9 @@ mod mac {
         }
 
         fn handle_message(&self, json: String) {
-            if self.ivars().done.get() {
+            // Only our own script, started by the Import button, may answer; pages on the
+            // allowed hosts can post to the handler too.
+            if self.ivars().done.get() || !self.ivars().importing.get() {
                 return;
             }
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) {
