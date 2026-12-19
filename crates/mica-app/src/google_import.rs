@@ -95,6 +95,9 @@ fn is_youtube_page(url: &str) -> bool {
 /// Extracts subscriptions (`FEchannels`), watch history (`FEhistory`), home feed and topics
 /// (`FEwhat_to_watch`), and watch later (`VLWL`), then posts the JSON string (or `{error}`)
 /// back to `window.webkit.messageHandlers.micaGoogleImport`.
+/// The progress screen shown over the Google page while importing.
+const PROGRESS_HTML: &str = include_str!("../resources/import/progress.html");
+
 const EXTRACT_JS: &str = r#"(async () => {
   const post = (obj) => {
     try {
@@ -389,7 +392,7 @@ const EXTRACT_JS: &str = r#"(async () => {
         cont = nextContinuation(data);
       }
     };
-    const progress = (text) => post({ progress: text });
+    const progress = (text, more) => post(Object.assign({ progress: text }, more || {}));
 
     const history = [];
     const seenHistory = new Set();
@@ -412,7 +415,9 @@ const EXTRACT_JS: &str = r#"(async () => {
     };
 
     // Everything but history is read alongside it: history pages can only come one after
-    // another (each names the next), so it sets the pace.
+    // another (each names the next), so it sets the pace. Each part is saved as soon as it
+    // is read (`batch`), so Home works within seconds and the rest of the history keeps
+    // coming in the background.
     const others = Promise.all([
       run(() => fetchPages('FEchannels', 40, collectChannels)),
       run(() => fetchPages('FEwhat_to_watch', 4, (data) => {
@@ -428,9 +433,12 @@ const EXTRACT_JS: &str = r#"(async () => {
         });
       })),
       run(() => fetchPages('VLWL', 50, (data) => collectVideos(data, watch_later, seenWatchLater))),
-    ]);
-    // The newest 3,000 (about a year for most people: plenty to learn from; a Takeout
-    // file brings the rest). History, newest first, up to Mica's import limit. Each video gets its
+    ]).then(() => {
+      post({ batch: true, announce: true, channels, watch_later, home_videos, home_topics });
+      progress('Reading your history…', { subs: channels.length, recs: home_videos.length, wl: watch_later.length });
+    });
+    let sent = 0;
+    // History, newest first, up to Mica's import limit. Each video gets its
     // section's day, spaced a minute apart so the order inside a day is kept.
     let day = null;
     let inDay = 0;
@@ -460,18 +468,30 @@ const EXTRACT_JS: &str = r#"(async () => {
           is_short: v.is_short,
         });
       });
-      progress('Reading your history… ' + history.length.toLocaleString('en') + ' of up to 3,000 videos');
-      return history.length < 3000;
+      progress('Reading your history… ' + history.length.toLocaleString('en') + ' videos', {
+        read: history.length,
+        back: new Date(lastTs).toLocaleDateString('en', { month: 'long', year: 'numeric' }),
+      });
+      if (history.length - sent >= 400) {
+        post({ batch: true, history: history.slice(sent) });
+        sent = history.length;
+      }
+      return history.length < 200000;
     }));
     await others;
-    progress('Saving…');
 
     if (!anyOk) {
       post({ error: String((firstError && firstError.message) || 'Failed to read YouTube data.') });
       return;
     }
 
-    post({ channels, history, watch_later, home_videos, home_topics });
+    post({
+      batch: true,
+      last: true,
+      history: history.slice(sent),
+      summary: 'Your YouTube history is in Mica: ' + history.length.toLocaleString('en') + ' videos, '
+        + channels.length.toLocaleString('en') + ' channels, ' + watch_later.length.toLocaleString('en') + ' in Watch later.',
+    });
   } catch (err) {
     post({ error: String((err && err.message) || err || 'Import failed.') });
   }
@@ -524,6 +544,10 @@ mod mac {
         status_label: RefCell<Option<Retained<NSTextField>>>,
         import_button: RefCell<Option<Retained<NSButton>>>,
         importing: Cell<bool>,
+        /// The window was hidden while the rest of the history keeps loading.
+        hidden: Cell<bool>,
+        /// The progress screen over the Google page while importing.
+        overlay: RefCell<Option<Retained<WKWebView>>>,
         done: Cell<bool>,
     }
 
@@ -645,6 +669,7 @@ mod mac {
                 self.ivars().importing.set(true);
                 self.set_import_enabled(false);
                 self.set_status(STATUS_IMPORTING);
+                self.show_overlay();
                 let js = NSString::from_str(EXTRACT_JS);
                 unsafe { web.evaluateJavaScript_completionHandler(&js, None) };
             }
@@ -677,6 +702,57 @@ mod mac {
     }
 
     impl Delegate {
+        /// Cover the Google page with the progress screen (embedded HTML, no network).
+        fn show_overlay(&self) {
+            let Some(window) = self.ivars().window.borrow().clone() else {
+                return;
+            };
+            let Some(content) = window.contentView() else {
+                return;
+            };
+            let mtm = self.mtm();
+            let config = unsafe { WKWebViewConfiguration::new(mtm) };
+            unsafe {
+                config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+                config.userContentController().addScriptMessageHandler_name(
+                    ProtocolObject::from_ref(self),
+                    &NSString::from_str(HANDLER_NAME),
+                );
+            }
+            let view = unsafe {
+                WKWebView::initWithFrame_configuration(mtm.alloc(), content.bounds(), &config)
+            };
+            view.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            unsafe {
+                let _ = view.loadHTMLString_baseURL(&NSString::from_str(PROGRESS_HTML), None);
+            }
+            content.addSubview(&view);
+            *self.ivars().overlay.borrow_mut() = Some(view);
+        }
+
+        /// Hand one progress or done message to the progress screen.
+        fn push_overlay(&self, json: &str) {
+            let Some(view) = self.ivars().overlay.borrow().clone() else {
+                return;
+            };
+            let js = NSString::from_str(&format!("window.update && window.update({json})"));
+            unsafe { view.evaluateJavaScript_completionHandler(&js, None) };
+        }
+
+        /// "Keep watching": the window goes, the reading goes on; the end is told in a toast.
+        fn hide_window(&self) {
+            self.ivars().hidden.set(true);
+            if let Some(w) = self.ivars().window.borrow().as_ref() {
+                w.orderOut(None);
+            }
+            crate::with_app(|d| {
+                d.toast("Still reading your history in the background. Mica will tell you when it's done.")
+            });
+        }
+
         fn set_status(&self, text: &str) {
             if let Some(label) = self.ivars().status_label.borrow().as_ref() {
                 label.setStringValue(&NSString::from_str(text));
@@ -703,6 +779,17 @@ mod mac {
         }
 
         fn import_failed(&self, message: &str) {
+            if let Some(o) = self.ivars().overlay.borrow_mut().take() {
+                unsafe {
+                    o.configuration()
+                        .userContentController()
+                        .removeScriptMessageHandlerForName(&NSString::from_str(HANDLER_NAME));
+                }
+                o.removeFromSuperview();
+            }
+            if self.ivars().hidden.replace(false) {
+                crate::with_app(|d| d.toast(&format!("The history import stopped: {message}")));
+            }
             self.ivars().importing.set(false);
             self.set_status(message);
             self.set_import_enabled(true);
@@ -711,16 +798,54 @@ mod mac {
         fn handle_message(&self, json: String) {
             // Only our own script, started by the Import button, may answer; pages on the
             // allowed hosts can post to the handler too.
-            if self.ivars().done.get() || !self.ivars().importing.get() {
+            if !self.ivars().importing.get() {
                 return;
             }
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) {
+            let parsed = serde_json::from_str::<serde_json::Value>(&json).ok();
+            // The progress screen's buttons, also once the import is done.
+            match parsed
+                .as_ref()
+                .and_then(|v| v.get("ui"))
+                .and_then(|e| e.as_str())
+            {
+                Some("hide") => return self.hide_window(),
+                Some("close") => return schedule_teardown(),
+                _ => {}
+            }
+            if self.ivars().done.get() {
+                return;
+            }
+            if let Some(value) = parsed {
                 if let Some(err) = value.get("error").and_then(|e| e.as_str()) {
                     self.import_failed(err);
                     return;
                 }
                 if let Some(text) = value.get("progress").and_then(|e| e.as_str()) {
                     self.set_status(text);
+                    self.push_overlay(&json);
+                    return;
+                }
+                if value.get("batch").and_then(serde_json::Value::as_bool) == Some(true) {
+                    let last = value.get("last").and_then(serde_json::Value::as_bool) == Some(true);
+                    let summary = value
+                        .get("summary")
+                        .and_then(|s| s.as_str())
+                        .map(str::to_owned);
+                    let on_imported = self.ivars().on_imported.clone();
+                    on_imported(json);
+                    if last {
+                        self.ivars().done.set(true);
+                        let summary = summary.unwrap_or_default();
+                        if self.ivars().hidden.get() || self.ivars().overlay.borrow().is_none() {
+                            if !summary.is_empty() {
+                                crate::with_app(|d| d.toast(&summary));
+                            }
+                            schedule_teardown();
+                        } else {
+                            let done = serde_json::json!({ "done": true, "summary": summary });
+                            self.push_overlay(&done.to_string());
+                        }
+                    }
                     return;
                 }
             }
@@ -820,6 +945,8 @@ mod mac {
             status_label: RefCell::new(None),
             import_button: RefCell::new(None),
             importing: Cell::new(false),
+            hidden: Cell::new(false),
+            overlay: RefCell::new(None),
             done: Cell::new(false),
         });
         let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
@@ -870,6 +997,10 @@ mod mac {
         let config = unsafe { WKWebViewConfiguration::new(mtm) };
         unsafe {
             config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+            // Keep reading at full speed once the window is hidden.
+            config
+                .preferences()
+                .setInactiveSchedulingPolicy(objc2_web_kit::WKInactiveSchedulingPolicy::None);
         }
         let controller = unsafe { config.userContentController() };
         unsafe {
@@ -952,6 +1083,14 @@ mod mac {
             web.setNavigationDelegate(None);
         }
         window.setDelegate(None);
+        if let Some(o) = delegate.ivars().overlay.borrow_mut().take() {
+            unsafe {
+                o.configuration()
+                    .userContentController()
+                    .removeScriptMessageHandlerForName(&NSString::from_str(HANDLER_NAME));
+            }
+            o.removeFromSuperview();
+        }
         delegate.ivars().done.set(true);
         *delegate.ivars().window.borrow_mut() = None;
         *delegate.ivars().webview.borrow_mut() = None;

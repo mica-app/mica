@@ -1004,6 +1004,9 @@ define_class!(
                 crate::google_import::show(
                     mtm,
                     std::rc::Rc::new(move |json: String| {
+                        // History parts saved in the background stay silent; the end says so.
+                        let quiet =
+                            json.contains("\"batch\":true") && !json.contains("\"announce\":true");
                         crate::runtime().spawn(async move {
                             let plan = tokio::task::spawn_blocking(move || {
                                 mica_store::import::parse_account_import_json(&json)
@@ -1060,7 +1063,9 @@ define_class!(
                                                 } else {
                                                     format!("Imported {}", parts.join(", "))
                                                 };
-                                                d.toast(&msg);
+                                                if !quiet {
+                                                    d.toast(&msg);
+                                                }
                                                 crate::feedsync::refresh(|d, _| {
                                                     let route = d.ivars().route.borrow().clone();
                                                     if matches!(route, Route::Home | Route::Page(_)) {

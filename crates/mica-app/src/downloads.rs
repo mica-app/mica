@@ -1680,6 +1680,9 @@ fn set_joining_state(store: &mica_store::Store, dl_id: &str, vid: &str, done: u6
 
 #[cfg(test)]
 mod tests {
+    /// Tests that reserve storage share one global ledger: one at a time.
+    static QUOTA_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     use super::*;
 
     struct TempDir(PathBuf);
@@ -1966,6 +1969,9 @@ mod tests {
 
     #[test]
     fn concurrent_reservations_enforce_storage_limit() {
+        let _turn = QUOTA_TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tmp = TempDir::new("quota");
         let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
         let g1 = ReserveGuard("dl-q1".into());
@@ -2174,6 +2180,9 @@ mod tests {
 
     #[test]
     fn quota_no_content_length_does_not_double_count_base_done() {
+        let _turn = QUOTA_TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tmp = TempDir::new("quota-nocl");
         let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
         let video = VideoRow {
@@ -2212,6 +2221,9 @@ mod tests {
 
     #[test]
     fn resumed_download_does_not_count_its_own_bytes_twice() {
+        let _turn = QUOTA_TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tmp = TempDir::new("quota-resume");
         let store = mica_store::Store::open(&tmp.0.join("mica.db")).unwrap();
         let video = VideoRow {

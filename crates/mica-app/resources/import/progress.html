@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; --ink: #f4f3f0; --mute: #a9a7a1; --line: rgba(255,255,255,0.12); }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    font: 400 14px/1.45 Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(120% 80% at 20% 0%, #24231f 0%, transparent 60%),
+      radial-gradient(90% 70% at 100% 100%, #1b1c1e 0%, transparent 65%),
+      #0d0d0c;
+    display: grid; place-items: center; overflow: hidden; -webkit-user-select: none;
+  }
+  body::before { /* fine stone grain */
+    content: ""; position: fixed; inset: 0; opacity: .16; pointer-events: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+  main { position: relative; width: min(520px, 86vw); }
+  h1 { font-weight: 600; font-size: 26px; letter-spacing: -0.01em; }
+  .sub { color: var(--mute); margin-top: 6px; }
+  .count { margin-top: 34px; display: flex; align-items: baseline; gap: 10px; }
+  .num { font-weight: 600; font-size: 44px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .unit { color: var(--mute); font-size: 15px; }
+  .back { color: var(--mute); margin-top: 2px; min-height: 20px; }
+  .bar { margin-top: 18px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.08); overflow: hidden; position: relative; }
+  .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ink); border-radius: 3px; transition: width .4s ease; }
+  .bar.busy .fill { width: 30%; animation: sweep 1.6s ease-in-out infinite; }
+  .bar:not(.busy) .fill { animation: none; transform: none; }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .bar.busy .fill { animation: none; width: 100%; opacity: .35; } }
+  ul { list-style: none; padding: 0; margin-top: 30px; border-top: 1px solid var(--line); }
+  li { display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  li .v { color: var(--mute); font-variant-numeric: tabular-nums; }
+  li.done .v { color: var(--ink); }
+  .row { display: flex; gap: 10px; margin-top: 30px; }
+  button {
+    font: 600 14px Inter, -apple-system, sans-serif; border: 0; border-radius: 999px; padding: 10px 18px; cursor: default;
+    background: rgba(255,255,255,0.1); color: var(--ink);
+  }
+  button.primary { background: var(--ink); color: #0d0d0c; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Bringing your YouTube into Mica</h1>
+  <p class="sub" id="sub">Your history is read page by page, newest first. YouTube doesn't say how long it is, so Mica shows how far back it has reached.</p>
+  <div class="count"><span class="num" id="num">0</span><span class="unit">videos from your history</span></div>
+  <p class="back" id="back"></p>
+  <div class="bar busy" id="bar"><div class="fill"></div></div>
+  <ul>
+    <li id="subs"><span>Subscriptions</span><span class="v">Reading…</span></li>
+    <li id="recs"><span>Recommended for you</span><span class="v">Reading…</span></li>
+    <li id="wl"><span>Watch later</span><span class="v">Reading…</span></li>
+  </ul>
+  <div class="row">
+    <button class="primary" id="keep">Keep watching</button>
+    <button id="close" class="hide">Close</button>
+  </div>
+</main>
+<script>
+  const send = (o) => { try { window.webkit.messageHandlers.micaGoogleImport.postMessage(JSON.stringify(o)); } catch (_) {} };
+  document.getElementById('keep').onclick = () => send({ ui: 'hide' });
+  document.getElementById('close').onclick = () => send({ ui: 'close' });
+  const fmt = (n) => Number(n || 0).toLocaleString('en');
+  const mark = (id, text) => { const li = document.getElementById(id); li.classList.add('done'); li.querySelector('.v').textContent = text; };
+  window.update = (s) => {
+    if (typeof s.read === 'number') document.getElementById('num').textContent = fmt(s.read);
+    if (s.back) document.getElementById('back').textContent = 'Back to ' + s.back;
+    if (typeof s.subs === 'number') mark('subs', fmt(s.subs) + ' channels');
+    if (typeof s.recs === 'number') mark('recs', fmt(s.recs) + ' videos');
+    if (typeof s.wl === 'number') mark('wl', fmt(s.wl) + ' videos');
+    if (s.done) {
+      document.getElementById('title').textContent = 'All of it is in Mica';
+      document.getElementById('sub').textContent = s.summary || '';
+      const bar = document.getElementById('bar'); bar.classList.remove('busy'); bar.querySelector('.fill').style.width = '100%';
+      document.getElementById('keep').classList.add('hide');
+      const c = document.getElementById('close'); c.classList.remove('hide'); c.classList.add('primary');
+    }
+  };
+</script>
+</body>
+</html>
