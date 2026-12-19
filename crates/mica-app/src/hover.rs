@@ -20,7 +20,7 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSBezierPath, NSButton, NSCursor, NSEvent, NSEventMask, NSImage,
     NSSegmentedControl, NSSlider, NSTextField, NSTextView, NSTrackingArea, NSTrackingAreaOptions,
-    NSView, NSWindow, NSWindowButton,
+    NSUserInterfaceItemIdentification, NSView, NSWindow, NSWindowButton,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
@@ -42,6 +42,7 @@ const LARGE: f64 = 1.5;
 struct State {
     layer: Option<Retained<CALayer>>,
     on: Option<Weak<NSView>>,
+    grid_preview: bool,
 }
 
 thread_local! {
@@ -237,17 +238,37 @@ fn fade(layer: &CALayer, to: f32, secs: f64) {
     CATransaction::commit();
 }
 
+fn grid_card_thumb_and_id(target: &NSView) -> Option<(Retained<NSView>, String)> {
+    if target
+        .identifier()
+        .is_some_and(|i| i.to_string().contains('\t'))
+    {
+        return None;
+    }
+    let th = target.subviews().iter().next()?;
+    let raw = th.identifier()?.to_string();
+    let vid = raw.strip_prefix("da:").unwrap_or(&raw);
+    let ok = vid.len() == 11
+        && vid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then(|| (th, vid.to_owned()))
+}
+
 fn show(target: &NSView) {
-    STATE.with_borrow_mut(|s| {
+    let preview = STATE.with_borrow_mut(|s| {
         let same =
             s.on.as_ref()
                 .and_then(Weak::load)
                 .is_some_and(|c| std::ptr::eq(&*c, target));
         if same {
-            return;
+            return None;
         }
+        let leave_prev = std::mem::replace(&mut s.grid_preview, false);
         target.setWantsLayer(true);
-        let Some(host) = target.layer() else { return };
+        let Some(host) = target.layer() else {
+            return leave_prev.then_some(None);
+        };
         let layer = s.layer.get_or_insert_with(CALayer::new).clone();
         let card = is(target, crate::ui::CardView::class());
         CATransaction::begin();
@@ -264,17 +285,36 @@ fn show(target: &NSView) {
         CATransaction::commit();
         fade(&layer, 1.0, FADE_IN);
         s.on = Some(Weak::new(target));
+        let next = if card {
+            grid_card_thumb_and_id(target)
+        } else {
+            None
+        };
+        if next.is_some() {
+            s.grid_preview = true;
+        }
+        (leave_prev || next.is_some()).then_some(next)
     });
+    if let Some(next) = preview {
+        match next {
+            Some((th, vid)) => crate::preview::rest_on(&th, &vid),
+            None => crate::preview::leave(),
+        }
+    }
 }
 
 fn clear() {
-    STATE.with_borrow_mut(|s| {
+    let leave_preview = STATE.with_borrow_mut(|s| {
         if s.on.take().is_some()
             && let Some(l) = &s.layer
         {
             fade(l, 0.0, FADE_OUT);
         }
+        std::mem::replace(&mut s.grid_preview, false)
     });
+    if leave_preview {
+        crate::preview::leave();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

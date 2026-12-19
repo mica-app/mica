@@ -45,6 +45,7 @@ pub struct Feed {
     pub shorts: Vec<VideoItem>,
     pub channels: Vec<ChannelItem>,
     pub continuation: Option<String>,
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -487,6 +488,21 @@ fn channel_renderer(r: &Value) -> Option<ChannelItem> {
     })
 }
 
+fn promo_notice(r: &Value) -> Option<String> {
+    let title = text(&r["title"]).unwrap_or_default();
+    let body = text(&r["bodyText"]).unwrap_or_default();
+    let combined = format!("{title} {body}").to_ascii_lowercase();
+    if combined.contains("confirm your age")
+        || (combined.contains("age") && combined.contains("inappropriate"))
+    {
+        Some("YouTube requires sign-in to confirm your age for this search.".into())
+    } else if !title.is_empty() && combined.contains("sign in") {
+        Some("YouTube requires sign-in to view results for this search.".into())
+    } else {
+        None
+    }
+}
+
 fn token_of(c: &Value) -> Option<String> {
     find(c, "continuationCommand")
         .and_then(|c| c["token"].as_str())
@@ -683,6 +699,7 @@ enum Key {
     ShortLockup,
     Reel,
     Channel,
+    Promo,
     Continuation,
     Skip,
     ResponseContext,
@@ -714,6 +731,7 @@ impl serde::de::Visitor<'_> for KeySeed {
             "shortsLockupViewModel" => Key::ShortLockup,
             "reelItemRenderer" => Key::Reel,
             "channelRenderer" => Key::Channel,
+            "backgroundPromoRenderer" => Key::Promo,
             "continuationItemRenderer" => Key::Continuation,
             "commentThreadRenderer"
             | "endScreenVideoRenderer"
@@ -780,6 +798,12 @@ impl<'de> serde::de::Visitor<'de> for Node<'_> {
                     .feed
                     .channels
                     .extend(channel_renderer(&m.next_value_seed(Pruned { ..item })?)),
+                Key::Promo => {
+                    let v = m.next_value_seed(Pruned { ..item })?;
+                    if self.st.feed.notice.is_none() {
+                        self.st.feed.notice = promo_notice(&v);
+                    }
+                }
                 Key::Continuation => token = token_of(&m.next_value_seed(Pruned { ..item })?),
                 Key::ResponseContext if self.top => {
                     let rc = m.next_value_seed(Pruned { ..item })?;
@@ -878,6 +902,11 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                     "shortsLockupViewModel" => f.shorts.extend(short_lockup(x)),
                     "reelItemRenderer" => f.shorts.extend(reel_item(x)),
                     "channelRenderer" => f.channels.extend(channel_renderer(x)),
+                    "backgroundPromoRenderer" => {
+                        if f.notice.is_none() {
+                            f.notice = promo_notice(x);
+                        }
+                    }
                     "commentThreadRenderer"
                     | "continuationItemRenderer"
                     | "endScreenVideoRenderer"
@@ -1542,5 +1571,38 @@ mod tests {
         );
         assert!(parse_pruned(b"{} x").is_err());
         assert!(stream_feed(b"{} x").is_err());
+    }
+
+    #[test]
+    fn age_gated_search_promo_populates_notice() {
+        let body = br#"{
+            "contents": {
+                "twoColumnSearchResultsRenderer": {
+                    "primaryContents": {
+                        "sectionListRenderer": {
+                            "contents": [{
+                                "itemSectionRenderer": {
+                                    "contents": [{
+                                        "backgroundPromoRenderer": {
+                                            "title": { "runs": [{ "text": "Confirm your age" }] },
+                                            "bodyText": { "runs": [{ "text": "These results may be inappropriate for some users." }] }
+                                        }
+                                    }]
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        }"#;
+        let streamed = parse_feed_bytes(body).unwrap();
+        let val: Value = serde_json::from_slice(body).unwrap();
+        let walked = parse_feed(&val);
+        assert_eq!(streamed, walked);
+        assert!(streamed.videos.is_empty());
+        assert_eq!(
+            streamed.notice.as_deref(),
+            Some("YouTube requires sign-in to confirm your age for this search.")
+        );
     }
 }

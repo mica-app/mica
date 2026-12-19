@@ -266,12 +266,12 @@ fn begin_flick(seq: u64, pic: &NSView, stills: Vec<Surface>) {
     let Some(root) = pic.layer() else { return };
     let layer = CALayer::layer();
     layer.setFrame(root.bounds());
+    layer.setCornerRadius(root.cornerRadius());
     layer.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
     layer.setMasksToBounds(true);
     layer.setOpacity(0.0);
-    // Below the card's length badge and any button, which are layers of their own.
-    layer.setZPosition(-1.0);
-    root.addSublayer(&layer);
+    // Above the thumbnail's own contents and below the duration badge subview.
+    root.insertSublayer_atIndex(&layer, 0);
     let step = Cell::new(0usize);
     let l2 = layer.clone();
     let block = block2::RcBlock::new(move |_t: NonNull<NSTimer>| {

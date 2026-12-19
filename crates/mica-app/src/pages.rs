@@ -519,9 +519,16 @@ impl Delegate {
             let r = crate::data::search(&q).await;
             crate::on_main(move |d| match r {
                 Ok(f) => {
+                    if generation != d.ivars().generation.get() {
+                        return;
+                    }
                     crate::ui::set_paging(generation, true, f.continuation.clone());
                     d.set_search_channels(generation, f.channels);
+                    let empty_notice = f.videos.is_empty().then_some(f.notice).flatten();
                     d.on_videos(generation, Ok(f.videos));
+                    if let Some(notice) = empty_notice {
+                        d.show_status(&notice, false);
+                    }
                 }
                 Err(e) => d.on_videos(generation, Err(e)),
             });

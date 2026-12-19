@@ -34,17 +34,55 @@ fn https_host(url: &str) -> Option<String> {
     Some(host)
 }
 
+fn is_cc(s: &str) -> bool {
+    s.len() == 2 && s.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+fn is_regional_google(host: &str) -> bool {
+    let mut start = 0;
+    loop {
+        let tail = &host[start..];
+        let matched = tail.strip_prefix("google.").is_some_and(|rest| {
+            is_cc(rest)
+                || rest.strip_prefix("co.").is_some_and(is_cc)
+                || rest.strip_prefix("com.").is_some_and(is_cc)
+        });
+        if matched {
+            return true;
+        }
+        let Some(dot) = tail.find('.') else {
+            return false;
+        };
+        start += dot + 1;
+    }
+}
+
 fn is_allowed_host(host: &str) -> bool {
-    const DOMAINS: [&str; 3] = ["google.com", "youtube.com", "googleusercontent.com"];
+    const DOMAINS: [&str; 7] = [
+        "google.com",
+        "youtube.com",
+        "youtu.be",
+        "googleusercontent.com",
+        "gstatic.com",
+        "ggpht.com",
+        "ytimg.com",
+    ];
     DOMAINS
         .iter()
         .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+        || is_regional_google(host)
 }
 
-/// True only for `https:` URLs to Google, YouTube, or Googleusercontent domains
+/// True only for `https:` URLs to Google, YouTube, or supporting static Google domains
 /// with no port, no userinfo, and no parser-confusion characters.
 pub fn google_import_url_allowed(url: &str) -> bool {
     https_host(url).is_some_and(|host| is_allowed_host(&host))
+}
+
+/// True for URLs permitted inside subframes of the Google import flow:
+/// `about:blank`, `about:srcdoc`, or an allowed `https:` Google/YouTube URL.
+pub fn google_import_subframe_allowed(url: &str) -> bool {
+    matches!(url, "about:blank" | "about:srcdoc") || google_import_url_allowed(url)
 }
 
 /// True when the URL is on `www.youtube.com` or `m.youtube.com` over HTTPS without port/userinfo.
@@ -352,7 +390,8 @@ mod mac {
     };
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{
-        NSError, NSNotification, NSObject, NSObjectProtocol, NSString, NSTimer, NSURL, NSURLRequest,
+        NSError, NSNotification, NSNumber, NSObject, NSObjectProtocol, NSString, NSTimer, NSURL,
+        NSURLRequest,
     };
     use objc2_web_kit::{
         WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
@@ -403,43 +442,60 @@ mod mac {
             #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
             fn decide(
                 &self,
-                _web_view: &WKWebView,
+                web_view: &WKWebView,
                 action: &WKNavigationAction,
                 handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
             ) {
-                let allowed = unsafe { action.request().URL() }
+                let target_frame = unsafe { action.targetFrame() };
+                let is_popup = target_frame.is_none();
+                let is_main = target_frame
+                    .as_ref()
+                    .is_none_or(|f| unsafe { f.isMainFrame() });
+                let req = unsafe { action.request() };
+                let url = req
+                    .URL()
                     .and_then(|u| u.absoluteString())
-                    .is_some_and(|s| google_import_url_allowed(&s.to_string()));
-                handler.call((if allowed {
+                    .map(|s| s.to_string())
+                    .unwrap_or_default();
+
+                let policy = if is_main {
+                    let allowed = google_import_url_allowed(&url);
+                    if is_popup && allowed {
+                        unsafe {
+                            let _ = web_view.loadRequest(&req);
+                        }
+                        WKNavigationActionPolicy::Cancel
+                    } else if allowed {
+                        WKNavigationActionPolicy::Allow
+                    } else {
+                        WKNavigationActionPolicy::Cancel
+                    }
+                } else if google_import_subframe_allowed(&url) {
                     WKNavigationActionPolicy::Allow
                 } else {
                     WKNavigationActionPolicy::Cancel
-                },));
+                };
+                handler.call((policy,));
+            }
+
+            #[unsafe(method(webView:didCommitNavigation:))]
+            fn did_commit(&self, web_view: &WKWebView, _n: Option<&WKNavigation>) {
+                self.sync_navigation_state(web_view);
             }
 
             #[unsafe(method(webView:didFinishNavigation:))]
             fn did_finish(&self, web_view: &WKWebView, _n: Option<&WKNavigation>) {
-                if self.ivars().importing.get() || self.ivars().done.get() {
-                    return;
-                }
-                let on_youtube = unsafe { web_view.URL() }
-                    .and_then(|u| u.absoluteString())
-                    .is_some_and(|s| is_youtube_page(&s.to_string()));
-                if let Some(btn) = self.ivars().import_button.borrow().as_ref() {
-                    btn.setEnabled(on_youtube);
-                    btn.setAlphaValue(if on_youtube { 1.0 } else { 0.45 });
-                }
-                if on_youtube {
-                    self.set_status(STATUS_READY);
-                }
+                self.sync_navigation_state(web_view);
             }
 
             #[unsafe(method(webView:didFailNavigation:withError:))]
             fn did_fail(&self, _w: &WKWebView, _n: Option<&WKNavigation>, error: &NSError) {
-                eprintln!(
-                    "google_import: navigation failed: {}",
-                    error.localizedDescription()
-                );
+                if error.code() == -999 {
+                    return;
+                }
+                let desc = error.localizedDescription();
+                eprintln!("google_import: navigation failed: {desc}");
+                self.set_status(&format!("Could not load Google Sign-In: {desc}"));
             }
 
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -449,10 +505,12 @@ mod mac {
                 _n: Option<&WKNavigation>,
                 error: &NSError,
             ) {
-                eprintln!(
-                    "google_import: provisional navigation failed: {}",
-                    error.localizedDescription()
-                );
+                if error.code() == -999 {
+                    return;
+                }
+                let desc = error.localizedDescription();
+                eprintln!("google_import: provisional navigation failed: {desc}");
+                self.set_status(&format!("Could not load Google Sign-In: {desc}"));
             }
         }
 
@@ -475,10 +533,7 @@ mod mac {
                     return;
                 };
                 self.ivars().importing.set(true);
-                if let Some(btn) = self.ivars().import_button.borrow().as_ref() {
-                    btn.setEnabled(false);
-                    btn.setAlphaValue(0.45);
-                }
+                self.set_import_enabled(false);
                 self.set_status(STATUS_IMPORTING);
                 let js = NSString::from_str(EXTRACT_JS);
                 unsafe { web.evaluateJavaScript_completionHandler(&js, None) };
@@ -491,6 +546,26 @@ mod mac {
         }
     );
 
+    fn style_import_button(btn: &NSButton, enabled: bool) {
+        let pal = crate::theme::pal();
+        let (fg, bg) = if enabled {
+            (pal.bg, pal.ink)
+        } else {
+            (pal.mute, pal.soft)
+        };
+        btn.setAlphaValue(1.0);
+        btn.setEnabled(enabled);
+        btn.setAttributedTitle(&crate::ui::attributed(
+            "Import from this account",
+            14.0,
+            true,
+            fg,
+        ));
+        if let Some(l) = btn.layer() {
+            l.setBackgroundColor(Some(&crate::theme::color(bg).CGColor()));
+        }
+    }
+
     impl Delegate {
         fn set_status(&self, text: &str) {
             if let Some(label) = self.ivars().status_label.borrow().as_ref() {
@@ -498,13 +573,29 @@ mod mac {
             }
         }
 
+        fn set_import_enabled(&self, enabled: bool) {
+            if let Some(btn) = self.ivars().import_button.borrow().as_ref() {
+                style_import_button(btn, enabled);
+            }
+        }
+
+        fn sync_navigation_state(&self, web_view: &WKWebView) {
+            if self.ivars().importing.get() || self.ivars().done.get() {
+                return;
+            }
+            let on_youtube = unsafe { web_view.URL() }
+                .and_then(|u| u.absoluteString())
+                .is_some_and(|s| is_youtube_page(&s.to_string()));
+            self.set_import_enabled(on_youtube);
+            if on_youtube {
+                self.set_status(STATUS_READY);
+            }
+        }
+
         fn import_failed(&self, message: &str) {
             self.ivars().importing.set(false);
             self.set_status(message);
-            if let Some(btn) = self.ivars().import_button.borrow().as_ref() {
-                btn.setEnabled(true);
-                btn.setAlphaValue(1.0);
-            }
+            self.set_import_enabled(true);
         }
 
         fn handle_message(&self, json: String) {
@@ -635,8 +726,7 @@ mod mac {
             sel!(importClicked:),
             true,
         );
-        import_btn.setEnabled(false);
-        import_btn.setAlphaValue(0.45);
+        style_import_button(&import_btn, false);
         let import_w = (import_btn.attributedTitle().size().width.ceil() + 32.0).max(196.0);
         import_btn.setFrame(CGRect::new(
             CGPoint::new(WIDTH - cancel_w - 16.0 - 10.0 - import_w, 10.0),
@@ -681,6 +771,9 @@ mod mac {
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
         unsafe {
+            let no = NSNumber::new_bool(false);
+            let _: () =
+                msg_send![&*web, setValue: &*no, forKey: &*NSString::from_str("drawsBackground")];
             web.setCustomUserAgent(Some(&NSString::from_str(SAFARI_USER_AGENT)));
             web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         }
@@ -772,20 +865,34 @@ mod tests {
         for url in [
             GOOGLE_SIGN_IN_URL,
             "https://accounts.google.com/o/oauth2/auth",
+            "https://accounts.google.co.in/ServiceLogin",
+            "https://www.google.co.uk/",
+            "https://accounts.google.de/",
+            "https://consent.google.com.au/",
             "https://accounts.youtube.com/accounts/SetSID",
             "https://consent.youtube.com/m",
             "https://consent.google.com/",
             "https://myaccount.google.com/",
             "https://gds.google.com/web/landing",
             "https://ogs.google.com/",
+            "https://ssl.gstatic.com/accounts/static/k.js",
             "https://www.youtube.com/",
             "https://m.youtube.com/feed/subscriptions",
+            "https://youtu.be/dQw4w9WgXcQ",
             "https://lh3.googleusercontent.com/a/avatar",
+            "https://yt3.ggpht.com/ytc/avatar",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
             "https://google.com",
             "https://youtube.com",
         ] {
             assert!(google_import_url_allowed(url), "expected allowed: {url}");
         }
+        assert!(google_import_subframe_allowed("about:blank"));
+        assert!(google_import_subframe_allowed("about:srcdoc"));
+        assert!(google_import_subframe_allowed(
+            "https://ssl.gstatic.com/x.js"
+        ));
+        assert!(!google_import_subframe_allowed("https://evil.com/"));
     }
 
     #[test]
@@ -797,9 +904,13 @@ mod tests {
             "javascript:alert(1)",
             "data:text/html,hi",
             "about:blank",
+            "about:srcdoc",
             "https://evil.com/",
             "https://notgoogle.com/",
             "https://google.com.evil.com/",
+            "https://google.co.in.evil.com/",
+            "https://google.co.evil.com/",
+            "https://mygoogle.co.in/",
             "https://youtube.com.attacker.io/watch",
             "https://accounts.google.com:8443/",
             "https://user:pass@accounts.google.com/",

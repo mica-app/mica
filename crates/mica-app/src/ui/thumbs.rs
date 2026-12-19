@@ -89,6 +89,7 @@ impl Delegate {
         };
         crate::dearrow::want(&v.id);
         let key = crate::dearrow::thumb_key(&v.id);
+        thumb.setIdentifier(Some(&NSString::from_str(&key)));
         let small_key = format!("{key}#s");
         let img = {
             let mut c = self.ivars().cache.borrow_mut();
