@@ -679,8 +679,8 @@ const JSON_CAP: usize = 2 * 1024 * 1024;
 /// HLS master and media playlists.
 const PLAYLIST_CAP: usize = 1024 * 1024;
 const IMAGE_CAP: usize = 1024 * 1024;
-/// One caption file (a two-hour film's automatic captions are about 250 KB).
-const CAPTION_CAP: usize = 2 * 1024 * 1024;
+/// One caption file (automatic captions of a four-hour video run to several MB).
+const CAPTION_CAP: usize = 16 * 1024 * 1024;
 /// WEB `browse` / `next` / `search` bodies: a watch page's `next` is often 1.5–2.5 MB.
 const FEED_CAP: usize = 4 * 1024 * 1024;
 
