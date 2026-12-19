@@ -1,6 +1,6 @@
 # Mica — instructions for every agent
 
-**Antigravity and any other design reviewer: you are read-only.** Look at the prototype, screenshots and DESIGN.md and leave comments. Never edit code, commit, push or run builds.
+**Antigravity (Gemini) builds only the tasks in `.shared/gemini-brief.md`** (owner, 2026-12-19), touching only the files it lists. Other design reviewers stay read-only.
 
 ## What Mica is
 A free, GPL-3.0, native macOS YouTube client in Rust (AppKit through objc2, AVPlayer playback) that uses a fraction of a browser's memory. Read these before working:
