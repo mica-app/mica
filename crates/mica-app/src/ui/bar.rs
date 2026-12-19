@@ -30,8 +30,8 @@ pub(crate) const DESTS: [(&str, &str); 6] = [
 ];
 
 /// Height of the bar with `n` destinations.
-fn bar_h(n: usize) -> f64 {
-    2.0 * BAR_PAD + n as f64 * ITEM_H + RULE_H
+fn bar_h(n: usize, item_h: f64) -> f64 {
+    2.0 * BAR_PAD + n as f64 * item_h + RULE_H
 }
 
 /// Settings > Home can take Shorts out of the bar.
@@ -264,8 +264,13 @@ impl Delegate {
         b.root.setHidden(hidden);
         let who = crate::settings::profiles_card::bar_profile();
         let shown = DESTS.iter().filter(|d| dest_shown(d.0)).count();
-        let bar_h = bar_h(shown + usize::from(who.is_some()));
-        let y = ((h - bar_h) / 2.0).max(0.0);
+        let n = shown + usize::from(who.is_some());
+        // A low window squeezes the items (down to 56) so the whole bar stays on screen.
+        let ih = ((h - 46.0 - 2.0 * BAR_PAD - RULE_H) / n as f64).clamp(56.0, ITEM_H);
+        let d = (ITEM_H - ih) / 2.0;
+        let bar_h = bar_h(n, ih);
+        // Never above the window's traffic lights.
+        let y = ((h - bar_h) / 2.0).max(34.0);
         b.root.setFrame(rect(BAR_X, y, BAR_W, bar_h));
         let mut iy = BAR_PAD;
         for (i, it) in b.items.iter().enumerate() {
@@ -278,22 +283,22 @@ impl Delegate {
                     .setFrame(rect(BAR_PAD + 14.0, iy + 6.0, ITEM_W - 28.0, 1.0));
                 iy += RULE_H;
             }
-            it.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ITEM_H));
+            it.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ih));
             it.icon
-                .setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0, 23.0, 23.0));
-            it.label.setFrame(rect(0.0, 40.0, ITEM_W, 16.0));
-            it.hit.setFrame(rect(0.0, 0.0, ITEM_W, ITEM_H));
+                .setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0 - d, 23.0, 23.0));
+            it.label.setFrame(rect(0.0, 40.0 - d, ITEM_W, 16.0));
+            it.hit.setFrame(rect(0.0, 0.0, ITEM_W, ih));
             it.badge
-                .setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0, 18.0, 18.0));
-            iy += ITEM_H;
+                .setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0 - d, 18.0, 18.0));
+            iy += ih;
         }
         let pi = &b.profile;
         pi.host.setHidden(who.is_none());
-        pi.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ITEM_H));
+        pi.host.setFrame(rect(BAR_PAD, iy, ITEM_W, ih));
         pi.icon
-            .setFrame(rect((ITEM_W - 26.0) / 2.0, 10.0, 26.0, 26.0));
-        pi.label.setFrame(rect(0.0, 40.0, ITEM_W, 16.0));
-        pi.hit.setFrame(rect(0.0, 0.0, ITEM_W, ITEM_H));
+            .setFrame(rect((ITEM_W - 26.0) / 2.0, 10.0 - d, 26.0, 26.0));
+        pi.label.setFrame(rect(0.0, 40.0 - d, ITEM_W, 16.0));
+        pi.hit.setFrame(rect(0.0, 0.0, ITEM_W, ih));
         self.paint_profile(who);
         let route = self.ivars().route.borrow().clone();
         b.back.setHidden(!route.wants_back());
@@ -306,8 +311,13 @@ impl Delegate {
         });
         let _ = w;
         // The Refresh button docks under the bar on every page that can ask again.
-        b.refresh
-            .setFrame(rect(BAR_X, y + bar_h + BACK_GAP, BAR_W, BACK_H));
+        // Beside the bar, under Back, when a low window leaves no room below it.
+        let below = y + bar_h + BACK_GAP;
+        b.refresh.setFrame(if below + BACK_H + 6.0 <= h {
+            rect(BAR_X, below, BAR_W, BACK_H)
+        } else {
+            rect(BAR_X + BAR_W + 8.0, 10.0 + BACK_H + 8.0, BAR_W, BACK_H)
+        });
         b.refresh.setHidden(hidden || !route.can_refresh());
         b.close.setFrame(b.refresh.frame());
         // The memory reading sits under Refresh, or goes when a low window has no room for it.
