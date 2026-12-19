@@ -309,6 +309,7 @@ fn google_import_from_intro(mtm: MainThreadMarker) {
         mtm,
         Rc::new(move |json: String| {
             let quiet = json.contains("\"batch\":true") && !json.contains("\"announce\":true");
+            let reload = !quiet || json.contains("\"last\":true");
             crate::runtime().spawn(async move {
                 let saved = tokio::task::spawn_blocking(move || {
                     let plan = mica_store::import::parse_account_import_json(&json)?;
@@ -356,7 +357,10 @@ fn google_import_from_intro(mtm: MainThreadMarker) {
                 .await;
                 crate::on_main(move |d| match &saved {
                     Ok(Ok(_)) if quiet => {
-                        crate::feedsync::refresh(|d, _| d.reload_page());
+                        // Only the last part reloads Home; the ones in between are silent.
+                        if reload {
+                            crate::feedsync::refresh(|d, _| d.reload_page());
+                        }
                     }
                     Ok(Ok(summary)) => {
                         intro::google_imported(Ok(summary.clone()));

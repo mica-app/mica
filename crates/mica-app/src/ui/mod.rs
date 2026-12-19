@@ -1012,6 +1012,9 @@ define_class!(
                         // History parts saved in the background stay silent; the end says so.
                         let quiet =
                             json.contains("\"batch\":true") && !json.contains("\"announce\":true");
+                        // Home reloads when the first part and the last are in, not on every
+                        // history part in between (it kept refreshing under the person).
+                        let reload = !quiet || json.contains("\"last\":true");
                         crate::runtime().spawn(async move {
                             let plan = tokio::task::spawn_blocking(move || {
                                 mica_store::import::parse_account_import_json(&json)
@@ -1074,6 +1077,9 @@ define_class!(
                                                 };
                                                 if !quiet {
                                                     d.toast(&msg);
+                                                }
+                                                if !reload {
+                                                    return;
                                                 }
                                                 crate::feedsync::refresh(|d, _| {
                                                     let route = d.ivars().route.borrow().clone();
