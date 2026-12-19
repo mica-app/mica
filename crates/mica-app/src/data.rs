@@ -70,8 +70,17 @@ pub async fn search_with(q: &str, params: Option<&str>) -> Result<Feed, YtError>
         allowed(What::Shorts)?;
     }
     let body = match params {
-        Some(p) => json!({ "query": q, "params": p }),
-        None => json!({ "query": q }),
+        Some(p) => json!({
+            "query": q,
+            "params": p,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        }),
+        None => json!({
+            "query": q,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        }),
     };
     client()?.yt.web_feed(Endpoint::Search, body).await
 }

@@ -154,8 +154,12 @@ async fn innertube_requests_carry_only_listed_fields() {
             assert!(API_BODY_KEYS.contains(&k.as_str()), "body field {k:?}");
         }
         for k in b["context"].as_object().unwrap().keys() {
-            assert_eq!(k, "client", "context field {k:?}");
+            assert!(
+                matches!(k.as_str(), "client" | "user"),
+                "context field {k:?}"
+            );
         }
+        assert_eq!(b["context"]["user"], json!({ "lockedSafetyMode": false }));
         for k in b["context"]["client"].as_object().unwrap().keys() {
             assert!(
                 CONTEXT_CLIENT_KEYS.contains(&k.as_str()),

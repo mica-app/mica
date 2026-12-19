@@ -153,7 +153,10 @@ impl ClientDef {
         if let Some(v) = visitor {
             m.insert("visitorData".into(), json!(v));
         }
-        json!({ "client": c })
+        json!({
+            "client": c,
+            "user": { "lockedSafetyMode": false }
+        })
     }
 }
 
@@ -1259,7 +1262,11 @@ impl Innertube {
                 "search",
                 "web",
                 visitor.as_deref(),
-                json!({ "query": query }),
+                json!({
+                    "query": query,
+                    "contentCheckOk": true,
+                    "racyCheckOk": true,
+                }),
             )
             .await?;
         let v: Value = serde_json::from_slice(&raw)
