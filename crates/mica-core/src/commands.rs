@@ -152,6 +152,13 @@ pub const COMMANDS: &[Command] = &[
         always
     ),
     c!(
+        "file.sync_youtube",
+        "Sync with YouTube now",
+        ["File", "Sync with YouTube now"],
+        [],
+        always
+    ),
+    c!(
         "file.export",
         "Export everything",
         ["File", "Export everything…"],

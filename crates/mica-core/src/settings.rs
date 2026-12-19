@@ -553,6 +553,13 @@ settings! {
     NotificationsBell: bool = "notifications_bell", false;
     NotificationSound: bool = "notification_sound", false;
     PrivateSession: bool = "private_session", false;
+    /// Keep Mica up to date with the YouTube account the person chose to sync (one way,
+    /// read only). Off until they say so.
+    SyncYoutube: bool = "sync_youtube", false;
+    /// When the last sync ended, in milliseconds since 1970; 0 for never.
+    SyncLast: u64 = "sync_last", 0;
+    /// YouTube answered signed out, so syncing waits for a new sign-in.
+    SyncExpired: bool = "sync_expired", false;
     CrashReports: bool = "crash_reports", false;
     TryOtherWays: bool = "try_other_ways", true;
     Language: String = "language", "system".to_owned();

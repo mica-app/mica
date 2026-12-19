@@ -39,6 +39,9 @@ objc2-core-audio = "0.3"
 objc2-core-audio-types = "0.3"
 objc2-core-video = { version = "0.3", features = ["CVPixelBuffer", "CVImageBuffer", "CVBuffer", "CVReturn"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
 [dev-dependencies]
 libc = "0.2"
 

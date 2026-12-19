@@ -1048,6 +1048,7 @@ impl Controller {
         let ctl_w = match s.control {
             Control::Choice(_) => 190.0,
             Control::Stepper { .. } => 96.0,
+            Control::Button(t) if t.len() > 12 => 168.0,
             Control::Button(_) => 96.0,
             _ => 52.0,
         };
@@ -1057,6 +1058,7 @@ impl Controller {
         t.setFrame(rect(tx, 14.0, text_w - (tx - 16.0), 20.0));
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
+            None if s.id == "sync_now" => format!("{} {}", crate::ytsync::status_line(), s.description),
             None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),
             None => s.description.to_owned(),
         };
@@ -1300,6 +1302,11 @@ impl Controller {
             _ => None,
         };
         let Some(value) = value else { return };
+        if key == "sync_youtube" {
+            crate::ytsync::switch_changed(value.as_bool() == Some(true));
+            self.render();
+            return;
+        }
         if !write_setting(key, &value) {
             return;
         }
@@ -1353,6 +1360,14 @@ impl Controller {
                     crate::picstore::clear();
                     crate::macsub::clear_files();
                 }
+            }
+            "sync_now" => {
+                crate::ytsync::sync_now_manual();
+                self.render();
+            }
+            "sync_forget" => {
+                crate::ytsync::forget();
+                self.render();
             }
             "clear_searches" => {
                 if confirm(

@@ -1575,6 +1575,10 @@ struct PickStore {
     pages: Vec<(String, Option<mica_store::StoredPage>)>,
     watched: HashSet<String>,
     account: Option<mica_store::StoredPage>,
+    /// YouTube's own home feed for the synced account and its topic chips with their
+    /// videos; empty unless syncing is on and has read them.
+    live: Option<mica_store::StoredPage>,
+    live_chips: Vec<(String, Vec<mica_store::PageItem>)>,
 }
 
 impl Delegate {
@@ -1618,10 +1622,31 @@ impl Delegate {
                         short: h.is_short,
                     })
                     .collect();
-                let chips: Vec<String> = s
-                    .page_get("account:topics")?
-                    .map(|p| p.items.into_iter().map(|i| i.title).collect())
-                    .unwrap_or_default();
+                let synced = crate::ytsync::live_home_wanted();
+                let live = if synced {
+                    s.page_get(crate::ytsync::LIVE_HOME)?
+                } else {
+                    None
+                };
+                let mut live_chips = Vec::new();
+                if live.is_some()
+                    && let Some(labels) = s.page_get(crate::ytsync::LIVE_CHIPS)?
+                {
+                    for (i, label) in labels.items.iter().enumerate() {
+                        if let Some(p) = s.page_get(&crate::ytsync::live_chip_key(i))? {
+                            live_chips.push((label.title.clone(), p.items));
+                        }
+                    }
+                }
+                // Topic rows come from the chips' own feeds when synced; the plain
+                // searches only serve the old imported copy.
+                let chips: Vec<String> = if live_chips.is_empty() {
+                    s.page_get("account:topics")?
+                        .map(|p| p.items.into_iter().map(|i| i.title).collect())
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 let plan = mica_core::personal::plan(&watches, &chips, now, turn);
                 let taste = mica_core::personal::Taste::from_history(&watches, now);
                 let mut pages = Vec::new();
@@ -1639,6 +1664,8 @@ impl Delegate {
                     pages,
                     watched,
                     account: s.page_get("account:for_you")?,
+                    live,
+                    live_chips,
                 })
             },
             move |d, r| {
@@ -1659,7 +1686,16 @@ impl Delegate {
             let mut g = self.ivars().home.borrow_mut();
             let Some(ui) = g.as_mut() else { return };
             ui.watched = r.watched;
+            let live_on = r.live.is_some();
+            let live_keys: Vec<String> = if live_on {
+                std::iter::once("account2".to_owned())
+                    .chain((0..r.live_chips.len()).map(|i| format!("chip{i}")))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             ui.personal_order = std::iter::once("account".to_owned())
+                .chain(live_keys)
                 .chain(r.plan.rows.iter().map(|p| p.key.clone()))
                 .collect();
             // Rows no longer picked go; rows that stay keep what they show until new answers.
@@ -1668,7 +1704,30 @@ impl Delegate {
                 .personal
                 .retain(|row| order.iter().any(|k| row.0 == format!("personal:{k}")));
             ui.taste = r.taste.clone();
-            if let Some(page) = r.account {
+            if let Some(page) = r.live {
+                // YouTube's own suggestions for this account: shown as they came, in their
+                // order, with no taste filter (they are already personal).
+                let clean = |items: Vec<mica_store::PageItem>| -> Vec<VideoItem> {
+                    let mut v: Vec<VideoItem> = items
+                        .into_iter()
+                        .map(crate::pages::item_from_page)
+                        .filter(|v| !v.short && (v.length.is_some() || v.live))
+                        .collect();
+                    crate::playlists::drop_hidden(&mut v);
+                    v
+                };
+                let mut items = clean(page.items);
+                let rest = items.split_off(items.len().min(home::ROW_N));
+                Self::set_personal_row(ui, "account", "Picked for you", None, items);
+                let mut more = rest;
+                more.truncate(home::ROW_N);
+                Self::set_personal_row(ui, "account2", "More for you", None, more);
+                for (i, (label, items)) in r.live_chips.into_iter().enumerate() {
+                    let mut items = clean(items);
+                    items.truncate(home::ROW_N);
+                    Self::set_personal_row(ui, &format!("chip{i}"), &label, None, items);
+                }
+            } else if let Some(page) = r.account {
                 let mut items: Vec<VideoItem> = page
                     .items
                     .into_iter()

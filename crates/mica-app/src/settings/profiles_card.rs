@@ -352,6 +352,7 @@ fn remove(mtm: MainThreadMarker, id: &str) {
     };
     match profiles::remove(&top, &p.id, profiles::active_id(), profiles::move_to_trash) {
         Ok(_) => {
+            crate::ytsync::delete_for_profile(&p.id);
             crate::with_app(changed);
             say(&format!("Removed {}; its folder is in the Trash", p.name));
         }

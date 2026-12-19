@@ -320,6 +320,7 @@ define_class!(
                 if let Some(w) = self.ivars().window.get() {
                     crate::startup::begin(self.mtm(), w);
                 }
+                crate::ytsync::begin();
                 // A locked app loads nothing, so the opening animation would wait for a
                 // Home that never comes: the calm page replaces it at once.
                 if crate::lockin::app_locked() {

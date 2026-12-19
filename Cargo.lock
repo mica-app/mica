@@ -707,6 +707,7 @@ dependencies = [
  "objc2-media-player",
  "objc2-quartz-core",
  "objc2-web-kit",
+ "security-framework",
  "serde",
  "serde_json",
  "thiserror",

@@ -44,6 +44,9 @@
   }
   button.primary { background: var(--ink); color: #0d0d0c; }
   .hide { display: none; }
+  .sync { display: flex; gap: 12px; align-items: flex-start; margin-top: 24px; color: var(--mute); font-size: 13px; cursor: default; }
+  .sync b { color: var(--ink); font-weight: 600; font-size: 14px; }
+  .sync input { margin-top: 3px; width: 16px; height: 16px; accent-color: #f4f3f0; }
 </style>
 </head>
 <body>
@@ -58,6 +61,7 @@
     <li id="recs"><span>Recommended for you</span><span class="v">Reading…</span></li>
     <li id="wl"><span>Watch later</span><span class="v">Reading…</span></li>
   </ul>
+  <label class="sync hide" id="sync"><input type="checkbox" id="syncbox"><span><b>Keep Mica up to date with this YouTube account</b><br>Mica only reads, never posts. The sign-in stays in this Mac's Keychain.</span></label>
   <div class="row">
     <button class="primary" id="keep">Keep watching</button>
     <button id="close" class="hide">Close</button>
@@ -66,6 +70,7 @@
 <script>
   const send = (o) => { try { window.webkit.messageHandlers.micaGoogleImport.postMessage(JSON.stringify(o)); } catch (_) {} };
   document.getElementById('keep').onclick = () => send({ ui: 'hide' });
+  document.getElementById('syncbox').onchange = (e) => send({ ui: 'keep_sync', on: e.target.checked });
   document.getElementById('close').onclick = () => send({ ui: 'close' });
   const fmt = (n) => Number(n || 0).toLocaleString('en');
   const mark = (id, text) => { const li = document.getElementById(id); li.classList.add('done'); li.querySelector('.v').textContent = text; };
@@ -80,6 +85,7 @@
       document.getElementById('sub').textContent = s.summary || '';
       const bar = document.getElementById('bar'); bar.classList.remove('busy'); bar.querySelector('.fill').style.width = '100%';
       document.getElementById('keep').classList.add('hide');
+      document.getElementById('sync').classList.remove('hide');
       const c = document.getElementById('close'); c.classList.remove('hide'); c.classList.add('primary');
     }
   };
