@@ -142,7 +142,7 @@ pub(crate) fn choose_import_file(mtm: objc2::MainThreadMarker) -> Option<std::pa
     p.setCanChooseDirectories(false);
     p.setAllowsMultipleSelection(false);
     p.setMessage(Some(&NSString::from_str(
-        "Choose subscriptions.csv from Google Takeout, or an OPML file.",
+        "Choose a Google Takeout file (subscriptions.csv, watch-history.json/.html, search-history.json) or an OPML file.",
     )));
     if p.runModal() != NSModalResponseOK {
         return None;
@@ -152,25 +152,59 @@ pub(crate) fn choose_import_file(mtm: objc2::MainThreadMarker) -> Option<std::pa
         .map(|s| std::path::PathBuf::from(s.to_string()))
 }
 
-/// "212 channels, 3 skipped, 1 listed twice" and ask before writing anything.
-pub(crate) fn confirm_import(
+/// Ask before writing a detected Takeout/OPML file (subscriptions, watch history or searches).
+pub(crate) fn confirm_detected_import(
     mtm: objc2::MainThreadMarker,
-    plan: &mica_store::import::ImportPlan,
+    detected: &mica_store::import::DetectedImport,
 ) -> bool {
-    let n = plan.channels.len();
-    let mut parts = vec![format!("{n} channel{}", if n == 1 { "" } else { "s" })];
-    if plan.skipped > 0 {
-        parts.push(format!("{} skipped", plan.skipped));
-    }
-    if plan.duplicates > 0 {
-        parts.push(format!("{} listed twice", plan.duplicates));
+    use mica_store::import::DetectedImport;
+    let (heading, summary, ok) = match detected {
+        DetectedImport::Subscriptions(plan) => {
+            let n = plan.channels.len();
+            let mut parts = vec![format!("{n} channel{}", if n == 1 { "" } else { "s" })];
+            if plan.skipped > 0 {
+                parts.push(format!("{} skipped", plan.skipped));
+            }
+            if plan.duplicates > 0 {
+                parts.push(format!("{} listed twice", plan.duplicates));
+            }
+            ("Import these subscriptions?", parts.join(", "), n > 0)
+        }
+        DetectedImport::History(plan) => {
+            let n = plan.entries.len();
+            let mut parts = vec![format!(
+                "{n} watched video{}",
+                if n == 1 { "" } else { "s" }
+            )];
+            if plan.skipped > 0 {
+                parts.push(format!("{} skipped", plan.skipped));
+            }
+            if plan.duplicates > 0 {
+                parts.push(format!("{} duplicates", plan.duplicates));
+            }
+            ("Import this watch history?", parts.join(", "), n > 0)
+        }
+        DetectedImport::Searches(plan) => {
+            let n = plan.queries.len();
+            let mut parts = vec![format!("{n} search{}", if n == 1 { "" } else { "es" })];
+            if plan.skipped > 0 {
+                parts.push(format!("{} skipped", plan.skipped));
+            }
+            if plan.duplicates > 0 {
+                parts.push(format!("{} duplicates", plan.duplicates));
+            }
+            ("Import this search history?", parts.join(", "), n > 0)
+        }
+    };
+    if !ok {
+        return false;
     }
     let a = NSAlert::new(mtm);
-    a.setMessageText(&NSString::from_str("Import these subscriptions?"));
-    a.setInformativeText(&NSString::from_str(&parts.join(", ")));
+    a.setMessageText(&NSString::from_str(heading));
+    a.setInformativeText(&NSString::from_str(&summary));
     a.addButtonWithTitle(&NSString::from_str("Import"));
     a.addButtonWithTitle(&NSString::from_str("Cancel"));
-    n > 0 && a.runModal() == NSAlertFirstButtonReturn
+    a.runModal() == NSAlertFirstButtonReturn
 }
 
 /// One plain sentence in a sheet-less alert.
@@ -330,18 +364,24 @@ impl Delegate {
         self.layout_page_head(self.views().head.frame().size.width);
     }
 
-    /// Subscriptions: the title, the import button and the row of channel pictures.
+    /// Subscriptions: the title, the import buttons and the row of channel pictures.
     pub(crate) fn subscriptions_head(&self) {
         self.page_title("Subscriptions");
+        self.head_action(
+            "Import from Google",
+            sel!(importGoogleAccount:),
+            "action2",
+            true,
+        );
         let import = pill_button(
             self.mtm(),
-            "Import subscriptions",
+            "Import file",
             self.target(),
             sel!(importSubscriptions:),
             false,
         );
         import.setToolTip(Some(&NSString::from_str(
-            "From a Google Takeout subscriptions.csv or an OPML file",
+            "Import subscriptions.csv, watch-history.json/.html, search-history.json or OPML",
         )));
         identify(&import, "action");
         import.setFrameSize(NSSize::new(

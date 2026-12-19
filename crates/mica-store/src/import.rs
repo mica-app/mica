@@ -3,14 +3,25 @@
 
 use std::io::Read;
 
-use crate::{ChannelRow, Result, StoreError};
+use crate::{ChannelRow, Result, StoreError, VideoRow};
 use std::collections::HashSet;
 
 /// Largest file accepted; real subscription lists are far smaller.
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+/// Largest watch/search history or account import payload accepted.
+pub const MAX_HISTORY_BYTES: usize = 50 * 1024 * 1024;
 /// Most channels one import may add.
 pub const MAX_CHANNELS: usize = 20_000;
+/// Most history or search entries one import may add.
+pub const MAX_HISTORY_ENTRIES: usize = 20_000;
 pub const MAX_TITLE_CHARS: usize = 200;
+const MAX_TOPIC_CHARS: usize = 60;
+const MAX_TOPICS: usize = 50;
+const MAX_URL_CHARS: usize = 2048;
+/// Year 2100-01-01T00:00:00Z in unix milliseconds.
+const MAX_TIMESTAMP_MS: i64 = 4_102_444_800_000;
+/// 7 days in seconds.
+const MAX_DURATION_S: i64 = 604_800;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportPlan {
@@ -23,6 +34,46 @@ pub struct ImportPlan {
     pub duplicates: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedHistory {
+    pub video_id: String,
+    pub title: String,
+    pub channel_id: Option<String>,
+    pub channel_title: String,
+    pub watched_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryImportPlan {
+    pub entries: Vec<ImportedHistory>,
+    pub skipped: usize,
+    pub duplicates: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchImportPlan {
+    pub queries: Vec<String>,
+    pub skipped: usize,
+    pub duplicates: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AccountImportPlan {
+    pub channels: Vec<ChannelRow>,
+    pub history: Vec<ImportedHistory>,
+    pub watch_later: Vec<VideoRow>,
+    pub home_videos: Vec<VideoRow>,
+    pub home_topics: Vec<String>,
+    pub skipped: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetectedImport {
+    Subscriptions(ImportPlan),
+    History(HistoryImportPlan),
+    Searches(SearchImportPlan),
+}
+
 /// `UC` and 22 more characters of YouTube's id alphabet.
 fn channel_id_ok(id: &str) -> bool {
     id.len() == 24
@@ -32,6 +83,70 @@ fn channel_id_ok(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// 11 characters of YouTube's video id alphabet (`[A-Za-z0-9_-]`).
+fn video_id_ok(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Extract a valid 11-char YouTube video id from a watch, youtu.be, shorts, or embed URL.
+fn extract_video_id(url: &str) -> Option<&str> {
+    let url = url.trim();
+    if let Some(i) = url.find("watch?").or_else(|| url.find("watch&")) {
+        let query = &url[i + 6..];
+        for param in query.split(['&', '#']) {
+            if let Some(val) = param.strip_prefix("v=")
+                && video_id_ok(val)
+            {
+                return Some(val);
+            }
+        }
+    }
+    for marker in ["youtu.be/", "/shorts/", "/embed/"] {
+        if let Some(i) = url.find(marker) {
+            let rest = &url[i + marker.len()..];
+            let id = rest.split(['?', '&', '#', '/']).next().unwrap_or(rest);
+            if video_id_ok(id) {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+/// Validate an `https:` image URL from a known YouTube/Google image host.
+fn safe_image_url(url: &str) -> Option<String> {
+    let u = url.trim();
+    if u.len() > MAX_URL_CHARS || !u.starts_with("https://") {
+        return None;
+    }
+    if u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let after_scheme = &u[8..];
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let allowed = [
+        "ytimg.com",
+        "ggpht.com",
+        "googleusercontent.com",
+        "youtube.com",
+    ];
+    let ok = allowed
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")));
+    if ok { Some(u.to_owned()) } else { None }
+}
+
 /// Invisible characters that can reorder or hide text (bidi controls, zero-width marks).
 fn invisible(c: char) -> bool {
     matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
@@ -39,25 +154,33 @@ fn invisible(c: char) -> bool {
 
 /// One line of plain text: whitespace and control characters become single spaces,
 /// invisible formatting characters are dropped, then the length is capped.
-fn clean_title(t: &str, id: &str) -> String {
+fn clean_text(t: &str, max_chars: usize) -> String {
     let words: Vec<String> = t
         .split(|c: char| c.is_whitespace() || c.is_control())
         .map(|w| w.chars().filter(|c| !invisible(*c)).collect::<String>())
         .filter(|w| !w.is_empty())
         .collect();
-    let t: String = words.join(" ").chars().take(MAX_TITLE_CHARS).collect();
+    words.join(" ").chars().take(max_chars).collect()
+}
+
+fn clean_title(t: &str, id: &str) -> String {
+    let t = clean_text(t, MAX_TITLE_CHARS);
     if t.is_empty() { id.to_owned() } else { t }
 }
 
-fn text(bytes: &[u8]) -> Result<&str> {
-    if bytes.len() > MAX_FILE_BYTES {
-        return Err(StoreError::Import(
-            "the file is too large for a subscription list".into(),
-        ));
+fn text_with_limit<'a>(bytes: &'a [u8], max: usize, label: &str) -> Result<&'a str> {
+    if bytes.len() > max {
+        return Err(StoreError::Import(format!(
+            "the file is too large for a {label}"
+        )));
     }
     let s = std::str::from_utf8(bytes)
         .map_err(|_| StoreError::Import("the file is not UTF-8 text".into()))?;
     Ok(s.strip_prefix('\u{feff}').unwrap_or(s))
+}
+
+fn text(bytes: &[u8]) -> Result<&str> {
+    text_with_limit(bytes, MAX_FILE_BYTES, "subscription list")
 }
 
 struct Builder {
@@ -368,6 +491,688 @@ pub fn import_subscriptions(path: &std::path::Path) -> Result<ImportPlan> {
     }
 }
 
+/// Howard Hinnant's `days_from_civil`: days since Unix epoch (1970-01-01).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let m = m as u64;
+    let d = d as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn is_leap_year(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(y) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn parse_ascii_digits(s: &str) -> Option<i64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// Parse an RFC 3339 timestamp (e.g. `2026-12-18T10:20:30.123Z` or `+05:30`) to unix ms.
+fn parse_rfc3339_ms(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if s.len() < 20 {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b[4] != b'-'
+        || b[7] != b'-'
+        || !matches!(b[10], b'T' | b't' | b' ')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let year = parse_ascii_digits(s.get(0..4)?)?;
+    let month = parse_ascii_digits(s.get(5..7)?)? as u32;
+    let day = parse_ascii_digits(s.get(8..10)?)? as u32;
+    let hour = parse_ascii_digits(s.get(11..13)?)?;
+    let min = parse_ascii_digits(s.get(14..16)?)?;
+    let sec = parse_ascii_digits(s.get(17..19)?)?;
+
+    if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+        return None;
+    }
+
+    let mut rest = s.get(19..)?;
+    let mut ms: i64 = 0;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let frac_len = after_dot.bytes().take_while(|c| c.is_ascii_digit()).count();
+        if frac_len == 0 {
+            return None;
+        }
+        let frac = &after_dot[..frac_len];
+        let mut digits = [0i64; 3];
+        for (i, ch) in frac.bytes().take(3).enumerate() {
+            digits[i] = (ch - b'0') as i64;
+        }
+        ms = digits[0] * 100 + digits[1] * 10 + digits[2];
+        rest = &after_dot[frac_len..];
+    }
+
+    let offset_secs: i64 = if rest.eq_ignore_ascii_case("z") {
+        0
+    } else {
+        let sign = rest.bytes().next().filter(|c| *c == b'+' || *c == b'-')?;
+        let tz = &rest[1..];
+        let (tz_h, tz_m) = if tz.len() == 5 && tz.as_bytes()[2] == b':' {
+            (
+                parse_ascii_digits(&tz[0..2])?,
+                parse_ascii_digits(&tz[3..5])?,
+            )
+        } else if tz.len() == 4 {
+            (
+                parse_ascii_digits(&tz[0..2])?,
+                parse_ascii_digits(&tz[2..4])?,
+            )
+        } else {
+            return None;
+        };
+        if !(0..=23).contains(&tz_h) || !(0..=59).contains(&tz_m) {
+            return None;
+        }
+        let abs = tz_h * 3600 + tz_m * 60;
+        if sign == b'+' { abs } else { -abs }
+    };
+
+    let days = days_from_civil(year, month, day);
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(hour * 3600 + min * 60 + sec)?
+        .checked_sub(offset_secs)?;
+    let total_ms = secs.checked_mul(1000)?.checked_add(ms)?;
+    Some(total_ms)
+}
+
+/// Strip leading `"Watched "` from a Google Takeout watch-history title.
+fn strip_watched_prefix(raw: &str) -> &str {
+    raw.strip_prefix("Watched ").unwrap_or(raw)
+}
+
+/// Google Takeout's `watch-history.json`: array of objects with `title`, `titleUrl`,
+/// optional `subtitles: [{ name, url }]`, and `time`.
+pub fn takeout_watch_history_json(bytes: &[u8]) -> Result<HistoryImportPlan> {
+    let s = text_with_limit(bytes, MAX_HISTORY_BYTES, "watch history")?;
+    let val: serde_json::Value =
+        serde_json::from_str(s).map_err(|_| StoreError::Import("this is not valid JSON".into()))?;
+    let arr = val.as_array().ok_or_else(|| {
+        StoreError::Import("expected a JSON array of watch history entries".into())
+    })?;
+
+    let mut entries = Vec::new();
+    let mut seen: HashSet<(String, i64)> = HashSet::new();
+    let mut skipped = 0usize;
+    let mut duplicates = 0usize;
+
+    for item in arr {
+        let Some(obj) = item.as_object() else {
+            skipped += 1;
+            continue;
+        };
+        let raw_title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        if raw_title == "Watched a video that has been removed" {
+            skipped += 1;
+            continue;
+        }
+        let Some(url) = obj
+            .get("titleUrl")
+            .or_else(|| obj.get("url"))
+            .and_then(|v| v.as_str())
+        else {
+            skipped += 1;
+            continue;
+        };
+        let Some(video_id) = extract_video_id(url) else {
+            skipped += 1;
+            continue;
+        };
+        let watched_at_ms = obj
+            .get("time")
+            .and_then(|v| v.as_str())
+            .and_then(parse_rfc3339_ms)
+            .unwrap_or(0)
+            .clamp(0, MAX_TIMESTAMP_MS);
+
+        if !seen.insert((video_id.to_owned(), watched_at_ms)) {
+            duplicates += 1;
+            continue;
+        }
+        if entries.len() == MAX_HISTORY_ENTRIES {
+            return Err(StoreError::Import(format!(
+                "the file lists more than {MAX_HISTORY_ENTRIES} history entries"
+            )));
+        }
+
+        let (channel_id, channel_title) = obj
+            .get("subtitles")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_object())
+            .map(|sub| {
+                let cid = sub
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .and_then(channel_of)
+                    .filter(|id| channel_id_ok(id))
+                    .map(str::to_owned);
+                let name = sub
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|n| clean_text(n, MAX_TITLE_CHARS))
+                    .unwrap_or_default();
+                (cid, name)
+            })
+            .unwrap_or((None, String::new()));
+
+        let title = clean_title(strip_watched_prefix(raw_title), video_id);
+        entries.push(ImportedHistory {
+            video_id: video_id.to_owned(),
+            title,
+            channel_id,
+            channel_title,
+            watched_at_ms,
+        });
+    }
+
+    Ok(HistoryImportPlan {
+        entries,
+        skipped,
+        duplicates,
+    })
+}
+
+/// Remove HTML tags from a snippet and unescape XML/HTML entities in linear time.
+fn strip_html_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for c in s.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    unescape_xml(&out.replace("&nbsp;", " "))
+}
+
+/// Find the next `<a ...>...</a>` element in `s`, returning `(href, inner_text, rest)`.
+fn next_anchor(s: &str) -> Option<(String, String, &str)> {
+    let mut rest = s;
+    while let Some(i) = rest.find("<a") {
+        let after_a = &rest[i + 2..];
+        if !after_a.starts_with(|c: char| c.is_whitespace() || c == '>') {
+            rest = after_a;
+            continue;
+        }
+        let (body, after_open) = tag_body(after_a);
+        let attrs = attributes(body);
+        let href = attrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("href"))
+            .map(|(_, v)| v.clone());
+        let close = after_open.find("</a>")?;
+        let inner = &after_open[..close];
+        let next = &after_open[close + 4..];
+        if let Some(href) = href {
+            return Some((href, strip_html_tags(inner), next));
+        }
+        rest = next;
+    }
+    None
+}
+
+/// Google Takeout's `watch-history.html`: extracts video watch links, titles, and
+/// adjacent channel links in linear time without regexes.
+pub fn takeout_watch_history_html(bytes: &[u8]) -> Result<HistoryImportPlan> {
+    let s = text_with_limit(bytes, MAX_HISTORY_BYTES, "watch history")?;
+    let mut entries = Vec::new();
+    let mut seen: HashSet<(String, i64)> = HashSet::new();
+    let mut skipped = 0usize;
+    let mut duplicates = 0usize;
+
+    let push_entry = |entries: &mut Vec<ImportedHistory>,
+                      seen: &mut HashSet<(String, i64)>,
+                      duplicates: &mut usize,
+                      video_id: String,
+                      title: String,
+                      channel_id: Option<String>,
+                      channel_title: String|
+     -> Result<()> {
+        let watched_at_ms = 0;
+        if !seen.insert((video_id.clone(), watched_at_ms)) {
+            *duplicates += 1;
+            return Ok(());
+        }
+        if entries.len() == MAX_HISTORY_ENTRIES {
+            return Err(StoreError::Import(format!(
+                "the file lists more than {MAX_HISTORY_ENTRIES} history entries"
+            )));
+        }
+        entries.push(ImportedHistory {
+            title: clean_title(strip_watched_prefix(&title), &video_id),
+            video_id,
+            channel_id,
+            channel_title: clean_text(&channel_title, MAX_TITLE_CHARS),
+            watched_at_ms,
+        });
+        Ok(())
+    };
+
+    if s.contains("outer-cell") {
+        for block in s.split("outer-cell").skip(1) {
+            let mut vid: Option<(String, String)> = None;
+            let mut ch: Option<(String, String)> = None;
+            let mut rest = block;
+            while let Some((href, text, next)) = next_anchor(rest) {
+                rest = next;
+                if vid.is_none()
+                    && let Some(id) = extract_video_id(&href)
+                {
+                    vid = Some((id.to_owned(), text));
+                    continue;
+                }
+                if ch.is_none()
+                    && let Some(cid) = channel_of(&href).filter(|c| channel_id_ok(c))
+                {
+                    ch = Some((cid.to_owned(), text));
+                    break;
+                }
+            }
+            if let Some((video_id, title)) = vid {
+                let (channel_id, channel_title) = match ch {
+                    Some((cid, name)) => (Some(cid), name),
+                    None => (None, String::new()),
+                };
+                push_entry(
+                    &mut entries,
+                    &mut seen,
+                    &mut duplicates,
+                    video_id,
+                    title,
+                    channel_id,
+                    channel_title,
+                )?;
+            } else {
+                skipped += 1;
+            }
+        }
+    } else {
+        let mut rest = s;
+        let mut pending: Option<(String, String)> = None;
+        while let Some((href, text, next)) = next_anchor(rest) {
+            rest = next;
+            if let Some(id) = extract_video_id(&href) {
+                if let Some((prev_id, prev_title)) = pending.take() {
+                    push_entry(
+                        &mut entries,
+                        &mut seen,
+                        &mut duplicates,
+                        prev_id,
+                        prev_title,
+                        None,
+                        String::new(),
+                    )?;
+                }
+                pending = Some((id.to_owned(), text));
+            } else if let Some(cid) = channel_of(&href).filter(|c| channel_id_ok(c))
+                && let Some((prev_id, prev_title)) = pending.take()
+            {
+                push_entry(
+                    &mut entries,
+                    &mut seen,
+                    &mut duplicates,
+                    prev_id,
+                    prev_title,
+                    Some(cid.to_owned()),
+                    text,
+                )?;
+            }
+        }
+        if let Some((prev_id, prev_title)) = pending.take() {
+            push_entry(
+                &mut entries,
+                &mut seen,
+                &mut duplicates,
+                prev_id,
+                prev_title,
+                None,
+                String::new(),
+            )?;
+        }
+    }
+
+    Ok(HistoryImportPlan {
+        entries,
+        skipped,
+        duplicates,
+    })
+}
+
+/// Google Takeout's `search-history.json`: array of objects whose `title` starts with
+/// `"Searched for "`.
+pub fn takeout_search_history_json(bytes: &[u8]) -> Result<SearchImportPlan> {
+    let s = text_with_limit(bytes, MAX_HISTORY_BYTES, "search history")?;
+    let val: serde_json::Value =
+        serde_json::from_str(s).map_err(|_| StoreError::Import("this is not valid JSON".into()))?;
+    let arr = val.as_array().ok_or_else(|| {
+        StoreError::Import("expected a JSON array of search history entries".into())
+    })?;
+
+    let mut queries = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut skipped = 0usize;
+    let mut duplicates = 0usize;
+
+    for item in arr {
+        let Some(raw) = item
+            .as_object()
+            .and_then(|o| o.get("title"))
+            .and_then(|v| v.as_str())
+        else {
+            skipped += 1;
+            continue;
+        };
+        let stripped = raw.strip_prefix("Searched for ").unwrap_or(raw);
+        let cleaned = clean_text(stripped, MAX_TITLE_CHARS);
+        if cleaned.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        if !seen.insert(cleaned.clone()) {
+            duplicates += 1;
+            continue;
+        }
+        if queries.len() == MAX_HISTORY_ENTRIES {
+            return Err(StoreError::Import(format!(
+                "the file lists more than {MAX_HISTORY_ENTRIES} search queries"
+            )));
+        }
+        queries.push(cleaned);
+    }
+
+    Ok(SearchImportPlan {
+        queries,
+        skipped,
+        duplicates,
+    })
+}
+
+/// Read any supported Takeout/OPML file with symlink/device/size guards and dispatch by
+/// inspecting its header, content, and filename.
+pub fn import_any_file(path: &std::path::Path) -> Result<DetectedImport> {
+    let io = |e: std::io::Error| StoreError::Import(format!("the file could not be read ({e})"));
+    let meta = std::fs::metadata(path).map_err(io)?;
+    if !meta.is_file() {
+        return Err(StoreError::Import("that is not a file".into()));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_HISTORY_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(io)?;
+    if bytes.len() > MAX_HISTORY_BYTES {
+        return Err(StoreError::Import("the file is too large to import".into()));
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)])
+        .trim_start_matches('\u{feff}')
+        .to_ascii_lowercase();
+    let head_trim = head.trim_start();
+
+    if head_trim.contains("<opml") || head_trim.starts_with("<?xml") {
+        return Ok(DetectedImport::Subscriptions(opml(&bytes)?));
+    }
+    if head_trim.starts_with('[') || name.ends_with(".json") {
+        if name.contains("search-history") || name.contains("search_history") {
+            return Ok(DetectedImport::Searches(takeout_search_history_json(
+                &bytes,
+            )?));
+        }
+        if name.contains("watch-history") || name.contains("watch_history") {
+            return Ok(DetectedImport::History(takeout_watch_history_json(&bytes)?));
+        }
+        if head_trim.contains("\"searched for ") {
+            return Ok(DetectedImport::Searches(takeout_search_history_json(
+                &bytes,
+            )?));
+        }
+        return Ok(DetectedImport::History(takeout_watch_history_json(&bytes)?));
+    }
+    if name.ends_with(".html")
+        || name.ends_with(".htm")
+        || head_trim.contains("<!doctype html")
+        || head_trim.contains("<html")
+        || head_trim.contains("outer-cell")
+    {
+        return Ok(DetectedImport::History(takeout_watch_history_html(&bytes)?));
+    }
+    Ok(DetectedImport::Subscriptions(takeout_csv(&bytes)?))
+}
+
+fn parse_video_list(val: Option<&serde_json::Value>, skipped: &mut usize) -> Vec<VideoRow> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let Some(arr) = val.and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for item in arr.iter().take(MAX_HISTORY_ENTRIES) {
+        let Some(obj) = item.as_object() else {
+            *skipped += 1;
+            continue;
+        };
+        let Some(id) = obj
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| video_id_ok(s))
+        else {
+            *skipped += 1;
+            continue;
+        };
+        if !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let title = obj
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|t| clean_title(t, id))
+            .unwrap_or_else(|| id.to_owned());
+        let channel_id = obj
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .filter(|c| channel_id_ok(c))
+            .map(str::to_owned);
+        let channel_title = obj
+            .get("channel_title")
+            .and_then(|v| v.as_str())
+            .map(|t| clean_text(t, MAX_TITLE_CHARS))
+            .filter(|t| !t.is_empty());
+        let duration_s = obj
+            .get("duration_s")
+            .and_then(|v| v.as_i64())
+            .map(|d| d.clamp(0, MAX_DURATION_S));
+        let views = obj
+            .get("views")
+            .and_then(|v| v.as_str())
+            .map(|s| clean_text(s, 64))
+            .filter(|s| !s.is_empty());
+        let published_at = obj
+            .get("published_at")
+            .and_then(|v| v.as_i64())
+            .map(|t| t.clamp(0, MAX_TIMESTAMP_MS));
+        let is_short = obj
+            .get("is_short")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let thumb_url = obj
+            .get("thumb_url")
+            .and_then(|v| v.as_str())
+            .and_then(safe_image_url);
+        out.push(VideoRow {
+            id: id.to_owned(),
+            title,
+            channel_id,
+            channel_title,
+            duration_s,
+            views,
+            published_at,
+            is_short,
+            thumb_url,
+        });
+    }
+    out
+}
+
+/// Validate and sanitize the JSON returned by the Google account extractor.
+pub fn parse_account_import_json(json: &str) -> Result<AccountImportPlan> {
+    if json.len() > MAX_HISTORY_BYTES {
+        return Err(StoreError::Import(
+            "the account import payload is too large".into(),
+        ));
+    }
+    let val: serde_json::Value = serde_json::from_str(json)
+        .map_err(|_| StoreError::Import("invalid account import JSON".into()))?;
+    let root = val
+        .as_object()
+        .ok_or_else(|| StoreError::Import("expected a JSON object".into()))?;
+
+    let mut plan = AccountImportPlan::default();
+
+    // Channels
+    if let Some(arr) = root.get("channels").and_then(|v| v.as_array()) {
+        let mut seen = HashSet::new();
+        for item in arr.iter().take(MAX_CHANNELS) {
+            let Some(obj) = item.as_object() else {
+                plan.skipped += 1;
+                continue;
+            };
+            let Some(id) = obj
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| channel_id_ok(s))
+            else {
+                plan.skipped += 1;
+                continue;
+            };
+            if !seen.insert(id.to_owned()) {
+                continue;
+            }
+            let title = obj
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(|t| clean_title(t, id))
+                .unwrap_or_else(|| id.to_owned());
+            let handle = obj
+                .get("handle")
+                .and_then(|v| v.as_str())
+                .map(|h| clean_text(h, 100))
+                .filter(|h| !h.is_empty());
+            let avatar_url = obj
+                .get("avatar_url")
+                .and_then(|v| v.as_str())
+                .and_then(safe_image_url);
+            plan.channels.push(ChannelRow {
+                id: id.to_owned(),
+                title,
+                handle,
+                avatar_url,
+            });
+        }
+    }
+
+    // History
+    if let Some(arr) = root.get("history").and_then(|v| v.as_array()) {
+        let mut seen: HashSet<(String, i64)> = HashSet::new();
+        for item in arr.iter().take(MAX_HISTORY_ENTRIES) {
+            let Some(obj) = item.as_object() else {
+                plan.skipped += 1;
+                continue;
+            };
+            let Some(video_id) = obj
+                .get("video_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| video_id_ok(s))
+            else {
+                plan.skipped += 1;
+                continue;
+            };
+            let watched_at_ms = obj
+                .get("watched_at_ms")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                .clamp(0, MAX_TIMESTAMP_MS);
+            if !seen.insert((video_id.to_owned(), watched_at_ms)) {
+                continue;
+            }
+            let title = obj
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(|t| clean_title(t, video_id))
+                .unwrap_or_else(|| video_id.to_owned());
+            let channel_id = obj
+                .get("channel_id")
+                .and_then(|v| v.as_str())
+                .filter(|c| channel_id_ok(c))
+                .map(str::to_owned);
+            let channel_title = obj
+                .get("channel_title")
+                .and_then(|v| v.as_str())
+                .map(|t| clean_text(t, MAX_TITLE_CHARS))
+                .unwrap_or_default();
+            plan.history.push(ImportedHistory {
+                video_id: video_id.to_owned(),
+                title,
+                channel_id,
+                channel_title,
+                watched_at_ms,
+            });
+        }
+    }
+
+    plan.watch_later = parse_video_list(root.get("watch_later"), &mut plan.skipped);
+    plan.home_videos = parse_video_list(root.get("home_videos"), &mut plan.skipped);
+
+    if let Some(arr) = root.get("home_topics").and_then(|v| v.as_array()) {
+        let mut seen = HashSet::new();
+        for item in arr {
+            if plan.home_topics.len() == MAX_TOPICS {
+                break;
+            }
+            let Some(raw) = item.as_str() else {
+                continue;
+            };
+            let cleaned = clean_text(raw, MAX_TOPIC_CHARS);
+            if !cleaned.is_empty() && seen.insert(cleaned.clone()) {
+                plan.home_topics.push(cleaned);
+            }
+        }
+    }
+
+    Ok(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,5 +1373,252 @@ mod tests {
             "takeout"
         );
         assert!(import_subscriptions(&root.join("missing.csv")).is_err());
+    }
+
+    #[test]
+    fn rfc3339_parsing_handles_z_offsets_and_fractions() {
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:01.25Z"), Some(1250));
+        assert_eq!(parse_rfc3339_ms("1970-01-01T01:00:00+01:00"), Some(0));
+        assert_eq!(
+            parse_rfc3339_ms("1970-01-01T00:00:00-01:00"),
+            Some(3_600_000)
+        );
+        assert_eq!(
+            parse_rfc3339_ms("2024-02-29T12:00:00Z"),
+            Some(1_709_208_000_000)
+        );
+        assert_eq!(parse_rfc3339_ms("2023-02-29T12:00:00Z"), None);
+        assert_eq!(parse_rfc3339_ms("not-a-date"), None);
+        assert_eq!(parse_rfc3339_ms("2026-13-01T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn video_id_and_url_extraction() {
+        assert_eq!(
+            extract_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            extract_video_id("https://www.youtube.com/watch?t=10&v=dQw4w9WgXcQ&list=PL123"),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            extract_video_id("https://youtu.be/dQw4w9WgXcQ?t=42"),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            extract_video_id("https://www.youtube.com/shorts/abc123DEF_-"),
+            Some("abc123DEF_-")
+        );
+        assert_eq!(
+            extract_video_id("https://www.youtube.com/watch?v=short"),
+            None
+        );
+        assert_eq!(extract_video_id("https://example.com/no-video"), None);
+    }
+
+    #[test]
+    fn takeout_watch_history_json_parses_dedupes_and_skips() {
+        let raw = r#"[
+            {
+                "header": "YouTube",
+                "title": "Watched How SQLite Works",
+                "titleUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "subtitles": [{ "name": "Fireship", "url": "https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA" }],
+                "time": "2026-12-18T10:20:30.123Z"
+            },
+            {
+                "title": "Watched How SQLite Works",
+                "titleUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "time": "2026-12-18T10:20:30.123Z"
+            },
+            {
+                "title": "Watched a video that has been removed",
+                "titleUrl": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+                "time": "2026-12-18T10:00:00Z"
+            },
+            {
+                "title": "Watched Missing URL",
+                "time": "2026-12-18T09:00:00Z"
+            },
+            {
+                "title": "Watched Second\u202E Video",
+                "titleUrl": "https://youtu.be/1234567890A",
+                "subtitles": [{ "name": "BadChan", "url": "https://www.youtube.com/channel/not-a-channel" }],
+                "time": "2026-12-18T08:00:00+00:00"
+            }
+        ]"#;
+        let plan = takeout_watch_history_json(raw.as_bytes()).unwrap();
+        assert_eq!(plan.entries.len(), 2);
+        assert_eq!(plan.duplicates, 1);
+        assert_eq!(plan.skipped, 2);
+        assert_eq!(plan.entries[0].video_id, "dQw4w9WgXcQ");
+        assert_eq!(plan.entries[0].title, "How SQLite Works");
+        assert_eq!(
+            plan.entries[0].channel_id.as_deref(),
+            Some("UCsBjURrPoezykLs9EqgamOA")
+        );
+        assert_eq!(plan.entries[0].channel_title, "Fireship");
+        assert_eq!(plan.entries[1].video_id, "1234567890A");
+        assert_eq!(plan.entries[1].title, "Second Video");
+        assert_eq!(plan.entries[1].channel_id, None);
+        assert_eq!(plan.entries[1].channel_title, "BadChan");
+    }
+
+    #[test]
+    fn takeout_watch_history_html_parses_outer_cells_and_fallback() {
+        let html = r#"<!doctype html><html><body>
+        <div class="outer-cell"><div class="content-cell">
+            Watched&nbsp;<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">Rust &amp; SQLite</a><br>
+            <a href="https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA">Fireship</a><br>
+        </div></div>
+        <div class="outer-cell"><div class="content-cell">
+            Watched a video that has been removed
+        </div></div>
+        <div class="outer-cell"><div class="content-cell">
+            Watched <a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">Rust &amp; SQLite</a>
+        </div></div>
+        </body></html>"#;
+        let plan = takeout_watch_history_html(html.as_bytes()).unwrap();
+        assert_eq!(plan.entries.len(), 1);
+        assert_eq!(plan.skipped, 1);
+        assert_eq!(plan.duplicates, 1);
+        assert_eq!(plan.entries[0].video_id, "dQw4w9WgXcQ");
+        assert_eq!(plan.entries[0].title, "Rust & SQLite");
+        assert_eq!(
+            plan.entries[0].channel_id.as_deref(),
+            Some("UCsBjURrPoezykLs9EqgamOA")
+        );
+        assert_eq!(plan.entries[0].channel_title, "Fireship");
+
+        let simple = r#"<a href="https://www.youtube.com/watch?v=abcdefghijk">Simple</a> <a href="https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw">Chan</a>"#;
+        let p2 = takeout_watch_history_html(simple.as_bytes()).unwrap();
+        assert_eq!(p2.entries.len(), 1);
+        assert_eq!(p2.entries[0].channel_title, "Chan");
+    }
+
+    #[test]
+    fn takeout_search_history_json_strips_prefix_and_dedupes() {
+        let raw = r#"[
+            {"title": "Searched for rust async"},
+            {"title": "Searched for   rust\tasync  "},
+            {"title": "Searched for   "},
+            {"no_title": true},
+            {"title": "sqlite fts5"}
+        ]"#;
+        let plan = takeout_search_history_json(raw.as_bytes()).unwrap();
+        assert_eq!(plan.queries, ["rust async", "sqlite fts5"]);
+        assert_eq!(plan.duplicates, 1);
+        assert_eq!(plan.skipped, 2);
+    }
+
+    #[test]
+    fn import_any_file_dispatches_all_formats() {
+        let dir = std::env::temp_dir().join(format!("mica-import-any-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let wh = dir.join("watch-history.json");
+        std::fs::write(
+            &wh,
+            r#"[{"title":"Watched Demo","titleUrl":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","time":"2026-12-18T00:00:00Z"}]"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            import_any_file(&wh).unwrap(),
+            DetectedImport::History(p) if p.entries.len() == 1
+        ));
+
+        let sh = dir.join("search-history.json");
+        std::fs::write(&sh, r#"[{"title":"Searched for mica"}]"#).unwrap();
+        assert!(matches!(
+            import_any_file(&sh).unwrap(),
+            DetectedImport::Searches(p) if p.queries == ["mica"]
+        ));
+
+        let html = dir.join("watch-history.html");
+        std::fs::write(
+            &html,
+            r#"<!doctype html><html><div class="outer-cell"><a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">Hi</a></div></html>"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            import_any_file(&html).unwrap(),
+            DetectedImport::History(p) if p.entries.len() == 1
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_account_import_json_validates_and_sanitizes() {
+        let json = r#"{
+            "channels": [
+                {
+                    "id": "UCsBjURrPoezykLs9EqgamOA",
+                    "title": "Fireship\u202E!",
+                    "handle": "@fireship",
+                    "avatar_url": "https://yt3.ggpht.com/abc.jpg"
+                },
+                {
+                    "id": "bad-id",
+                    "title": "Invalid"
+                },
+                {
+                    "id": "UCuAXFkgsw1L7xaCfnd5JJOw",
+                    "title": "Unsafe Avatar",
+                    "avatar_url": "javascript:alert(1)"
+                }
+            ],
+            "history": [
+                {
+                    "video_id": "dQw4w9WgXcQ",
+                    "title": "Never Gonna",
+                    "channel_id": "UCuAXFkgsw1L7xaCfnd5JJOw",
+                    "channel_title": "Rick",
+                    "watched_at_ms": 999999999999999
+                },
+                {
+                    "video_id": "bad",
+                    "title": "Nope"
+                }
+            ],
+            "watch_later": [
+                {
+                    "id": "abcdefghijk",
+                    "title": "Later",
+                    "duration_s": 99999999,
+                    "thumb_url": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
+                }
+            ],
+            "home_videos": [
+                {
+                    "id": "1234567890A",
+                    "title": "Home",
+                    "thumb_url": "http://insecure.example.com/a.jpg"
+                }
+            ],
+            "home_topics": ["Rust", "  Rust  ", "Systems", ""]
+        }"#;
+        let p = parse_account_import_json(json).unwrap();
+        assert_eq!(p.channels.len(), 2);
+        assert_eq!(p.channels[0].title, "Fireship!");
+        assert_eq!(
+            p.channels[0].avatar_url.as_deref(),
+            Some("https://yt3.ggpht.com/abc.jpg")
+        );
+        assert_eq!(p.channels[1].avatar_url, None);
+        assert_eq!(p.history.len(), 1);
+        assert_eq!(p.history[0].watched_at_ms, MAX_TIMESTAMP_MS);
+        assert_eq!(p.watch_later.len(), 1);
+        assert_eq!(p.watch_later[0].duration_s, Some(MAX_DURATION_S));
+        assert_eq!(
+            p.watch_later[0].thumb_url.as_deref(),
+            Some("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg")
+        );
+        assert_eq!(p.home_videos.len(), 1);
+        assert_eq!(p.home_videos[0].thumb_url, None);
+        assert_eq!(p.home_topics, ["Rust", "Systems"]);
+        assert_eq!(p.skipped, 2);
     }
 }

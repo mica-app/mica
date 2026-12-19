@@ -27,6 +27,8 @@ const IMPLEMENTED: &[&str] = &[
     "view.customize",
     "view.theme",
     "file.export",
+    "file.import_google",
+    "file.import_history",
     "edit.search",
     "view.sidebar",
     "view.reload",
@@ -114,6 +116,8 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         other => {
             let action: Option<Sel> = match other {
                 "edit.search" => Some(sel!(focusSearch:)),
+                "file.import_google" => Some(sel!(importGoogleAccount:)),
+                "file.import_history" => Some(sel!(importSubscriptions:)),
                 "view.sidebar" => Some(sel!(toggleSidebar:)),
                 "view.reload" => Some(sel!(refreshPage:)),
                 "go.back" => Some(sel!(goBack:)),

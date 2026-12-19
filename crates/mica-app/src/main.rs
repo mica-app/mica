@@ -13,6 +13,7 @@ mod dearrow;
 mod feedsync;
 mod fonts;
 mod gallery;
+mod google_import;
 mod hires;
 mod history;
 mod home;

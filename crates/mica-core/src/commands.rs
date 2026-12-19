@@ -131,6 +131,20 @@ pub const COMMANDS: &[Command] = &[
         always
     ),
     c!(
+        "file.import_google",
+        "Import from Google account",
+        ["File", "Import from Google account…"],
+        [],
+        always
+    ),
+    c!(
+        "file.import_history",
+        "Import watch history or subscriptions",
+        ["File", "Import watch history or subscriptions…"],
+        [],
+        always
+    ),
+    c!(
         "file.export",
         "Export everything",
         ["File", "Export everything…"],

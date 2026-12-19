@@ -1290,12 +1290,20 @@ impl Delegate {
         }
         let generation = self.ivars().generation.get();
         state::with_store(
-            |s| Ok((s.history(400)?, s.feed(300)?)),
+            |s| {
+                Ok((
+                    s.history(800)?,
+                    s.feed(300)?,
+                    s.page_get("account:for_you")?,
+                ))
+            },
             move |d, r| {
                 if generation != d.ivars().generation.get() {
                     return;
                 }
-                let Some((hist, feed)) = r else { return };
+                let Some((hist, feed, account_page)) = r else {
+                    return;
+                };
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |t| t.as_millis() as i64);
@@ -1303,7 +1311,7 @@ impl Delegate {
                     .into_iter()
                     .map(|h| (h.channel, h.watched_at))
                     .collect();
-                let top = mica_core::personal::top_channels(&hist, now, 3);
+                let top = mica_core::personal::top_channels_decayed(&hist, now, 3);
                 let of = |name: &str| -> Vec<(String, Option<String>, VideoItem)> {
                     feed.iter()
                         .filter(|(v, _)| {
@@ -1321,6 +1329,23 @@ impl Delegate {
                         .collect()
                 };
                 let mut rows = Vec::new();
+                if let Some(page) = account_page {
+                    let mut items: Vec<VideoItem> = page
+                        .items
+                        .into_iter()
+                        .map(crate::pages::item_from_page)
+                        .collect();
+                    crate::playlists::drop_hidden(&mut items);
+                    items.truncate(home::ROW_N);
+                    if !items.is_empty() {
+                        rows.push((
+                            "personal:account".to_owned(),
+                            "Picked for you".to_owned(),
+                            None,
+                            items,
+                        ));
+                    }
+                }
                 if top.len() >= 2 {
                     let mut all: Vec<(i64, VideoItem)> = Vec::new();
                     for (v, _) in &feed {

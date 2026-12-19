@@ -823,19 +823,19 @@ define_class!(
             })
         }
 
-        /// Subscriptions → Import: pick a file, show the counts, then write.
+        /// Import subscriptions, watch history or search history from a Takeout/OPML file.
         #[unsafe(method(importSubscriptions:))]
         fn import_subscriptions(&self, _s: Option<&AnyObject>) {
             guard(|| {
                 let Some(path) = crate::pages::choose_import_file(self.mtm()) else { return };
                 crate::runtime().spawn(async move {
-                    let plan = tokio::task::spawn_blocking(move || {
-                        mica_store::import::import_subscriptions(&path)
+                    let detected = tokio::task::spawn_blocking(move || {
+                        mica_store::import::import_any_file(&path)
                     })
                     .await;
                     crate::on_main(move |d| {
                         let mtm = d.mtm();
-                        let plan = match plan {
+                        let detected = match detected {
                             Ok(Ok(p)) => p,
                             Ok(Err(mica_store::StoreError::Import(msg))) => {
                                 crate::pages::tell(mtm, "Couldn't import that file", &msg);
@@ -846,25 +846,145 @@ define_class!(
                                 return;
                             }
                         };
-                        if !crate::pages::confirm_import(mtm, &plan) {
+                        if !crate::pages::confirm_detected_import(mtm, &detected) {
                             return;
                         }
-                        state::with_store(
-                            move |s| s.subscribe_all(&plan.channels, plan.source),
-                            |d, r| {
-                                match r {
-                                    Some(n) => d.toast(&format!(
-                                        "Added {n} channel{}",
-                                        if n == 1 { "" } else { "s" }
-                                    )),
-                                    None => d.toast("Couldn't save the subscriptions. Try again."),
-                                }
-                                let route = d.ivars().route.borrow().clone();
-                                d.show(route);
-                            },
-                        );
+                        use mica_store::import::DetectedImport;
+                        match detected {
+                            DetectedImport::Subscriptions(plan) => {
+                                state::with_store(
+                                    move |s| s.subscribe_all(&plan.channels, plan.source),
+                                    |d, r| {
+                                        match r {
+                                            Some(n) => d.toast(&format!(
+                                                "Added {n} channel{}",
+                                                if n == 1 { "" } else { "s" }
+                                            )),
+                                            None => d.toast("Couldn't save the subscriptions. Try again."),
+                                        }
+                                        let route = d.ivars().route.borrow().clone();
+                                        d.show(route);
+                                    },
+                                );
+                            }
+                            DetectedImport::History(plan) => {
+                                state::with_store(
+                                    move |s| s.import_history_all(&plan.entries),
+                                    |d, r| {
+                                        match r {
+                                            Some(n) => d.toast(&format!(
+                                                "Imported {n} watched video{}",
+                                                if n == 1 { "" } else { "s" }
+                                            )),
+                                            None => d.toast("Couldn't save the watch history. Try again."),
+                                        }
+                                        let route = d.ivars().route.borrow().clone();
+                                        d.show(route);
+                                    },
+                                );
+                            }
+                            DetectedImport::Searches(plan) => {
+                                state::with_store(
+                                    move |s| s.import_searches_all(&plan.queries),
+                                    |d, r| {
+                                        match r {
+                                            Some(n) => d.toast(&format!(
+                                                "Imported {n} search{}",
+                                                if n == 1 { "" } else { "es" }
+                                            )),
+                                            None => d.toast("Couldn't save the search history. Try again."),
+                                        }
+                                        let route = d.ivars().route.borrow().clone();
+                                        d.show(route);
+                                    },
+                                );
+                            }
+                        }
                     });
                 });
+            })
+        }
+
+        /// One-time Google account sign-in to import subscriptions, history, Watch later and Home feed.
+        #[unsafe(method(importGoogleAccount:))]
+        fn import_google_account(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                let mtm = self.mtm();
+                crate::google_import::show(
+                    mtm,
+                    std::rc::Rc::new(move |json: String| {
+                        crate::runtime().spawn(async move {
+                            let plan = tokio::task::spawn_blocking(move || {
+                                mica_store::import::parse_account_import_json(&json)
+                            })
+                            .await;
+                            crate::on_main(move |d| {
+                                let plan = match plan {
+                                    Ok(Ok(p)) => p,
+                                    Ok(Err(e)) => {
+                                        d.toast(&format!("Import failed: {e}"));
+                                        return;
+                                    }
+                                    Err(_) => {
+                                        d.toast("Couldn't read the imported account data.");
+                                        return;
+                                    }
+                                };
+                                let page_items: Vec<mica_store::PageItem> = plan
+                                    .home_videos
+                                    .iter()
+                                    .map(|v| crate::pages::page_from_item(&crate::pages::item_from_row(v)))
+                                    .collect();
+                                state::with_store(
+                                    move |s| {
+                                        let subs = s.subscribe_all(&plan.channels, "google")?;
+                                        let hist = s.import_history_all(&plan.history)?;
+                                        let wl = s.import_watch_later_all(&plan.watch_later)?;
+                                        let home_n = page_items.len();
+                                        if !page_items.is_empty() {
+                                            let _ = s.page_put("account:for_you", &page_items);
+                                        }
+                                        Ok((subs, hist, wl, home_n))
+                                    },
+                                    move |d, r| {
+                                        match r {
+                                            Some((subs, hist, wl, home_n)) => {
+                                                let mut parts = Vec::new();
+                                                if subs > 0 {
+                                                    parts.push(format!("{subs} channels"));
+                                                }
+                                                if hist > 0 {
+                                                    parts.push(format!("{hist} history"));
+                                                }
+                                                if wl > 0 {
+                                                    parts.push(format!("{wl} Watch later"));
+                                                }
+                                                if home_n > 0 {
+                                                    parts.push(format!("{home_n} Home picks"));
+                                                }
+                                                let msg = if parts.is_empty() {
+                                                    "Everything from this account is already in Mica.".to_owned()
+                                                } else {
+                                                    format!("Imported {}", parts.join(", "))
+                                                };
+                                                d.toast(&msg);
+                                                crate::feedsync::refresh(|d, _| {
+                                                    let route = d.ivars().route.borrow().clone();
+                                                    if matches!(route, Route::Home | Route::Page(_)) {
+                                                        d.show(route);
+                                                    }
+                                                });
+                                                let route = d.ivars().route.borrow().clone();
+                                                d.show(route);
+                                            }
+                                            None => d.toast("Couldn't save the imported account data."),
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    }),
+                );
             })
         }
 

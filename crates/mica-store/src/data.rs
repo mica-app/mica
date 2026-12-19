@@ -294,6 +294,156 @@ impl Store {
         })
     }
 
+    /// Bulk-import history entries in one transaction. Existing richer video rows are not
+    /// clobbered, duplicate `(video_id, watched_at)` rows are skipped, and `history_fts` is
+    /// updated automatically by the `history_ai` trigger. Returns how many rows were inserted.
+    pub fn import_history_all(&self, entries: &[crate::import::ImportedHistory]) -> Result<usize> {
+        let entries = entries.to_vec();
+        self.write(move |c| {
+            let t = c.transaction()?;
+            let now = now_ms();
+            let mut inserted = 0usize;
+            for e in &entries {
+                let ch_title = if e.channel_title.is_empty() {
+                    None
+                } else {
+                    Some(e.channel_title.as_str())
+                };
+                t.execute(
+                    "INSERT INTO video (id, channel_id, title, channel_title, is_short, is_live, fetched_at)
+                     VALUES (?1, ?2, ?3, ?4, 0, 0, ?5)
+                     ON CONFLICT(id) DO UPDATE SET
+                         channel_id = coalesce(video.channel_id, excluded.channel_id),
+                         title = CASE WHEN video.title = '' OR video.title = video.id
+                                      THEN excluded.title ELSE video.title END,
+                         channel_title = coalesce(video.channel_title, excluded.channel_title)",
+                    params![e.video_id, e.channel_id, e.title, ch_title, now],
+                )?;
+                let exists: bool = t
+                    .query_row(
+                        "SELECT 1 FROM history WHERE video_id = ?1 AND watched_at = ?2 AND deleted = 0 LIMIT 1",
+                        params![e.video_id, e.watched_at_ms],
+                        |_| Ok(true),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                if exists {
+                    continue;
+                }
+                t.execute(
+                    "INSERT INTO history (video_id, title, channel, watched_at, seconds_watched, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+                    params![e.video_id, e.title, e.channel_title, e.watched_at_ms, now],
+                )?;
+                inserted += 1;
+            }
+            t.commit()?;
+            Ok(inserted)
+        })
+    }
+
+    /// Bulk-import search queries in one transaction while respecting `SEARCH_HISTORY_MAX`.
+    /// Returns how many new distinct queries were added.
+    pub fn import_searches_all(&self, queries: &[String]) -> Result<usize> {
+        let queries = queries.to_vec();
+        self.write(move |c| {
+            let t = c.transaction()?;
+            let now = now_ms();
+            let mut inserted = 0usize;
+            for raw in &queries {
+                let q = raw.trim();
+                if q.is_empty() {
+                    continue;
+                }
+                let exists: bool = t
+                    .query_row(
+                        "SELECT 1 FROM search_history WHERE query = ?1 LIMIT 1",
+                        [q],
+                        |_| Ok(true),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                t.execute(
+                    "INSERT INTO search_history (query, last_used_at)
+                         VALUES (?1, max(?2, (SELECT coalesce(max(last_used_at), 0) + 1 FROM search_history)))
+                     ON CONFLICT(query) DO UPDATE SET last_used_at = excluded.last_used_at, count = count + 1",
+                    params![q, now],
+                )?;
+                if !exists {
+                    inserted += 1;
+                }
+            }
+            t.execute(
+                "DELETE FROM search_history WHERE query NOT IN
+                    (SELECT query FROM search_history ORDER BY last_used_at DESC LIMIT ?1)",
+                [SEARCH_HISTORY_MAX],
+            )?;
+            t.commit()?;
+            Ok(inserted)
+        })
+    }
+
+    /// Bulk-import videos into the `WATCH_LATER` playlist in one transaction. Existing
+    /// non-deleted items keep their place; deleted tombstones are restored at the end.
+    /// Returns how many items were newly added or restored.
+    pub fn import_watch_later_all(&self, videos: &[VideoRow]) -> Result<usize> {
+        let videos = videos.to_vec();
+        self.write(move |c| {
+            let t = c.transaction()?;
+            let now = now_ms();
+            t.execute(
+                "INSERT OR IGNORE INTO playlist (id, kind, title, created_at, updated_at)
+                 VALUES (?1, 'watch_later', 'Watch later', 0, 0)",
+                [WATCH_LATER],
+            )?;
+            let mut next: f64 = t.query_row(
+                "SELECT coalesce(max(position), 0) FROM playlist_item WHERE playlist_id = ?1",
+                [WATCH_LATER],
+                |r| r.get(0),
+            )?;
+            let mut inserted = 0usize;
+            for v in &videos {
+                upsert_video(&t, v, now)?;
+                let deleted: Option<bool> = t
+                    .query_row(
+                        "SELECT deleted FROM playlist_item WHERE playlist_id = ?1 AND video_id = ?2",
+                        params![WATCH_LATER, v.id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                match deleted {
+                    Some(false) => continue,
+                    Some(true) => {
+                        next += 1.0;
+                        t.execute(
+                            "UPDATE playlist_item SET deleted = 0, position = ?3, updated_at = ?4
+                             WHERE playlist_id = ?1 AND video_id = ?2",
+                            params![WATCH_LATER, v.id, next, now],
+                        )?;
+                        inserted += 1;
+                    }
+                    None => {
+                        next += 1.0;
+                        t.execute(
+                            "INSERT INTO playlist_item (playlist_id, video_id, position, added_at, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, ?4)",
+                            params![WATCH_LATER, v.id, next, now],
+                        )?;
+                        inserted += 1;
+                    }
+                }
+            }
+            if inserted > 0 {
+                t.execute(
+                    "UPDATE playlist SET updated_at = ?2 WHERE id = ?1",
+                    params![WATCH_LATER, now],
+                )?;
+            }
+            t.commit()?;
+            Ok(inserted)
+        })
+    }
+
     /// Save where playback is. Within 10 s of the end it counts as finished. Also sets
     /// `seconds_watched` on the video's newest history entry.
     pub fn save_progress(&self, id: &str, position_s: f64, duration_s: f64) -> Result<()> {
@@ -1201,5 +1351,125 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn import_history_all_dedupes_preserves_video_and_indexes_fts() {
+        let (_t, s) = store("import-hist");
+        // Pre-seed a richer video row to confirm import_history_all doesn't clobber it.
+        let mut rich = vid("dQw4w9WgXcQ", "UCuAXFkgsw1L7xaCfnd5JJOw", 100);
+        rich.title = "Richer Existing Title".into();
+        rich.duration_s = Some(212);
+        rich.thumb_url = Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".into());
+        s.write(move |c| {
+            upsert_video(c, &rich, 100)?;
+            Ok(())
+        })
+        .unwrap();
+
+        let entries = vec![
+            crate::import::ImportedHistory {
+                video_id: "dQw4w9WgXcQ".into(),
+                title: "Basic Imported Title".into(),
+                channel_id: Some("UCuAXFkgsw1L7xaCfnd5JJOw".into()),
+                channel_title: "Rick".into(),
+                watched_at_ms: 1_700_000_000_000,
+            },
+            crate::import::ImportedHistory {
+                video_id: "abcdefghijk".into(),
+                title: "SQLite Internals Deep Dive".into(),
+                channel_id: Some("UCsBjURrPoezykLs9EqgamOA".into()),
+                channel_title: "Fireship".into(),
+                watched_at_ms: 1_700_000_001_000,
+            },
+        ];
+
+        assert_eq!(s.import_history_all(&entries).unwrap(), 2);
+        // Re-importing the exact same entries inserts nothing.
+        assert_eq!(s.import_history_all(&entries).unwrap(), 0);
+
+        // Richer existing video row was preserved.
+        let (title, dur, thumb): (String, Option<i64>, Option<String>) = s
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT title, duration_s, thumb_url FROM video WHERE id = 'dQw4w9WgXcQ'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(title, "Richer Existing Title");
+        assert_eq!(dur, Some(212));
+        assert_eq!(
+            thumb.as_deref(),
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        );
+
+        // FTS index works via the history_ai trigger.
+        let fts_hits: Vec<String> = s
+            .search_history_entries("internals", 10)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.video_id)
+            .collect();
+        assert_eq!(fts_hits, ["abcdefghijk"]);
+    }
+
+    #[test]
+    fn import_searches_all_respects_cap_and_dedupes() {
+        let (_t, s) = store("import-searches");
+        let queries: Vec<String> = (0..(SEARCH_HISTORY_MAX + 15))
+            .map(|i| format!("query-{i:03}"))
+            .collect();
+        assert_eq!(
+            s.import_searches_all(&queries).unwrap(),
+            (SEARCH_HISTORY_MAX + 15) as usize
+        );
+        let count: i64 = s
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM search_history", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(count, SEARCH_HISTORY_MAX);
+        // Re-importing an existing query returns 0 new.
+        assert_eq!(
+            s.import_searches_all(&["query-214".to_owned(), "  ".to_owned()])
+                .unwrap(),
+            0
+        );
+        // Most recent queries are retained.
+        assert_eq!(s.recent_searches("query-214", 1).unwrap(), ["query-214"]);
+        assert!(s.recent_searches("query-000", 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn import_watch_later_all_adds_skips_existing_and_restores_deleted() {
+        let (_t, s) = store("import-wl");
+        let v1 = vid("aaaaaaaaaaa", "UCa", 1);
+        let v2 = vid("bbbbbbbbbbb", "UCb", 2);
+        let v3 = vid("ccccccccccc", "UCc", 3);
+
+        assert_eq!(
+            s.import_watch_later_all(&[v1.clone(), v2.clone()]).unwrap(),
+            2
+        );
+        assert_eq!(
+            s.import_watch_later_all(&[v1.clone(), v2.clone()]).unwrap(),
+            0
+        );
+
+        s.remove_from_playlist(WATCH_LATER, &v1.id).unwrap();
+        assert_eq!(s.playlist_items(WATCH_LATER).unwrap().len(), 1);
+
+        // Restores deleted v1 and appends v3.
+        assert_eq!(
+            s.import_watch_later_all(&[v1.clone(), v3.clone()]).unwrap(),
+            2
+        );
+        let ids: Vec<String> = s
+            .playlist_items(WATCH_LATER)
+            .unwrap()
+            .into_iter()
+            .map(|(v, _)| v.id)
+            .collect();
+        assert_eq!(ids, ["bbbbbbbbbbb", "aaaaaaaaaaa", "ccccccccccc"]);
     }
 }
