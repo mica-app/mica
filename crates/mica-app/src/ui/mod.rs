@@ -1085,14 +1085,8 @@ define_class!(
                                                 if !reload {
                                                     return;
                                                 }
-                                                crate::feedsync::refresh(|d, _| {
-                                                    let route = d.ivars().route.borrow().clone();
-                                                    if matches!(route, Route::Home | Route::Page(_)) {
-                                                        d.show(route);
-                                                    }
-                                                });
-                                                let route = d.ivars().route.borrow().clone();
-                                                d.show(route);
+                                                crate::feedsync::refresh(|d, _| d.refresh_in_place());
+                                                d.refresh_in_place();
                                             }
                                             None => d.toast("Couldn't save the imported account data."),
                                         }
@@ -2294,6 +2288,20 @@ impl Delegate {
     // ---- Router ----
 
     /// Build the page that is open again, after its data changed elsewhere.
+    /// New data arrived in the background: Home updates its rows where they are (a full
+    /// reload threw the person back to the top while they scrolled); other pages reload.
+    pub(crate) fn refresh_in_place(&self) {
+        let route = self.ivars().route.borrow().clone();
+        match route {
+            Route::Home => {
+                self.home_load_store_lists();
+                self.home_load_personal();
+            }
+            Route::Page(_) => self.show(route),
+            _ => {}
+        }
+    }
+
     pub(crate) fn reload_page(&self) {
         let route = self.ivars().route.borrow().clone();
         self.show(route);

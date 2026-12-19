@@ -1584,7 +1584,7 @@ impl Delegate {
     /// is fetched in the background, one at a time, and its row appears when it arrives. A
     /// row that cannot be fetched is simply not there (never a skeleton). The Shorts shelf
     /// leans on the same history. Nothing here runs while private or with history paused.
-    fn home_load_personal(&self) {
+    pub(crate) fn home_load_personal(&self) {
         if !state::get::<mica_core::settings::HomeFollows>() || !state::may_remember() {
             if let Some(ui) = self.ivars().home.borrow_mut().as_mut() {
                 ui.input.personal.clear();
@@ -1810,6 +1810,10 @@ impl Delegate {
     ) {
         let id = format!("personal:{key}");
         ui.input.personal.retain(|r| r.0 != id);
+        // Rows the person said they are not interested in stay away.
+        if mica_core::categories::has(&home::Lists::load().never, title) {
+            return;
+        }
         // A row of one or two cards looks broken: four at least.
         if items.len() < 4 {
             return;

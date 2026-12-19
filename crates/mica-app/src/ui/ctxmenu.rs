@@ -266,6 +266,8 @@ enum Hit {
     Playlist(String),
     /// A category of Home: its row heading, or its row in Settings > Home.
     Category(String),
+    /// A row made from the person's history, by its title.
+    Personal(String),
 }
 
 /// Where a video was found, which decides the removal line.
@@ -303,6 +305,12 @@ impl Delegate {
                 if let Some(name) = id.strip_prefix("topic:") {
                     let name = name.strip_suffix("#2").unwrap_or(name);
                     return Some(Hit::Category(name.to_owned()));
+                }
+                // A row made from this person's history: its heading carries the title.
+                if id.starts_with("personal:")
+                    && let Some(t) = v.accessibilityLabel()
+                {
+                    return Some(Hit::Personal(t.to_string()));
                 }
                 let id = id.rsplit('\t').next().unwrap_or("").to_owned();
                 let found = SEEN
@@ -554,6 +562,14 @@ impl Delegate {
                 self.video_entries(&v, &ctx)
             }
             Hit::Category(name) => self.category_menu(&name),
+            Hit::Personal(title) => vec![Entry::item(
+                "Not interested in this row".into(),
+                false,
+                move || {
+                    let t = title.clone();
+                    crate::with_app(move |d| d.category_mark(&t, crate::home::Mark::Never))
+                },
+            )],
             Hit::Playlist(id) if id != WATCH_LATER => self.playlist_menu(&id),
             Hit::Playlist(id) => vec![Entry::item("Open".into(), false, move || {
                 let id = id.clone();

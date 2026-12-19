@@ -289,7 +289,7 @@ fn import_from_intro(path: String) {
             Ok(Ok((summary, sync_feeds))) => {
                 intro::picked(Ok(summary.clone()));
                 if *sync_feeds {
-                    crate::feedsync::refresh(|d, _| d.reload_page());
+                    crate::feedsync::refresh(|d, _| d.refresh_in_place());
                 }
                 d.reload_page();
             }
@@ -363,13 +363,13 @@ fn google_import_from_intro(mtm: MainThreadMarker) {
                     Ok(Ok(_)) if quiet => {
                         // Only the last part reloads Home; the ones in between are silent.
                         if reload {
-                            crate::feedsync::refresh(|d, _| d.reload_page());
+                            crate::feedsync::refresh(|d, _| d.refresh_in_place());
                         }
                     }
                     Ok(Ok(summary)) => {
                         intro::google_imported(Ok(summary.clone()));
-                        crate::feedsync::refresh(|d, _| d.reload_page());
-                        d.reload_page();
+                        crate::feedsync::refresh(|d, _| d.refresh_in_place());
+                        d.refresh_in_place();
                     }
                     Ok(Err(e)) => {
                         let msg = e.to_string();
