@@ -985,7 +985,8 @@ impl Innertube {
         cap: usize,
     ) -> Result<Vec<u8>, YtError> {
         let u = Url::parse(url).map_err(|_| YtError::UntrustedUrl)?;
-        if !self.url_allowed(&u) {
+        // Media comes only from googlevideo, checked before any request is sent.
+        if !(self.loopback && is_loopback(&u)) && !media_url_allowed(u.as_str()) {
             return Err(YtError::UntrustedUrl);
         }
         let mut req = self.media_http.get(u);
