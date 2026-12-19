@@ -212,6 +212,10 @@ fn quiet_panics() {
 /// ~/Library/Logs/Mica/crashes.log, so a crash on someone's Mac can be found afterwards.
 fn note_crash(at: &str) {
     use std::io::Write;
+    // The self-test that panics on purpose must not write into the real log.
+    if cfg!(test) || std::env::var_os("MICA_GUARD_CHILD").is_some() {
+        return;
+    }
     let Some(home) = std::env::var_os("HOME") else {
         return;
     };
