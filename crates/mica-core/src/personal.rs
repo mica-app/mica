@@ -303,6 +303,8 @@ pub fn music_heavy(h: &[Watch]) -> bool {
 pub fn favourite_channels(h: &[Watch], now_ms: i64, shorts_only: bool) -> Vec<(String, String)> {
     let music = music_heavy(h);
     let mut by: HashMap<String, (String, usize, f64)> = HashMap::new();
+    // Replays of one video say little: a channel counts different videos.
+    let mut seen: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
     for w in h {
         let (Some(id), name) = (&w.channel_id, w.channel.trim()) else {
             continue;
@@ -311,7 +313,9 @@ pub fn favourite_channels(h: &[Watch], now_ms: i64, shorts_only: bool) -> Vec<(S
             continue;
         }
         let e = by.entry(id.clone()).or_insert((name.to_owned(), 0, 0.0));
-        e.1 += 1;
+        if seen.insert((id.as_str(), w.id.as_str())) || w.id.is_empty() {
+            e.1 += 1;
+        }
         e.2 += profile_weight(w.at, now_ms);
     }
     let mut v: Vec<(String, (String, usize, f64))> =
@@ -575,7 +579,13 @@ mod tests {
 
     fn watch(title: &str, ch: &str, id: &str, days: i64, short: bool) -> Watch {
         Watch {
-            id: format!("{:0>11}", title.len()),
+            id: {
+                static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                format!(
+                    "{:0>11}",
+                    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                )
+            },
             title: title.into(),
             channel: ch.into(),
             channel_id: Some(id.into()),

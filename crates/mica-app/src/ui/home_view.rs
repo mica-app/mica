@@ -1810,7 +1810,8 @@ impl Delegate {
     ) {
         let id = format!("personal:{key}");
         ui.input.personal.retain(|r| r.0 != id);
-        if items.is_empty() {
+        // A row of one or two cards looks broken: four at least.
+        if items.len() < 4 {
             return;
         }
         ui.input
