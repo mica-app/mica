@@ -2402,6 +2402,11 @@ fn retry() {
     fetch(id.clone(), playable_local(&id));
 }
 
+/// Whether the video on the Watch page is a live stream that is still live.
+pub(crate) fn is_live() -> bool {
+    with(|s| s.live).unwrap_or(false)
+}
+
 /// The downloaded file to play instead of the stream: one with a picture, or a sound-only
 /// file when the player is in audio-only mode or the Mac is offline. Otherwise the stream
 /// plays, so a sound-only or small download never takes over the Watch page.

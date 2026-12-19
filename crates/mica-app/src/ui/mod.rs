@@ -773,6 +773,10 @@ define_class!(
         #[unsafe(method(downloadVideo:))]
         fn download_video(&self, _s: Option<&AnyObject>) {
             guard(|| {
+                if crate::playback::is_live() {
+                    self.toast("Live streams can't be downloaded while they're live.");
+                    return;
+                }
                 let Some(row) = self.watch_video_row() else {
                     self.toast("Couldn't download that. Try again.");
                     return;
