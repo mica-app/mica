@@ -1086,6 +1086,11 @@ impl Innertube {
         self.learn_visitor(None, Some(v));
     }
 
+    /// Forget the cached visitor id so the next request starts a fresh YouTube session.
+    pub fn clear_visitor(&self) {
+        *self.visitor_lock() = None;
+    }
+
     /// Forget the cached visitor id only if it is still the one that failed: another
     /// request may already have replaced it.
     fn reset_visitor_if(&self, failed: &str) {
@@ -1306,6 +1311,15 @@ mod tests {
         yt.reset_visitor_if("old");
         assert_eq!(yt.visitor_data().as_deref(), Some("fresh"));
         yt.reset_visitor_if("fresh");
+        assert_eq!(yt.visitor_data(), None);
+    }
+
+    #[test]
+    fn clear_visitor_drops_the_cached_id() {
+        let yt = Innertube::new().unwrap();
+        yt.learn_visitor(None, Some("Cgt%3D"));
+        assert!(yt.visitor_data().is_some());
+        yt.clear_visitor();
         assert_eq!(yt.visitor_data(), None);
     }
 

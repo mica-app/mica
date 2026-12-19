@@ -96,6 +96,13 @@ pub const COMMANDS: &[Command] = &[
         always
     ),
     c!(
+        "app.incognito",
+        "Incognito mode",
+        ["File", "Incognito mode"],
+        ["cmd+shift+n"],
+        always
+    ),
+    c!(
         "file.new_playlist",
         "New playlist",
         ["File", "New playlist"],

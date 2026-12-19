@@ -1003,9 +1003,9 @@ pub const SPECS: &[SettingSpec] = &[
     row!(
         "private_session",
         Privacy,
-        "Private session",
-        "Nothing is remembered until you turn it off or quit Mica.",
-        &["incognito"],
+        "Incognito mode",
+        "Nothing you watch or search is saved until you turn it off or quit Mica.",
+        &["incognito", "private"],
         Toggle,
         Some("private_session"),
         Now,

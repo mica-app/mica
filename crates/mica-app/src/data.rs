@@ -53,6 +53,13 @@ fn client() -> Result<&'static mica_yt::Extractor, YtError> {
     crate::yt().ok_or(YtError::InvalidInput("network client did not start"))
 }
 
+/// Drop the in-memory YouTube visitor id when entering or leaving Incognito mode.
+pub fn clear_visitor() {
+    if let Some(ext) = crate::yt() {
+        ext.yt.clear_visitor();
+    }
+}
+
 pub async fn topic(channel_id: &str) -> Result<Feed, YtError> {
     client()?
         .yt

@@ -265,6 +265,7 @@ pub(crate) struct Views {
     browser: Retained<NSButton>,
     another: Retained<NSButton>,
     show_log: Retained<NSButton>,
+    incognito: Retained<NSButton>,
 }
 
 define_class!(
@@ -807,6 +808,25 @@ define_class!(
                     .is_some_and(|u| NSWorkspace::sharedWorkspace().openURL(&u));
                 if !opened {
                     self.toast("Couldn't open the browser.");
+                }
+            })
+        }
+
+        #[unsafe(method(toggleIncognito:))]
+        fn toggle_incognito(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                use mica_core::settings::PrivateSession;
+                let on = !state::get::<PrivateSession>();
+                state::settings().set::<PrivateSession>(on);
+                crate::data::clear_visitor();
+                self.sync_incognito();
+                self.toast(if on {
+                    "Incognito on — nothing is saved"
+                } else {
+                    "Incognito off"
+                });
+                if matches!(*self.ivars().route.borrow(), Route::Home) {
+                    self.show(Route::Home);
                 }
             })
         }
@@ -1394,6 +1414,13 @@ impl Delegate {
                 }
             }
             "history_retention" => self.prune_history(),
+            "private_session" => {
+                crate::data::clear_visitor();
+                self.sync_incognito();
+                if matches!(*self.ivars().route.borrow(), Route::Home) {
+                    self.show(Route::Home);
+                }
+            }
             "app_icon" => crate::appicon::apply(self.mtm()),
             "memory_meter" => self.update_memory_meter(),
             "show_avatar" | "show_views" | "show_age" | "show_duration" | "thumb_radius"
@@ -1985,6 +2012,12 @@ impl Delegate {
         another.setHidden(true);
         let show_log = pill_button(mtm, "Show log", t, sel!(showLog:), false);
         show_log.setHidden(true);
+        let incognito = text_button(mtm, "Incognito · Turn off", t, sel!(toggleIncognito:));
+        incognito.setToolTip(Some(ns_string!(
+            "Nothing you watch or search is saved. Click or press ⌘⇧N to turn off."
+        )));
+        Self::style_incognito_pill(&incognito);
+        incognito.setHidden(!state::get::<mica_core::settings::PrivateSession>());
 
         for v in [
             &head as &NSView,
@@ -2001,6 +2034,7 @@ impl Delegate {
             &bar.back,
             &bar.refresh,
             &bar.close,
+            &incognito,
         ] {
             root.addSubview(v);
         }
@@ -2019,6 +2053,7 @@ impl Delegate {
             browser,
             another,
             show_log,
+            incognito,
         }
     }
 
@@ -2072,6 +2107,8 @@ impl Delegate {
             self.layout_history();
         }
         self.spaces_place_plus();
+        let iw = v.incognito.attributedTitle().size().width.ceil() + 32.0;
+        v.incognito.setFrame(rect(w - iw - 20.0, 14.0, iw, 36.0));
         v.status
             .setFrame(rect(sw + PAD, top + above + ch / 3.0, cw - 2.0 * PAD, 20.0));
         // The error row: [Try another way] [Try again] [Open in browser] [Show log], the
@@ -2093,8 +2130,35 @@ impl Delegate {
         }
     }
 
+    fn style_incognito_pill(b: &NSButton) {
+        b.setAttributedTitle(&attributed("Incognito · Turn off", 13.0, true, pal().ink));
+        b.setWantsLayer(true);
+        if let Some(l) = b.layer() {
+            l.setBackgroundColor(Some(&color_a(pal().soft, 0.92).CGColor()));
+            l.setCornerRadius(18.0);
+            l.setBorderWidth(1.0);
+            l.setBorderColor(Some(&color_a(pal().ink, 0.15).CGColor()));
+            l.setMasksToBounds(false);
+            l.setShadowColor(Some(&color(pal().bg).CGColor()));
+            l.setShadowOpacity(0.5);
+            l.setShadowRadius(20.0);
+            l.setShadowOffset(NSSize::new(0.0, -10.0));
+        }
+    }
+
+    fn sync_incognito(&self) {
+        if let Some(v) = self.ivars().v.borrow().as_ref() {
+            v.incognito
+                .setHidden(!state::get::<mica_core::settings::PrivateSession>());
+            self.relayout();
+        }
+    }
+
     fn style_nav(&self) {
         self.style_bar();
+        if let Some(v) = self.ivars().v.borrow().as_ref() {
+            Self::style_incognito_pill(&v.incognito);
+        }
     }
 
     // ---- Router ----

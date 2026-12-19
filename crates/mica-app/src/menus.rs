@@ -18,6 +18,7 @@ const IMPLEMENTED: &[&str] = &[
     "app.settings",
     "app.lock_in",
     "app.profiles",
+    "app.incognito",
     "space.new",
     "space.close",
     "space.reopen",
@@ -116,6 +117,7 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         other => {
             let action: Option<Sel> = match other {
                 "edit.search" => Some(sel!(focusSearch:)),
+                "app.incognito" => Some(sel!(toggleIncognito:)),
                 "file.import_google" => Some(sel!(importGoogleAccount:)),
                 "file.import_history" => Some(sel!(importSubscriptions:)),
                 "view.sidebar" => Some(sel!(toggleSidebar:)),
