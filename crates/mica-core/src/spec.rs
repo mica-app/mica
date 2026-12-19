@@ -724,7 +724,7 @@ pub const SPECS: &[SettingSpec] = &[
         "sharpen_lowres",
         Playback,
         "Sharpen lower-resolution videos",
-        "Upscale 480p and 720p. Uses more memory and battery.",
+        "Upscale videos that are smaller than the window. Uses more memory and battery: about 10 MB more.",
         &[
             "upscale",
             "upscaling",
@@ -741,7 +741,7 @@ pub const SPECS: &[SettingSpec] = &[
         "smooth_motion",
         Playback,
         "Smooth motion",
-        "Fill in frames for smoother video. Uses more memory and battery.",
+        "Fill in frames so 24 to 30 fps video moves smoothly. Films can look like a soap opera. Uses more memory and battery: about 20 MB more, 50 MB at 1080p.",
         &["interpolation", "frame rate", "fps", "smooth", "60fps"],
         Toggle,
         Some("smooth_motion"),

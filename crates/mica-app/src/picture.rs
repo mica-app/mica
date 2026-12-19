@@ -486,12 +486,33 @@ struct Job {
     smooth: bool,
     /// Pixels of the layer the picture will fill.
     target: (usize, usize),
+    item_id: usize,
+}
+
+/// The item a processor could not be made for: the features leave it alone (picture stays
+/// the player's own) until the next item, e.g. after a quality change.
+static BROKEN: AtomicUsize = AtomicUsize::new(0);
+
+fn broke(item_id: usize) -> bool {
+    BROKEN.store(item_id, Ordering::SeqCst);
+    false
+}
+
+/// The size MetalFX renders at: the layer's, in steps of 128 pixels so a window being
+/// resized does not rebuild the scaler on every tick.
+fn fx_size(target: (usize, usize)) -> (usize, usize) {
+    let q = |v: usize| v.div_ceil(128).clamp(1, 32) * 128;
+    (q(target.0), q(target.1))
 }
 
 /// Sessions and buffers, rebuilt when the video's size or the wishes change.
 #[derive(Default)]
 struct Engine {
     key: Option<(usize, usize, usize, bool, usize, usize)>,
+    /// Sessions and buffers for `key` were all made.
+    ok: bool,
+    /// Jobs in a row that gave no picture.
+    fails: u32,
     sr: Option<Proc>,
     fx: Option<Fx>,
     fi: Option<Proc>,
@@ -508,6 +529,8 @@ struct Engine {
 
 static ENGINE: Mutex<Engine> = Mutex::new(Engine {
     key: None,
+    ok: false,
+    fails: 0,
     sr: None,
     fx: None,
     fi: None,
@@ -550,12 +573,13 @@ impl Engine {
             factor.map_or(0, |f| (f * 100.0) as usize),
             j.smooth,
             j.n,
-            if fx { j.target.0 } else { 0 },
+            if fx { fx_size(j.target).0 } else { 0 },
         );
         if self.key == Some(key) {
-            return true;
+            return self.ok;
         }
         *self = Engine::default();
+        self.key = Some(key);
         #[cfg(feature = "test-hooks")]
         eprintln!(
             "mica: picture engine source {w}x{h} factor {factor:?} smooth {} target {:?}",
@@ -563,10 +587,10 @@ impl Engine {
         );
         if let Some(f) = factor {
             let Some(sr) = sr_session(w, h, f) else {
-                return false;
+                return broke(j.item_id);
             };
             let Some(dst) = sr.dst_attrs() else {
-                return false;
+                return broke(j.item_id);
             };
             self.sr_out = (0..3).filter_map(|_| make_buffer(&dst)).collect();
             self.sr = Some(sr);
@@ -574,34 +598,50 @@ impl Engine {
         if fx {
             let Some(f) = Fx::new(
                 (w, h),
-                (j.target.0.clamp(w, 4096), j.target.1.clamp(h, 4096)),
+                (fx_size(j.target).0.max(w), fx_size(j.target).1.max(h)),
             ) else {
-                return false;
+                return broke(j.item_id);
             };
             self.fx = Some(f);
         }
         if j.smooth {
             let Some(fi) = fi_session(w, h, j.n) else {
-                return false;
+                return broke(j.item_id);
             };
             let Some(dst) = fi.dst_attrs() else {
-                return false;
+                return broke(j.item_id);
             };
             // Two sets, so a frame on screen is never overwritten by the next pair.
             self.fi_out = (0..2 * j.n).filter_map(|_| make_buffer(&dst)).collect();
             self.fi = Some(fi);
         }
-        self.key = Some(key);
-        self.sr.is_some() == factor.is_some()
+        self.ok = self.sr.is_some() == factor.is_some()
             && self.fx.is_some() == fx
             && self.fi.is_some() == j.smooth
             && self.sr_out.len() == if factor.is_some() { 3 } else { 0 }
-            && self.fi_out.len() == if j.smooth { 2 * j.n } else { 0 }
+            && self.fi_out.len() == if j.smooth { 2 * j.n } else { 0 };
+        if !self.ok {
+            broke(j.item_id);
+        }
+        self.ok
     }
 
     /// The buffer to show for this job, or `None` if something failed (the player's own
     /// picture stays).
     fn show(&mut self, j: &Job) -> Option<Buf> {
+        let shown = self.make(j);
+        if shown.is_some() {
+            self.fails = 0;
+        } else {
+            self.fails += 1;
+            if self.fails >= 30 {
+                broke(j.item_id);
+            }
+        }
+        shown
+    }
+
+    fn make(&mut self, j: &Job) -> Option<Buf> {
         if !self.prepare(j) {
             return None;
         }
@@ -628,11 +668,8 @@ impl Engine {
                     .zip(times)
                     .filter_map(|(b, t)| frame_of(b, t))
                     .collect();
-                let tf = std::time::Instant::now();
                 let src = frame_of(&fi.fit(&j.cur, 0)?, j.cur_pts)?;
                 let prv = frame_of(&fi.fit(prev, 1)?, *prev_pts)?;
-                #[cfg(feature = "test-hooks")]
-                let t_fit = tf.elapsed().as_secs_f64() * 1000.0;
                 let phases = NSArray::from_retained_slice(&phases);
                 let frames = NSArray::from_retained_slice(&frames);
                 let c = class(c"VTLowLatencyFrameInterpolationParameters")?;
@@ -648,7 +685,7 @@ impl Engine {
                 #[cfg(feature = "test-hooks")]
                 {
                     self.fi_ms.0 += 1;
-                    self.fi_ms.1 += t_fit + tr.elapsed().as_secs_f64() * 1000.0;
+                    self.fi_ms.1 += tr.elapsed().as_secs_f64() * 1000.0;
                 }
                 if !ok {
                     self.fi_for = None;
@@ -685,7 +722,7 @@ impl Engine {
         self.work.0 += 1;
         self.work.1 += t0.elapsed().as_secs_f64() * 1000.0;
         #[cfg(feature = "test-hooks")]
-        if self.work.0 % 120 == 0 {
+        if self.work.0.is_multiple_of(120) {
             eprintln!(
                 "mica: picture worker {:.2} ms per shown frame over {} frames; interpolation {:.2} ms per pair ({} pairs)",
                 self.work.1 / f64::from(self.work.0),
@@ -797,6 +834,11 @@ fn forced(what: &str) -> bool {
     if let Ok(v) = std::env::var("MICA_TEST_PICTURE") {
         return v.split(',').any(|w| w == what);
     }
+    // `MICA_TEST_PICTURE_FILE=<file>`: the file's words, read each time, so a still frame
+    // can be shot with and without.
+    if let Some(f) = std::env::var_os("MICA_TEST_PICTURE_FILE") {
+        return std::fs::read_to_string(f).is_ok_and(|v| v.split_whitespace().any(|w| w == what));
+    }
     let _ = what;
     false
 }
@@ -873,6 +915,12 @@ pub fn sync(
             }
         });
     }
+    if BROKEN.load(Ordering::SeqCst) == Retained::as_ptr(item) as usize {
+        if running {
+            stop();
+        }
+        return;
+    }
     if !wish.sharpen && !wish.smooth {
         if running {
             stop();
@@ -948,6 +996,8 @@ fn start(
     let link = unsafe { host.displayLinkWithTarget_selector(&target_obj, sel!(tick:)) };
     // SAFETY: main run loop, common modes so it runs while menus are open.
     unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
+    #[cfg(feature = "test-hooks")]
+    eprintln!("mica: picture started");
     let epoch = ST.with_borrow(|s| s.epoch.clone());
     epoch.fetch_add(1, Ordering::SeqCst);
     ST.with_borrow_mut(|s| {
@@ -975,6 +1025,8 @@ fn start(
 pub fn stop() {
     let a = ST.with_borrow_mut(|s| s.active.take());
     if let Some(a) = a {
+        #[cfg(feature = "test-hooks")]
+        eprintln!("mica: picture stopped");
         a.epoch.fetch_add(1, Ordering::SeqCst);
         // SAFETY: undoes `start`, on the main thread.
         unsafe {
@@ -1075,6 +1127,15 @@ fn step(a: &mut Active) {
         }
         _ => 0,
     };
+    // Test copies: `MICA_TEST_PICTURE_PHASE=2` shows only that interpolated frame.
+    #[cfg(feature = "test-hooks")]
+    let phase = match std::env::var("MICA_TEST_PICTURE_PHASE")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        Some(p) if a.prev.is_some() && a.wish.smooth => p.min(n),
+        _ => phase,
+    };
     let slot = (cur.pts.to_bits(), phase);
     if a.last_slot == Some(slot) {
         return;
@@ -1089,6 +1150,7 @@ fn step(a: &mut Active) {
         sharpen: a.wish.sharpen,
         smooth: a.wish.smooth,
         target: a.target,
+        item_id: Retained::as_ptr(&a.item) as usize,
     };
     a.pending.fetch_add(1, Ordering::SeqCst);
     let (pending, epoch) = (a.pending.clone(), a.epoch.clone());
