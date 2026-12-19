@@ -90,6 +90,92 @@ pub fn check_storage_limit(used: u64, next: u64, limit: Option<u64>) -> Result<(
     Ok(())
 }
 
+/// Target vertical resolution cap (in pixels) for [`crate::settings::Quality`].
+pub fn max_height_for_quality(q: crate::settings::Quality) -> u32 {
+    match q {
+        crate::settings::Quality::Auto | crate::settings::Quality::P1080 => 1080,
+        crate::settings::Quality::P720 => 720,
+        crate::settings::Quality::P480 => 480,
+    }
+}
+
+/// Convert YouTube's upload date text (e.g. `"Oct 25, 2009"`, `"Premiered Mar 3, 2024"`,
+/// or `"2024-12-01"`) to ISO 8601 UTC (`"YYYY-MM-DDT00:00:00Z"`).
+pub fn iso8601_date(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some((y, rest)) = trimmed.split_once('-')
+        && let Some((m, d_rest)) = rest.split_once('-')
+    {
+        let d = d_rest.split(['T', ' ']).next()?;
+        if let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u16>(), m.parse::<u8>(), d.parse::<u8>())
+            && (1900..=2100).contains(&y)
+            && (1..=12).contains(&m)
+            && (1..=31).contains(&d)
+        {
+            return Some(format!("{y:04}-{m:02}-{d:02}T00:00:00Z"));
+        }
+    }
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let tokens: Vec<&str> = trimmed
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .collect();
+    for w in tokens.windows(3) {
+        if let Some(m) = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(w[0]))
+            && let (Ok(d), Ok(y)) = (w[1].parse::<u8>(), w[2].parse::<u16>())
+            && (1..=31).contains(&d)
+            && (1900..=2100).contains(&y)
+        {
+            return Some(format!("{y:04}-{:02}-{d:02}T00:00:00Z", m + 1));
+        }
+    }
+    None
+}
+
+/// Map a BCP-47 / ISO 639-1 YouTube language code (e.g. `"en"`, `"en-US"`) to an ISO 639-2
+/// three-letter code for QuickTime `tx3g` subtitle tracks.
+pub fn iso639_2_lang(code: &str) -> &'static str {
+    let base = code
+        .trim()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "ar" => "ara",
+        "cs" => "ces",
+        "da" => "dan",
+        "de" => "deu",
+        "el" => "ell",
+        "en" => "eng",
+        "es" => "spa",
+        "fi" => "fin",
+        "fr" => "fra",
+        "he" | "iw" => "heb",
+        "hi" => "hin",
+        "hu" => "hun",
+        "id" | "in" => "ind",
+        "it" => "ita",
+        "ja" => "jpn",
+        "ko" => "kor",
+        "nl" => "nld",
+        "no" | "nb" | "nn" => "nor",
+        "pl" => "pol",
+        "pt" => "por",
+        "ro" => "ron",
+        "ru" => "rus",
+        "sv" => "swe",
+        "th" => "tha",
+        "tr" => "tur",
+        "uk" => "ukr",
+        "vi" => "vie",
+        "zh" => "zho",
+        _ => "und",
+    }
+}
+
 fn is_bidi_or_invisible(c: char) -> bool {
     matches!(
         c,
@@ -301,5 +387,33 @@ mod tests {
         assert!(name.ends_with(".webm"));
         // 200 - 5 (".webm") = 195 -> 48 * 4 = 192 bytes of emoji + 5 = 197.
         assert_eq!(name.len(), 197);
+    }
+
+    #[test]
+    fn quality_date_and_language_helpers() {
+        use crate::settings::Quality;
+        assert_eq!(max_height_for_quality(Quality::Auto), 1080);
+        assert_eq!(max_height_for_quality(Quality::P1080), 1080);
+        assert_eq!(max_height_for_quality(Quality::P720), 720);
+        assert_eq!(max_height_for_quality(Quality::P480), 480);
+
+        assert_eq!(
+            iso8601_date("Oct 25, 2009").as_deref(),
+            Some("2009-10-25T00:00:00Z")
+        );
+        assert_eq!(
+            iso8601_date("Premiered Mar 3, 2024").as_deref(),
+            Some("2024-03-03T00:00:00Z")
+        );
+        assert_eq!(
+            iso8601_date("2025-11-09").as_deref(),
+            Some("2025-11-09T00:00:00Z")
+        );
+        assert_eq!(iso8601_date("unknown"), None);
+
+        assert_eq!(iso639_2_lang("en"), "eng");
+        assert_eq!(iso639_2_lang("en-US"), "eng");
+        assert_eq!(iso639_2_lang("ja"), "jpn");
+        assert_eq!(iso639_2_lang("zz"), "und");
     }
 }

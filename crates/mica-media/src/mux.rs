@@ -233,29 +233,34 @@ fn metadata_items(
 ) -> Result<Retained<NSArray<AVMetadataItem>>> {
     // SAFETY (all `unsafe` reads below): weak-linked extern statics, read once; `sym`
     // turns a missing symbol into an error.
-    let mut v: Vec<Retained<AVMetadataItem>> = vec![
-        item(
+    let mut v: Vec<Retained<AVMetadataItem>> = Vec::new();
+    if !m.title.is_empty() {
+        v.push(item(
             sym(
                 unsafe { AVMetadataIdentifieriTunesMetadataSongName },
                 "SongName",
             )?,
             &*nsstr(&m.title),
-        ),
-        item(
+        ));
+    }
+    if !m.artist.is_empty() {
+        v.push(item(
             sym(
                 unsafe { AVMetadataIdentifieriTunesMetadataArtist },
                 "Artist",
             )?,
             &*nsstr(&m.artist),
-        ),
-        item(
+        ));
+    }
+    if !m.description.is_empty() {
+        v.push(item(
             sym(
                 unsafe { AVMetadataIdentifieriTunesMetadataDescription },
                 "Description",
             )?,
             &*nsstr(&m.description),
-        ),
-    ];
+        ));
+    }
     if let Some(c) = &m.created {
         let id = sym(
             unsafe { AVMetadataIdentifieriTunesMetadataReleaseDate },
@@ -762,7 +767,8 @@ impl Mux {
             Retained<AVAssetWriterInput>,
             Vec<CFRetained<CMSampleBuffer>>,
         )> = Vec::new();
-        if !meta.chapters.is_empty() {
+        let chap_plan = chapter_plan(&meta.chapters, t0, end);
+        if !chap_plan.is_empty() {
             let fd = tx3g_fd(kCMMediaType_Text)?;
             // SAFETY: reads of AVFoundation extern statics; the weak-linked one is checked by `sym`.
             let (text, chap) = unsafe {
@@ -792,14 +798,15 @@ impl Mux {
                     ));
                 }
                 owner.addTrackAssociationWithTrackOfInput_type(&input, chap);
-                let samples = chapter_plan(&meta.chapters, t0, end)
+                let samples = chap_plan
                     .iter()
                     .map(|c| text_sample(&fd, c.text, c.start, c.dur))
                     .collect::<Result<_>>()?;
                 aux.push((input, samples));
             }
         }
-        if !meta.subtitles.is_empty() {
+        let sub_plan = subtitle_plan(&meta.subtitles, t0, end);
+        if !sub_plan.is_empty() {
             let fd = tx3g_fd(kCMMediaType_Subtitle)?;
             // SAFETY: weak-linked extern static, checked by `sym`.
             let sub = sym(unsafe { AVMediaTypeSubtitle }, "AVMediaTypeSubtitle")?;
@@ -816,7 +823,7 @@ impl Mux {
                     return Err(Error::Rejected("writer rejects the tx3g subtitle track"));
                 }
                 writer.addInput(&input);
-                let samples = subtitle_plan(&meta.subtitles, t0, end)
+                let samples = sub_plan
                     .iter()
                     .map(|c| text_sample(&fd, c.text, c.start, c.dur))
                     .collect::<Result<_>>()?;
@@ -1274,6 +1281,56 @@ mod tests {
         assert!(std::fs::metadata(&out).unwrap().len() > 1000);
         let left: Vec<_> = std::fs::read_dir(&d).unwrap().collect();
         assert_eq!(left.len(), 2, "only input and output remain");
+
+        // Verify AVURLAsset sees the output as playable, readable, with metadata & chapters.
+        let url = file_url(&out).unwrap();
+        #[allow(deprecated)]
+        unsafe {
+            let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
+            assert!(asset.isPlayable());
+            assert!(asset.isReadable());
+            assert!(!asset.metadata().is_empty());
+            let langs = asset.availableChapterLocales();
+            assert!(!langs.is_empty());
+        }
+
+        // Empty metadata + out-of-range chapters/subtitles also produce a valid playable file.
+        let bare_out = d.join("bare.m4a");
+        let bare_meta = Meta {
+            output: bare_out.clone(),
+            container: Container::Mp4,
+            title: String::new(),
+            artist: String::new(),
+            description: String::new(),
+            created: None,
+            url: None,
+            artwork_jpeg: None,
+            chapters: vec![Chapter {
+                start: 9999.0,
+                title: "past end".into(),
+            }],
+            subtitles: vec![],
+            subtitle_lang: "eng".into(),
+        };
+        let mut bare_warnings = Vec::new();
+        assert!(
+            metadata_items(&bare_meta, &mut bare_warnings)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(bare_warnings.is_empty());
+        Mux::join(None, &d.join("in.m4a"), &bare_meta).unwrap();
+        let bare_url = file_url(&bare_out).unwrap();
+        unsafe {
+            let asset = AVURLAsset::URLAssetWithURL_options(&bare_url, None);
+            #[allow(deprecated)]
+            {
+                assert!(asset.isPlayable());
+                assert!(asset.isReadable());
+                assert!(asset.availableChapterLocales().is_empty());
+                assert_eq!(asset.tracks().count(), 1);
+            }
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

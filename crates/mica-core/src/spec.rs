@@ -277,7 +277,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["resolution", "offline", "save"],
         QUALITY,
         Some("download_quality"),
-        Dl,
+        Now,
         key
     ),
     row!(
@@ -908,7 +908,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["tags", "artwork"],
         Toggle,
         Some("embed_metadata"),
-        Dl
+        Now
     ),
     row!(
         "embed_chapters",
@@ -918,7 +918,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["chapters"],
         Toggle,
         Some("embed_chapters"),
-        Dl
+        Now
     ),
     row!(
         "embed_subtitles",
@@ -928,7 +928,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["captions", "srt"],
         Toggle,
         Some("embed_subtitles"),
-        Dl
+        Now
     ),
     row!(
         "wifi_only",
@@ -1860,22 +1860,21 @@ mod tests {
 
     #[test]
     fn downloads_availability_matches_wired_settings() {
-        assert_eq!(
-            find("download_audio_only").map(|s| s.availability),
-            Some(Availability::Now)
-        );
-        assert_eq!(
-            find("storage_limit").map(|s| s.availability),
-            Some(Availability::Now)
-        );
-        for unbuilt in [
+        for wired in [
             "download_quality",
-            "download_format",
+            "download_audio_only",
+            "storage_limit",
             "embed_metadata",
             "embed_chapters",
             "embed_subtitles",
-            "wifi_only",
         ] {
+            assert_eq!(
+                find(wired).map(|s| s.availability),
+                Some(Availability::Now),
+                "{wired} should be Availability::Now"
+            );
+        }
+        for unbuilt in ["download_format", "wifi_only"] {
             assert_eq!(
                 find(unbuilt).map(|s| s.availability),
                 Some(Availability::Downloads),
