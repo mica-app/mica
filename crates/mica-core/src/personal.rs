@@ -96,6 +96,8 @@ pub fn top_channels_decayed(history: &[(String, i64)], now_ms: i64, max: usize) 
 /// One watched video as the personal rows see it.
 #[derive(Debug, Clone)]
 pub struct Watch {
+    /// The video's id (the seed for "more like this").
+    pub id: String,
     pub title: String,
     pub channel: String,
     pub channel_id: Option<String>,
@@ -118,6 +120,95 @@ pub struct Pick {
     pub key: String,
     pub title: String,
     pub kind: PickKind,
+    /// For a subject: the newest watched videos about it, whose related videos fill the row
+    /// (a plain search for the word brings whatever is popular, not what this person likes).
+    pub seeds: Vec<String>,
+}
+
+/// What a person watches, for ranking any list of videos: channel names and title words,
+/// each weighted by how recently and how often they come up.
+#[derive(Debug, Clone, Default)]
+pub struct Taste {
+    channels: std::collections::HashMap<String, f64>,
+    words: std::collections::HashMap<String, f64>,
+}
+
+impl Taste {
+    pub fn from_history(h: &[Watch], now_ms: i64) -> Taste {
+        let mut t = Taste::default();
+        for w in h {
+            let wt = profile_weight(w.at, now_ms);
+            *t.channels.entry(w.channel.to_lowercase()).or_default() += wt;
+            for word in title_words(&w.title, &w.channel).into_iter().flatten() {
+                *t.words.entry(word).or_default() += wt;
+            }
+        }
+        t
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.channels.is_empty()
+    }
+
+    /// How well a video fits: a watched channel counts most, shared title words add a
+    /// little each (capped so one word can't carry a video).
+    pub fn score(&self, title: &str, channel: &str) -> f64 {
+        let ch = self
+            .channels
+            .get(&channel.to_lowercase())
+            .copied()
+            .unwrap_or(0.0);
+        let words: f64 = title_words(title, channel)
+            .into_iter()
+            .flatten()
+            .map(|w| self.words.get(&w).copied().unwrap_or(0.0).min(3.0))
+            .sum();
+        ch * 4.0 + words
+    }
+
+    /// Whether this channel is one the person has watched.
+    pub fn knows_channel(&self, channel: &str) -> bool {
+        !channel.trim().is_empty() && self.channels.contains_key(&channel.to_lowercase())
+    }
+
+    /// A clear fit: a watched channel, or at least two words shared with what is watched
+    /// (one word like "minecraft" lets in every kind of video about it).
+    pub fn fits(&self, title: &str, channel: &str) -> bool {
+        if self.channels.contains_key(&channel.to_lowercase()) && !channel.trim().is_empty() {
+            return true;
+        }
+        let mut shared: Vec<String> = title_words(title, channel)
+            .into_iter()
+            .flatten()
+            .filter(|w| self.words.get(w).is_some_and(|x| *x >= 0.5))
+            .collect();
+        shared.sort();
+        shared.dedup();
+        shared.len() >= 2
+    }
+}
+
+/// The newest watched videos whose titles carry every word of `subject`.
+fn seeds_for(h: &[Watch], subject: &str, max: usize) -> Vec<String> {
+    let want: Vec<String> = subject
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let mut hits: Vec<&Watch> = h
+        .iter()
+        .filter(|w| !w.short && !w.id.is_empty())
+        .filter(|w| {
+            let words: Vec<String> = title_words(&w.title, &w.channel)
+                .into_iter()
+                .flatten()
+                .collect();
+            want.iter().all(|x| words.contains(x))
+        })
+        .collect();
+    hits.sort_by_key(|w| std::cmp::Reverse(w.at));
+    hits.dedup_by(|a, b| a.id == b.id);
+    hits.into_iter().take(max).map(|w| w.id.clone()).collect()
 }
 
 /// A Shorts source: a search and, for channels, the name the results must carry.
@@ -367,6 +458,7 @@ pub fn plan(h: &[Watch], chips: &[String], now_ms: i64, turn: usize) -> HomePlan
         key: format!("c:{id}"),
         title: format!("More from {name}"),
         kind: PickKind::Channel(id),
+        seeds: Vec::new(),
     })
     .collect();
     let su: Vec<Pick> = window(&subs, turn, SUBJECT_ROWS)
@@ -374,6 +466,7 @@ pub fn plan(h: &[Watch], chips: &[String], now_ms: i64, turn: usize) -> HomePlan
         .map(|s| Pick {
             key: format!("s:{}", s.to_lowercase()),
             title: s.clone(),
+            seeds: seeds_for(h, &s, 3),
             kind: PickKind::Subject(s),
         })
         .collect();
@@ -482,6 +575,7 @@ mod tests {
 
     fn watch(title: &str, ch: &str, id: &str, days: i64, short: bool) -> Watch {
         Watch {
+            id: format!("{:0>11}", title.len()),
             title: title.into(),
             channel: ch.into(),
             channel_id: Some(id.into()),
@@ -644,5 +738,24 @@ mod tests {
             .collect();
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].title, "Woodworking");
+    }
+
+    #[test]
+    fn taste_puts_watched_channels_and_subjects_first() {
+        let h = vec![
+            watch("Minecraft speedrun world record", "Dream", "UCa", 1, false),
+            watch("Minecraft speedrun new route", "Dream", "UCa", 2, false),
+            watch("Best minecraft speedrun ever", "Feinberg", "UCb", 3, false),
+        ];
+        let t = Taste::from_history(&h, NOW);
+        let liked = t.score("Minecraft speedrun explained", "Dream");
+        let near = t.score("Minecraft speedrun tricks", "Someone");
+        let far = t.score("Scary lion caught on camera", "Someone");
+        assert!(liked > near && near > far, "{liked} {near} {far}");
+        assert_eq!(far, 0.0);
+        assert!(t.fits("Anything at all", "Dream"));
+        assert!(t.fits("Minecraft speedrun tricks", "Someone"));
+        assert!(!t.fits("Scary minecraft lion", "Someone"));
+        assert!(t.knows_channel("dream") && !t.knows_channel("") && !t.knows_channel("Someone"));
     }
 }

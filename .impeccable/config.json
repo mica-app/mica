@@ -8,6 +8,14 @@
         "value": "inter",
         "createdAt": "2026-12-06T12:19:21.031Z",
         "reason": "Brand commitment in PRODUCT.md: Inter variable is the user's saved type preference"
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "**/import/progress.html"
+        ],
+        "createdAt": "2026-12-19T15:39:19.492Z"
       }
     ]
   }

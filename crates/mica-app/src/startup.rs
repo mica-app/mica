@@ -323,7 +323,11 @@ fn google_import_from_intro(mtm: MainThreadMarker) {
                     let page_items: Vec<mica_store::PageItem> = plan
                         .home_videos
                         .iter()
-                        .map(|v| crate::pages::page_from_item(&crate::pages::item_from_row(v)))
+                        .map(|v| {
+                            let mut item = crate::pages::item_from_row(v);
+                            item.avatar = plan.home_avatars.get(&v.id).cloned();
+                            crate::pages::page_from_item(&item)
+                        })
                         .collect();
                     let home_n = page_items.len();
                     if !page_items.is_empty() {

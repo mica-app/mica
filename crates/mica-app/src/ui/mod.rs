@@ -1035,7 +1035,11 @@ define_class!(
                                 let page_items: Vec<mica_store::PageItem> = plan
                                     .home_videos
                                     .iter()
-                                    .map(|v| crate::pages::page_from_item(&crate::pages::item_from_row(v)))
+                                    .map(|v| {
+                        let mut item = crate::pages::item_from_row(v);
+                        item.avatar = plan.home_avatars.get(&v.id).cloned();
+                        crate::pages::page_from_item(&item)
+                    })
                                     .collect();
                                 let topics = crate::pages::topics_page(&plan.home_topics);
                                 state::with_store(

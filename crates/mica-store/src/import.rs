@@ -65,6 +65,8 @@ pub struct AccountImportPlan {
     pub history: Vec<ImportedHistory>,
     pub watch_later: Vec<VideoRow>,
     pub home_videos: Vec<VideoRow>,
+    /// Channel pictures for `home_videos`, by video id (checked image hosts only).
+    pub home_avatars: std::collections::HashMap<String, String>,
     pub home_topics: Vec<String>,
     pub skipped: usize,
 }
@@ -1313,6 +1315,20 @@ pub fn parse_account_import_json(json: &str) -> Result<AccountImportPlan> {
 
     plan.watch_later = parse_video_list(root.get("watch_later"), &mut plan.skipped);
     plan.home_videos = parse_video_list(root.get("home_videos"), &mut plan.skipped);
+    // "Picked for you" is a row of videos: YouTube's home feed also carries Shorts.
+    plan.home_videos.retain(|v| !v.is_short);
+    if let Some(arr) = root.get("home_videos").and_then(|v| v.as_array()) {
+        for o in arr.iter().filter_map(|v| v.as_object()) {
+            if let (Some(id), Some(url)) = (
+                o.get("id").and_then(|v| v.as_str()),
+                o.get("avatar_url")
+                    .and_then(|v| v.as_str())
+                    .and_then(safe_image_url),
+            ) {
+                plan.home_avatars.insert(id.to_owned(), url);
+            }
+        }
+    }
 
     if let Some(arr) = root.get("home_topics").and_then(|v| v.as_array()) {
         let mut seen = HashSet::new();

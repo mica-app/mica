@@ -145,6 +145,14 @@ fn import_history_rows(
                  channel_title = coalesce(video.channel_title, excluded.channel_title)",
             params![e.video_id, e.channel_id, e.title, ch_title, now, e.is_short],
         )?;
+        // An earlier import may have saved this video's watches without a channel name:
+        // fill it in, so a re-import mends them.
+        if let Some(ch) = ch_title {
+            c.execute(
+                "UPDATE history SET channel = ?1 WHERE video_id = ?2 AND channel = ''",
+                params![ch, e.video_id],
+            )?;
+        }
         if !have.insert((e.video_id.clone(), e.watched_at_ms)) {
             continue;
         }
@@ -1452,6 +1460,25 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn reimport_fills_missing_channel_names() {
+        let (_t, s) = store("import-fill-channel");
+        let mut e = crate::import::ImportedHistory {
+            video_id: "dQw4w9WgXcQ".into(),
+            title: "Never Gonna Give You Up".into(),
+            channel_id: None,
+            channel_title: String::new(),
+            watched_at_ms: 1_000,
+            is_short: false,
+        };
+        s.import_history_all(std::slice::from_ref(&e)).unwrap();
+        e.channel_title = "Rick Astley".into();
+        assert_eq!(s.import_history_all(std::slice::from_ref(&e)).unwrap(), 0);
+        let h = s.history(10).unwrap();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].channel, "Rick Astley");
     }
 
     #[test]

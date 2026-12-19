@@ -54,6 +54,8 @@ pub(crate) struct HomeUi {
     before: Vec<(String, Vec<VideoItem>)>,
     /// What the mixed row has shown since launch: after a refresh it comes last.
     mix_seen: HashSet<String>,
+    /// What this person watches: every category row is ordered by it.
+    taste: mica_core::personal::Taste,
     /// Categories whose row holds real videos (or was tried); the rest are skeleton rows
     /// until they come near the screen.
     loaded: HashSet<String>,
@@ -244,6 +246,7 @@ impl Delegate {
             reload: false,
             before: Vec::new(),
             mix_seen: HashSet::new(),
+            taste: Default::default(),
             loaded: HashSet::new(),
             loading: false,
             tries: Default::default(),
@@ -1428,7 +1431,20 @@ impl Delegate {
             return;
         }
         match r {
-            Ok(items) => self.home_source(generation, Some(name), false, Ok(items)),
+            Ok(mut items) => {
+                // Generic category feeds lead with what fits this person: their channels,
+                // their subjects; the rest keeps YouTube's order behind them.
+                if let Some(ui) = self.ivars().home.borrow().as_ref()
+                    && !ui.taste.is_empty()
+                {
+                    let t = &ui.taste;
+                    items.sort_by(|a, b| {
+                        t.score(&b.title, &b.channel)
+                            .total_cmp(&t.score(&a.title, &a.channel))
+                    });
+                }
+                self.home_source(generation, Some(name), false, Ok(items))
+            }
             Err(e) => {
                 eprintln!("mica: Home category: {}", data::err_kind(&e));
                 if retry {
@@ -1488,8 +1504,30 @@ fn now_ms() -> i64 {
 }
 
 /// One personal row's source answered: the answer, tried twice, `Err` when both failed.
-async fn fetch_pick(kind: mica_core::personal::PickKind) -> Result<Vec<VideoItem>, YtError> {
+async fn fetch_pick(
+    kind: mica_core::personal::PickKind,
+    seeds: Vec<String>,
+) -> Result<Vec<VideoItem>, YtError> {
     use mica_core::personal::PickKind;
+    // A subject with watched videos about it: what YouTube lists beside those videos,
+    // most-shared first; a plain search only when there are none or they give nothing.
+    if matches!(kind, PickKind::Subject(_)) && !seeds.is_empty() {
+        let mut count: std::collections::HashMap<String, (usize, VideoItem)> =
+            std::collections::HashMap::new();
+        for id in &seeds {
+            let ask = tokio::time::timeout(std::time::Duration::from_secs(15), data::watch(id));
+            if let Ok(Ok(page)) = ask.await {
+                for v in page.related.into_iter().filter(|v| !v.short) {
+                    count.entry(v.id.clone()).or_insert((0, v)).0 += 1;
+                }
+            }
+        }
+        if count.len() >= 4 {
+            let mut v: Vec<(usize, VideoItem)> = count.into_values().collect();
+            v.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+            return Ok(v.into_iter().map(|(_, v)| v).collect());
+        }
+    }
     let mut last = YtError::Timeout;
     for attempt in 0..2 {
         if attempt > 0 {
@@ -1532,6 +1570,7 @@ async fn fetch_shorts_source(
 }
 
 struct PickStore {
+    taste: mica_core::personal::Taste,
     plan: mica_core::personal::HomePlan,
     pages: Vec<(String, Option<mica_store::StoredPage>)>,
     watched: HashSet<String>,
@@ -1571,6 +1610,7 @@ impl Delegate {
                 let watches: Vec<mica_core::personal::Watch> = hist
                     .into_iter()
                     .map(|h| mica_core::personal::Watch {
+                        id: h.video_id,
                         title: h.title,
                         channel: h.channel,
                         channel_id: h.channel_id,
@@ -1583,6 +1623,7 @@ impl Delegate {
                     .map(|p| p.items.into_iter().map(|i| i.title).collect())
                     .unwrap_or_default();
                 let plan = mica_core::personal::plan(&watches, &chips, now, turn);
+                let taste = mica_core::personal::Taste::from_history(&watches, now);
                 let mut pages = Vec::new();
                 let keys = plan
                     .rows
@@ -1593,6 +1634,7 @@ impl Delegate {
                     pages.push((k.clone(), s.page_get(&format!("home:pick:{k}"))?));
                 }
                 Ok(PickStore {
+                    taste,
                     plan,
                     pages,
                     watched,
@@ -1625,13 +1667,32 @@ impl Delegate {
             ui.input
                 .personal
                 .retain(|row| order.iter().any(|k| row.0 == format!("personal:{k}")));
+            ui.taste = r.taste.clone();
             if let Some(page) = r.account {
                 let mut items: Vec<VideoItem> = page
                     .items
                     .into_iter()
                     .map(crate::pages::item_from_page)
+                    // Shorts saved by an earlier import (they have no length) stay out.
+                    .filter(|v| !v.short && (v.length.is_some() || v.live))
                     .collect();
                 crate::playlists::drop_hidden(&mut items);
+                // YouTube's own home feed, as it was at import, carries plenty that has
+                // nothing to do with this person: keep what fits their history first.
+                let t = &ui.taste;
+                if !t.is_empty() {
+                    items.sort_by(|a, b| {
+                        t.score(&b.title, &b.channel)
+                            .total_cmp(&t.score(&a.title, &a.channel))
+                    });
+                    // Only channels this person watches: with a long history, everyday title
+                    // words ("video", "official") would let anything in.
+                    items.retain(|v| t.knows_channel(&v.channel));
+                    if items.len() < 4 {
+                        // Too little of it fits: no row beats a row of strangers' videos.
+                        items.clear();
+                    }
+                }
                 items.truncate(home::ROW_N);
                 Self::set_personal_row(ui, "account", "Picked for you", None, items);
             } else {
@@ -1692,7 +1753,7 @@ impl Delegate {
         }
         crate::runtime().spawn(async move {
             for pick in stale_rows {
-                let Ok(items) = fetch_pick(pick.kind.clone()).await else {
+                let Ok(items) = fetch_pick(pick.kind.clone(), pick.seeds.clone()).await else {
                     eprintln!("mica: Home personal row not available");
                     continue;
                 };

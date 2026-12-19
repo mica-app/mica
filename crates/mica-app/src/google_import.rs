@@ -274,12 +274,29 @@ const EXTRACT_JS: &str = r#"(async () => {
           }
         }
       });
+      // In history the channel is often plain text, not a link: then it is the first part
+      // of the first metadata row.
+      if (!channel_title) {
+        const rows = meta && meta.metadata && meta.metadata.contentMetadataViewModel
+          && meta.metadata.contentMetadataViewModel.metadataRows;
+        const part = Array.isArray(rows) && rows[0] && Array.isArray(rows[0].metadataParts) && rows[0].metadataParts[0];
+        const text = part && part.text && part.text.content;
+        if (typeof text === 'string' && text.trim() && !/\b(views?|watching|ago)\b/i.test(text)) {
+          channel_title = text.trim();
+        }
+      }
       walk(l.contentImage, (o) => {
         if (duration_s === null && o.thumbnailBadgeViewModel && typeof o.thumbnailBadgeViewModel.text === 'string') {
           duration_s = parseDuration(o.thumbnailBadgeViewModel.text);
         }
       });
-      return { id: l.contentId, title, channel_id, channel_title, duration_s, is_short: false };
+      let avatar_url = '';
+      walk(meta && meta.image, (o) => {
+        if (avatar_url || !o.avatarViewModel) return;
+        const src = o.avatarViewModel.image && o.avatarViewModel.image.sources;
+        if (Array.isArray(src) && src.length) avatar_url = src[src.length - 1].url || '';
+      });
+      return { id: l.contentId, title, channel_id, channel_title, duration_s, is_short: false, avatar_url };
     };
 
     const videoFromShort = (o) => {
@@ -320,6 +337,11 @@ const EXTRACT_JS: &str = r#"(async () => {
         channel_title,
         duration_s: Number.isFinite(durSec) ? durSec : null,
         is_short: false,
+        avatar_url: bestThumb(
+          v.channelThumbnailSupportedRenderers
+            && v.channelThumbnailSupportedRenderers.channelThumbnailWithLinkRenderer
+            && v.channelThumbnailSupportedRenderers.channelThumbnailWithLinkRenderer.thumbnail,
+        ),
       };
     };
 
