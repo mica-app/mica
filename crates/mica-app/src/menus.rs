@@ -12,6 +12,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use crate::guard;
+use crate::sleep::{self, Timer};
 
 /// Commands that do something in this build; the rest are shown dimmed.
 const IMPLEMENTED: &[&str] = &[
@@ -58,6 +59,11 @@ const IMPLEMENTED: &[&str] = &[
     "playback.forward_10",
     "playback.slower",
     "playback.faster",
+    "playback.sleep_off",
+    "playback.sleep_end",
+    "playback.sleep_15",
+    "playback.sleep_30",
+    "playback.sleep_60",
     "playback.mute",
     "playback.pip",
     "playback.captions",
@@ -87,6 +93,10 @@ pub(crate) fn destination(id: &str) -> Option<&'static str> {
 /// Mark a command as done so the menu enables it (the ⌘K bar and Customize drawer call this).
 pub fn is_implemented(id: &str) -> bool {
     IMPLEMENTED.contains(&id)
+}
+
+fn title(id: &str) -> &'static str {
+    mica_core::commands::find(id).map_or("", |c| c.title)
 }
 
 /// Run a command from a menu, the ⌘K bar or a key.
@@ -121,6 +131,11 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
         "playback.forward_10" => crate::playback::act(crate::keys::Act::Seek(10)),
         "playback.slower" => crate::playback::act(crate::keys::Act::Speed(-1)),
         "playback.faster" => crate::playback::act(crate::keys::Act::Speed(1)),
+        "playback.sleep_off" => crate::playback::set_sleep(mtm, Timer::Off, title(id)),
+        "playback.sleep_end" => crate::playback::set_sleep(mtm, Timer::EndOfVideo, title(id)),
+        "playback.sleep_15" => crate::playback::set_sleep(mtm, sleep::after_minutes(15), title(id)),
+        "playback.sleep_30" => crate::playback::set_sleep(mtm, sleep::after_minutes(30), title(id)),
+        "playback.sleep_60" => crate::playback::set_sleep(mtm, sleep::after_minutes(60), title(id)),
         "playback.mute" => crate::playback::act(crate::keys::Act::Mute),
         "playback.pip" => crate::playback::toggle_pip(),
         "playback.captions" => crate::playback::toggle_captions(),

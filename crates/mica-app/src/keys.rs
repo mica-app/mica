@@ -163,11 +163,34 @@ pub fn act(name: &str, shift: bool, rebound: &dyn Fn(&str) -> Option<Vec<String>
     })
 }
 
-/// The lines of the `?` list, in table order.
-pub fn help_lines() -> Vec<&'static str> {
-    let mut v: Vec<&str> = TABLE.iter().map(|r| r.help).collect();
-    v.insert(7, "0 to 9  Jump to 0 to 90 percent");
+/// The lines of the `?` list, in table order; skips are as long as the setting says.
+pub fn help_lines(skip: u8) -> Vec<String> {
+    let mut v: Vec<String> = TABLE
+        .iter()
+        .map(|r| match r.act {
+            Act::Seek(d) => format!(
+                "{}  {} {} seconds",
+                r.help.split("  ").next().unwrap_or_default(),
+                if d < 0 { "Back" } else { "Forward" },
+                skip_len(d, skip).abs()
+            ),
+            _ => r.help.to_owned(),
+        })
+        .collect();
+    v.insert(7, "0 to 9  Jump to 0 to 90 percent".to_owned());
     v
+}
+
+/// J, L and the corner buttons (`Seek(±10)`) jump the whole skip length; the arrow keys
+/// (`Seek(±5)`) half of it, at least one second.
+pub fn skip_len(d: i32, skip: u8) -> i32 {
+    let full = i32::from(skip);
+    let len = if d.abs() >= 10 {
+        full
+    } else {
+        (full / 2).max(1)
+    };
+    len * d.signum()
 }
 
 /// Where 0 to 9 jump to: a tenth of the length each.
@@ -262,6 +285,16 @@ mod tests {
 
     #[test]
     fn every_action_is_listed_in_the_help() {
-        assert!(help_lines().len() > TABLE.len());
+        assert!(help_lines(10).len() > TABLE.len());
+    }
+
+    #[test]
+    fn skips_follow_the_setting_and_arrows_go_half() {
+        assert_eq!((skip_len(10, 10), skip_len(-10, 10)), (10, -10));
+        assert_eq!((skip_len(5, 10), skip_len(-5, 10)), (5, -5));
+        assert_eq!((skip_len(10, 30), skip_len(-5, 30)), (30, -15));
+        assert_eq!(skip_len(5, 5), 2);
+        assert!(help_lines(30).contains(&"L  Forward 30 seconds".to_owned()));
+        assert!(help_lines(30).contains(&"Left  Back 15 seconds".to_owned()));
     }
 }

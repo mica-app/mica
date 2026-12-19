@@ -373,6 +373,17 @@ choice!(PlaybackSpeed {
     Fast,
     Double
 });
+impl PlaybackSpeed {
+    pub fn rate(self) -> f32 {
+        match self {
+            Self::Slower => 0.75,
+            Self::Normal => 1.0,
+            Self::Faster => 1.25,
+            Self::Fast => 1.5,
+            Self::Double => 2.0,
+        }
+    }
+}
 choice!(DownloadFormat { Mp4, M4a });
 choice!(StorageLimit {
     Gb10,
@@ -382,6 +393,7 @@ choice!(StorageLimit {
 });
 choice!(SleepDefault {
     Off,
+    EndOfVideo,
     Min15,
     Min30,
     Min60

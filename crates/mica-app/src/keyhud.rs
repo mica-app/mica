@@ -126,6 +126,18 @@ pub(crate) fn flash(mtm: MainThreadMarker, host: &NSView, text: &str, pic: NSRec
     });
 }
 
+/// Take the pill away now, without waiting for its second to pass.
+pub(crate) fn dismiss() {
+    HUD.with_borrow_mut(|h| {
+        if let Some(h) = h {
+            if let Some(t) = h.timer.take() {
+                t.invalidate();
+            }
+            fade(&h.pill, 0.0, 0.15);
+        }
+    });
+}
+
 /// Skipping: two arrows and the seconds at the side it goes to, as on YouTube.
 pub(crate) fn skipped(host: &NSView, secs: f64, pic: NSRect) {
     let ahead = secs > 0.0;
@@ -239,7 +251,7 @@ pub(crate) fn toggle_help(mtm: MainThreadMarker, host: &NSView, pic: NSRect) {
         close_help();
         return;
     }
-    let lines = crate::keys::help_lines();
+    let lines = crate::keys::help_lines(crate::state::get::<mica_core::settings::SkipSeconds>());
     let panel = flip(mtm, Some(0x0B0E10), 14.0);
     let (left, right) = lines.split_at(lines.len().div_ceil(2));
     let w = (pic.size.width - 40.0).clamp(300.0, 600.0);

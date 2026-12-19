@@ -762,7 +762,7 @@ pub const SPECS: &[SettingSpec] = &[
             ("double", "2x")
         ]),
         Some("default_speed"),
-        Pb
+        Now
     ),
     row!(
         "speed_per_channel",
@@ -772,7 +772,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["speed", "channel"],
         Toggle,
         Some("speed_per_channel"),
-        Pb
+        Now
     ),
     row!(
         "original_audio",
@@ -838,32 +838,33 @@ pub const SPECS: &[SettingSpec] = &[
         &["space", "hold", "speed"],
         Toggle,
         Some("hold_space_2x"),
-        Pb
+        Now
     ),
     row!(
         "skip_seconds",
         Playback,
         "Skip length",
-        "Seconds jumped by J and L, from 5 to 30.",
+        "Seconds jumped by J and L, from 5 to 30. The arrow keys go half as far.",
         &["seek", "forward", "back"],
         Stepper { min: 5, max: 30 },
         Some("skip_seconds"),
-        Pb
+        Now
     ),
     row!(
         "sleep_default",
         Playback,
         "Sleep timer",
-        "Stop playing after this long by default.",
+        "Stop playing after this long when you open a video. The sound fades out first.",
         &["timer", "sleep", "bed"],
         Choice(&[
             ("off", "Off"),
+            ("end_of_video", "End of the video"),
             ("min15", "15 minutes"),
             ("min30", "30 minutes"),
             ("min60", "1 hour")
         ]),
         Some("sleep_default"),
-        Pb
+        Now
     ),
     row!(
         "pip_auto",
