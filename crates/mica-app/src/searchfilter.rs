@@ -15,7 +15,7 @@ thread_local! {
 
 /// The options a new search starts with: the two settings.
 fn defaults() -> SearchOptions {
-    let mut o = SearchOptions {
+    let o = SearchOptions {
         sort: match state::get::<DefaultSort>() {
             SearchSort::Relevance => Sort::Relevance,
             SearchSort::Date => Sort::Date,
@@ -30,9 +30,10 @@ fn defaults() -> SearchOptions {
         ..SearchOptions::default()
     };
     #[cfg(feature = "test-hooks")]
-    if let Ok(spec) = std::env::var("MICA_TEST_SEARCH_OPTS") {
-        o = test_options(&spec, o);
-    }
+    let o = match std::env::var("MICA_TEST_SEARCH_OPTS") {
+        Ok(spec) => test_options(&spec, o),
+        Err(_) => o,
+    };
     o
 }
 
