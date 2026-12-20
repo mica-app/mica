@@ -680,7 +680,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mica-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "mica-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "mica-media"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "block2",
  "objc2",
@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "mica-store"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "mica-core",
  "rusqlite",
@@ -757,7 +757,7 @@ dependencies = [
 
 [[package]]
 name = "mica-yt"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "percent-encoding",
  "reqwest",
@@ -2084,7 +2084,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "mica-core",
  "serde_json",
