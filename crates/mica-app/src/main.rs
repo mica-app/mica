@@ -34,6 +34,7 @@ mod menus;
 mod mousemon;
 mod navprobe;
 mod netwatch;
+mod notify;
 mod pages;
 mod palette;
 mod palette_logic;

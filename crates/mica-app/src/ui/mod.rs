@@ -292,6 +292,7 @@ define_class!(
             guard(|| {
                 self.build();
                 crate::lockin::load(self);
+                crate::notify::install();
                 crate::downloads::load_cache();
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 if let Ok(spec) = std::env::var("MICA_TEST_SET") {
@@ -761,6 +762,39 @@ define_class!(
                         None => d.toast("Couldn't save that. Try again."),
                     },
                 );
+            })
+        }
+
+        /// The bell: on the channel page (a button, tag 1 = on) or in Subscriptions'
+        /// right-click menu (a menu item whose represented object is the channel id).
+        #[unsafe(method(toggleBell:))]
+        fn toggle_bell(&self, sender: Option<&AnyObject>) {
+            guard(|| {
+                let Some(sender) = sender else { return };
+                let (id, now) = if let Some(b) = sender.downcast_ref::<NSButton>() {
+                    let id = b.identifier().map(|i| i.to_string());
+                    (id.and_then(|i| i.strip_prefix("bell:").map(String::from)), b.tag() == 1)
+                } else if let Some(m) = sender.downcast_ref::<NSMenuItem>() {
+                    let id = m
+                        .representedObject()
+                        .and_then(|o| o.downcast::<NSString>().ok())
+                        .map(|s| s.to_string());
+                    (id, m.state() == NSControlStateValueOn)
+                } else {
+                    return;
+                };
+                let Some(id) = id else { return };
+                crate::notify::set_bell(&id, !now);
+                if let Some(b) = sender.downcast_ref::<NSButton>() {
+                    style_bell(b, !now);
+                } else if let Some(m) = sender.downcast_ref::<NSMenuItem>() {
+                    m.setState(if now { NSControlStateValueOff } else { NSControlStateValueOn });
+                }
+                self.toast(if now {
+                    "Notifications off for this channel"
+                } else {
+                    "We'll tell you about new uploads"
+                });
             })
         }
 
@@ -1822,6 +1856,8 @@ impl Delegate {
                         // `key:ctrl+tab`: a real key event, through the menu and the monitors.
                         other if other.starts_with("space:") => d.test_space(&other[6..]),
                         other if other.starts_with("key:") => d.test_key(&other[4..]),
+                        // `shot:/path.png`: the window's content as drawn, without the screen.
+                        other if other.starts_with("shot:") => d.test_shot(&other[5..]),
                         // `intro:<script>` runs in the first-run film's page.
                         a if a.starts_with("intro:") => crate::intro::run_script(&a[6..]),
                         "replay" => crate::startup::replay_intro(d.mtm()),
@@ -1990,6 +2026,25 @@ impl Delegate {
         }
         let route = self.ivars().route.borrow().clone();
         eprintln!("audit: {route:?} {seen} controls, {dead} dead");
+    }
+
+    #[cfg(feature = "test-hooks")]
+    fn test_shot(&self, path: &str) {
+        let Some(content) = self.ivars().window.get().and_then(|w| w.contentView()) else {
+            return;
+        };
+        let b = content.bounds();
+        let Some(rep) = content.bitmapImageRepForCachingDisplayInRect(b) else {
+            return;
+        };
+        content.cacheDisplayInRect_toBitmapImageRep(b, &rep);
+        // SAFETY: plain PNG encoding of a bitmap.
+        let png = unsafe {
+            rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+        };
+        if let Some(png) = png {
+            let _ = std::fs::write(path, png.to_vec());
+        }
     }
 
     #[cfg(feature = "test-hooks")]
@@ -2789,6 +2844,8 @@ impl Delegate {
                 }
                 let before = self.ivars().items.borrow().len();
                 {
+                    let mut videos = f.videos;
+                    crate::playlists::drop_hidden(&mut videos);
                     let mut items = self.ivars().items.borrow_mut();
                     let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
                     let head = self.ivars().head_page.borrow();
@@ -2854,7 +2911,8 @@ impl Delegate {
             return;
         }
         match r {
-            Ok(more) => {
+            Ok(mut more) => {
+                crate::playlists::drop_hidden(&mut more);
                 {
                     let mut items = self.ivars().items.borrow_mut();
                     let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
@@ -2983,7 +3041,7 @@ impl Delegate {
         }
     }
 
-    fn open_intake_str(&self, raw: &str) -> bool {
+    pub(crate) fn open_intake_str(&self, raw: &str) -> bool {
         let Some(intake) = crate::links::parse_intake(raw) else {
             return false;
         };
@@ -3337,6 +3395,30 @@ pub(crate) fn style_subscribe(b: &NSButton, on: bool) {
         ("Subscribed", pal().ink, pal().soft)
     } else {
         ("Subscribe", pal().bg, pal().ink)
+    };
+    b.setTag(on as NSInteger);
+    b.setAttributedTitle(&attributed(title, 14.0, true, fg));
+    if let Some(l) = b.layer() {
+        l.setBackgroundColor(Some(&color(bg).CGColor()));
+    }
+    // The bell beside it only makes sense for a channel you follow.
+    // SAFETY: main-thread view tree read.
+    if let Some(bell) = unsafe { b.superview() }.and_then(|p| {
+        p.subviews().iter().find(|v| {
+            v.identifier()
+                .is_some_and(|i| i.to_string().starts_with("bell:"))
+        })
+    }) {
+        bell.setHidden(!on);
+    }
+}
+
+/// The channel page's bell button for `on` (tag 1 = notifications on).
+pub(crate) fn style_bell(b: &NSButton, on: bool) {
+    let (title, fg, bg) = if on {
+        ("Notifications on", pal().bg, pal().ink)
+    } else {
+        ("Notify me", pal().ink, pal().soft)
     };
     b.setTag(on as NSInteger);
     b.setAttributedTitle(&attributed(title, 14.0, true, fg));

@@ -139,6 +139,8 @@ const PER_PROFILE: &[&str] = &[
     "search_sort",
     "search_filter",
     "notifications_bell",
+    "bell_channels",
+    "word_filters",
     "notification_sound",
     "private_session",
     "try_other_ways",

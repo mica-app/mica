@@ -255,7 +255,8 @@ impl Delegate {
         }
     }
 
-    fn build_watch(&self, page: WatchPage, loading: bool) {
+    fn build_watch(&self, mut page: WatchPage, loading: bool) {
+        crate::playlists::drop_hidden(&mut page.related);
         WATCH_EPOCH.set(WATCH_EPOCH.get() + 1);
         COMMENT_H.with_borrow_mut(|m| m.clear());
         UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
@@ -553,7 +554,8 @@ impl Delegate {
     }
 
     /// Put the data into the shell where the placeholders were; nothing changes size.
-    fn fill_watch(&self, page: WatchPage) {
+    fn fill_watch(&self, mut page: WatchPage) {
+        crate::playlists::drop_hidden(&mut page.related);
         let mtm = self.mtm();
         let t = self.target();
         crate::dearrow::want(&page.id);
@@ -792,7 +794,8 @@ impl Delegate {
         }
         crate::watchside::end_refresh();
         match r {
-            Ok(items) if !items.is_empty() => {
+            Ok(mut items) if !items.is_empty() => {
+                crate::playlists::drop_hidden(&mut items);
                 UP_NEXT_GEN.set(UP_NEXT_GEN.get() + 1);
                 let rows = items.iter().map(|r| self.up_next_row(r)).collect();
                 crate::watchside::set_rows(rows);

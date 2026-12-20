@@ -93,6 +93,10 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
         handle: page.handle.clone(),
         avatar_url: page.avatar.clone(),
     });
+    let bell = pill_button(mtm, "Notify me", d.target(), sel!(toggleBell:), false);
+    bell.setIdentifier(Some(&NSString::from_str(&format!("bell:{}", page.id))));
+    bell.setHidden(true);
+    crate::ui::style_bell(&bell, crate::notify::is_belled(&page.id));
     crate::ui::sync_subscribe(&subscribe, page.id.clone());
     for v in [
         &*banner as &NSView,
@@ -101,6 +105,7 @@ pub fn fill_head(d: &Delegate, page: &ChannelPage) {
         &meta,
         &desc,
         &subscribe,
+        &bell,
     ] {
         head.addSubview(v);
     }
@@ -133,7 +138,8 @@ pub fn layout_head(head: &NSView, width: f64) {
             2 => rect(x, top + 18.0, w, 42.0),
             3 => rect(x, top + 64.0, w, 18.0),
             4 => rect(x, top + 86.0, w, 18.0),
-            _ => rect(x, top + 108.0, 112.0, 32.0),
+            5 => rect(x, top + 108.0, 112.0, 32.0),
+            _ => rect(x + 124.0, top + 108.0, 140.0, 32.0),
         });
     }
 }

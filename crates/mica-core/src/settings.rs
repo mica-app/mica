@@ -551,6 +551,10 @@ settings! {
     DefaultSort: SearchSort = "search_sort", SearchSort::Relevance;
     DefaultFilter: SearchFilter = "search_filter", SearchFilter::All;
     NotificationsBell: bool = "notifications_bell", false;
+    /// Channels with their bell on, one id per line (see `words::lines`).
+    BellChannels: String = "bell_channels", String::new();
+    /// Words and phrases that hide a video whose title has them, one per line.
+    WordFilters: String = "word_filters", String::new();
     NotificationSound: bool = "notification_sound", false;
     PrivateSession: bool = "private_session", false;
     CrashReports: bool = "crash_reports", false;

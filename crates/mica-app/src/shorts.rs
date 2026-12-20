@@ -162,7 +162,8 @@ pub(crate) fn active() -> bool {
 }
 
 /// The list the next `open` continues. Only Shorts go in.
-pub(crate) fn set_feed(items: Vec<VideoItem>) {
+pub(crate) fn set_feed(mut items: Vec<VideoItem>) {
+    crate::playlists::drop_hidden(&mut items);
     let mut seen = std::collections::HashSet::new();
     let items: Vec<_> = items
         .into_iter()
@@ -639,7 +640,8 @@ fn maybe_load_more() {
             FEED.with_borrow_mut(|f| {
                 f.loading = false;
                 match r {
-                    Ok((items, next)) => {
+                    Ok((mut items, next)) => {
+                        crate::playlists::drop_hidden(&mut items);
                         for v in items {
                             if !f.items.iter().any(|x| x.id == v.id) {
                                 f.items.push(v);

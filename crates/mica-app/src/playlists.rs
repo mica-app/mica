@@ -36,13 +36,18 @@ fn with_hidden<R>(f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
     })
 }
 
-/// Take the videos the person said they are not interested in out of a list.
+/// Take the videos the person said they are not interested in, and those whose title has
+/// one of their filter words, out of a list.
 pub(crate) fn drop_hidden(items: &mut Vec<VideoItem>) {
     with_hidden(|h| {
         if !h.is_empty() {
             items.retain(|v| !h.contains(&v.id));
         }
     });
+    let words = mica_core::words::Filter::parse(&state::get::<mica_core::settings::WordFilters>());
+    if !words.is_empty() {
+        items.retain(|v| !words.hides(&v.title));
+    }
 }
 
 /// The same for Home's lists.

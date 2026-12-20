@@ -9,6 +9,7 @@ use mica_store::{Store, VideoRow};
 use mica_yt::innertube::RssFetch;
 use mica_yt::rss::RssFeed;
 
+use crate::notify::Alert;
 use crate::ui::Delegate;
 
 const PARALLEL: usize = 4;
@@ -74,27 +75,48 @@ async fn run(store: &Arc<Store>, yt: &'static mica_yt::Innertube) -> Report {
                 .await;
             let id = d.channel_id;
             tokio::task::spawn_blocking(move || match r {
-                Ok(RssFetch::NotModified) => store.rss_unchanged(&id).map(|()| Some(0)),
+                Ok(RssFetch::NotModified) => store.rss_unchanged(&id).map(|()| Some(Vec::new())),
                 Ok(RssFetch::Fresh {
                     feed,
                     etag,
                     last_modified,
-                }) if feed.channel_id == id => store
-                    .put_rss(&id, &rows(&feed), etag.as_deref(), last_modified.as_deref())
-                    .map(Some),
+                }) if feed.channel_id == id => {
+                    let rows = rows(&feed);
+                    let new =
+                        store.put_rss(&id, &rows, etag.as_deref(), last_modified.as_deref())?;
+                    Ok(Some(alerts(&rows, &new)))
+                }
                 _ => store.rss_failed(&id).map(|()| None),
             })
             .await
         });
     }
     let mut report = Report::default();
+    let mut found = Vec::new();
     while let Some(r) = set.join_next().await {
         match r {
-            Ok(Ok(Ok(Some(n)))) => report.new_items += n,
+            Ok(Ok(Ok(Some(new)))) => {
+                report.new_items += new.len();
+                found.extend(new);
+            }
             _ => report.failed += 1,
         }
     }
+    crate::notify::post(found);
     report
+}
+
+/// The new videos (by id) as alerts, in the feed's order.
+fn alerts(rows: &[VideoRow], new: &[String]) -> Vec<Alert> {
+    rows.iter()
+        .filter(|r| new.contains(&r.id))
+        .map(|r| Alert {
+            video_id: r.id.clone(),
+            channel_id: r.channel_id.clone().unwrap_or_default(),
+            channel: r.channel_title.clone().unwrap_or_default(),
+            title: r.title.clone(),
+        })
+        .collect()
 }
 
 fn now_ms() -> i64 {

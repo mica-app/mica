@@ -269,6 +269,10 @@ pub fn parse(bytes: &[u8]) -> Result<RssFeed, YtError> {
     if !path.is_empty() {
         return Err(YtError::Parse("rss: unclosed tags".into()));
     }
+    // Since December 2026 the feed's own `yt:channelId` comes without the "UC" prefix.
+    if feed.channel_id.len() == 22 {
+        feed.channel_id.insert_str(0, "UC");
+    }
     if !valid_channel_id(&feed.channel_id) {
         return Err(YtError::Parse("rss: no channel id".into()));
     }
@@ -302,6 +306,19 @@ mod tests {
  </entry>
  <entry><yt:videoId>bad id</yt:videoId><title>Dropped</title><published>2026-12-15T10:30:00Z</published></entry>
 </feed>"#;
+
+    #[test]
+    fn a_channel_id_without_the_uc_prefix_is_accepted() {
+        let xml = GOOD.replacen(
+            "<yt:channelId>UCabcdefghijklmnopqrstuv</yt:channelId>\n <title>Tom",
+            "<yt:channelId>abcdefghijklmnopqrstuv</yt:channelId>\n <title>Tom",
+            1,
+        );
+        assert_eq!(
+            parse(xml.as_bytes()).unwrap().channel_id,
+            "UCabcdefghijklmnopqrstuv"
+        );
+    }
 
     #[test]
     fn reads_a_real_shaped_file() {

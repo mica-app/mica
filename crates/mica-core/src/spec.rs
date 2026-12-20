@@ -694,11 +694,11 @@ pub const SPECS: &[SettingSpec] = &[
         "notifications_bell",
         General,
         "Notify about new uploads",
-        "A badge for subscribed channels. Off by default.",
+        "A notification when a channel with its bell on posts. Turn a bell on from the channel's page. Off by default.",
         &["bell", "notifications", "alerts"],
         Toggle,
         Some("notifications_bell"),
-        Soon
+        Now
     ),
     row!(
         "notification_sound",
@@ -708,7 +708,7 @@ pub const SPECS: &[SettingSpec] = &[
         &["bell", "sound"],
         Toggle,
         Some("notification_sound"),
-        Soon
+        Now
     ),
     row!(
         "smart_quality",
@@ -1163,6 +1163,16 @@ pub const SPECS: &[SettingSpec] = &[
         Now
     ),
     row!(
+        "word_filters",
+        Appearance,
+        "Hide videos by words",
+        "Videos whose title has one of your words or phrases are hidden everywhere. Off until you add one.",
+        &["filter", "mute", "block", "words", "title"],
+        Button("Edit words…"),
+        None,
+        Now
+    ),
+    row!(
         "home_continue",
         Appearance,
         "Home: Continue watching",
@@ -1216,11 +1226,11 @@ pub const SPECS: &[SettingSpec] = &[
         "sidebar_badges",
         Appearance,
         "Sidebar badges",
-        "New-video dots and counts.",
+        "A count of new videos on Subscriptions since you last opened it.",
         &["dot", "count", "new"],
         Toggle,
         Some("sidebar_badges"),
-        Soon
+        Now
     ),
     row!(
         "sidebar_more_count",
@@ -1740,6 +1750,8 @@ mod tests {
         "lock_in",
         "lock_auth",
         "caption_place",
+        "bell_channels",
+        "word_filters",
     ];
 
     #[test]

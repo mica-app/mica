@@ -122,7 +122,7 @@ fn shown(s: &SettingSpec) -> bool {
     s.availability == Availability::Now
         && (s.id != "smooth_motion" || crate::picture::smooth_supported())
         && s.control != Control::Themes
-        && !gone.iter().any(|g| s.id.starts_with(g))
+        && (s.id == "sidebar_badges" || !gone.iter().any(|g| s.id.starts_with(g)))
         && !replaced.contains(&s.id)
 }
 
@@ -1321,6 +1321,7 @@ impl Controller {
             "replay_intro" => crate::startup::replay_intro(mtm),
             "export_everything" => export(mtm),
             "export_look" => export_look(mtm),
+            "word_filters" => edit_word_filters(mtm),
             id if id.starts_with("sidebar_up_") || id.starts_with("sidebar_down_") => {
                 move_sidebar(id);
             }
@@ -1381,6 +1382,40 @@ impl Controller {
             _ => {}
         }
     }
+}
+
+/// A list of words and phrases, one per line, in a small editor; Save keeps it. Videos
+/// whose title has one are hidden the next time a list loads.
+fn edit_word_filters(mtm: MainThreadMarker) {
+    use mica_core::settings::WordFilters;
+    let a = NSAlert::new(mtm);
+    a.setMessageText(ns_string!("Hide videos by words"));
+    a.setInformativeText(ns_string!(
+        "One word or phrase per line. A video whose title has one of them is hidden. Capital letters don't matter; whole words only."
+    ));
+    a.addButtonWithTitle(ns_string!("Save"));
+    a.addButtonWithTitle(ns_string!("Cancel"));
+    let scroll = NSScrollView::new(mtm);
+    scroll.setFrame(rect(0.0, 0.0, 320.0, 140.0));
+    scroll.setHasVerticalScroller(true);
+    scroll.setBorderType(NSBorderType::BezelBorder);
+    let text = NSTextView::new(mtm);
+    text.setFrame(rect(0.0, 0.0, 320.0, 140.0));
+    text.setRichText(false);
+    text.setVerticallyResizable(true);
+    text.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    text.setString(&NSString::from_str(
+        &mica_core::words::lines(&crate::state::get::<WordFilters>()).join("\n"),
+    ));
+    text.setAccessibilityLabel(Some(ns_string!("Words to hide")));
+    scroll.setDocumentView(Some(&text));
+    a.setAccessoryView(Some(&scroll));
+    a.window().setInitialFirstResponder(Some(&text));
+    if a.runModal() != NSAlertFirstButtonReturn {
+        return;
+    }
+    let list = mica_core::words::lines(&text.string().to_string()).join("\n");
+    crate::state::settings().set::<WordFilters>(list);
 }
 
 /// Save the look to a file the user picks.

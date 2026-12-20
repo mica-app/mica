@@ -159,14 +159,14 @@ impl Store {
 
     /// Store one channel's RSS videos (no lengths: RSS has none, and an earlier known
     /// length is kept). New items are unseen, except on a channel's first fetch, where the
-    /// whole backlog counts as seen. Returns how many items were new and unseen.
+    /// whole backlog counts as seen. Returns the ids of the items that were new and unseen.
     pub fn put_rss(
         &self,
         channel_id: &str,
         videos: &[VideoRow],
         etag: Option<&str>,
         last_modified: Option<&str>,
-    ) -> Result<usize> {
+    ) -> Result<Vec<String>> {
         let (ch, vs) = (channel_id.to_owned(), videos.to_vec());
         let (etag, lm) = (etag.map(String::from), last_modified.map(String::from));
         self.write(move |c| {
@@ -180,7 +180,7 @@ impl Store {
                 )
                 .optional()?
                 .unwrap_or(true);
-            let mut new = 0;
+            let mut new = Vec::new();
             for v in vs.iter().filter(|v| v.channel_id.as_deref() == Some(ch.as_str())) {
                 upsert_video(&t, v, now)?;
                 let known: bool = t.query_row(
@@ -194,7 +194,7 @@ impl Store {
                     params![v.id, ch, v.published_at.unwrap_or(now), first],
                 )?;
                 if !known && !first {
-                    new += 1;
+                    new.push(v.id.clone());
                 }
             }
             t.execute(
@@ -394,7 +394,7 @@ mod tests {
         let n = s
             .put_rss("UCa", &[v("aaaaaaaaaaa", "UCa", 100)], Some("\"e1\""), None)
             .unwrap();
-        assert_eq!(n, 0);
+        assert!(n.is_empty());
         assert_eq!(s.new_feed_count().unwrap(), 0);
         let due = s.due_feeds(i64::MAX, 10).unwrap();
         let a = due.iter().find(|d| d.channel_id == "UCa").unwrap();
@@ -408,7 +408,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n.len(), 1);
         s.put_rss("UCb", &[v("ccccccccccc", "UCb", 300)], None, None)
             .unwrap();
         let n = s
@@ -419,7 +419,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n.len(), 1);
         let new: Vec<String> = s
             .new_feed_items(10)
             .unwrap()

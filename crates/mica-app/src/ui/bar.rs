@@ -200,6 +200,11 @@ fn label_ink(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
     label(mtm, text, 14.0, true, pal().ink)
 }
 
+/// Two or three characters ("12", "99+") need more room than one.
+fn badge_width(text: &str) -> f64 {
+    18.0 + 6.0 * text.chars().count().saturating_sub(1) as f64
+}
+
 /// The count of new videos on Subscriptions.
 fn label_badge(mtm: MainThreadMarker) -> Retained<NSTextField> {
     let b = label(mtm, "", 11.0, true, pal().on_acc);
@@ -288,8 +293,8 @@ impl Delegate {
                 .setFrame(rect((ITEM_W - 23.0) / 2.0, 12.0 - d, 23.0, 23.0));
             it.label.setFrame(rect(0.0, 40.0 - d, ITEM_W, 16.0));
             it.hit.setFrame(rect(0.0, 0.0, ITEM_W, ih));
-            it.badge
-                .setFrame(rect(ITEM_W - 13.0 - 18.0, 7.0 - d, 18.0, 18.0));
+            let w = badge_width(&it.badge.stringValue().to_string());
+            it.badge.setFrame(rect(ITEM_W - 13.0 - w, 7.0 - d, w, 18.0));
             iy += ih;
         }
         let pi = &b.profile;
@@ -368,7 +373,11 @@ impl Delegate {
     pub(super) fn style_bar(&self) {
         let v = self.views();
         let on = self.ivars().route.borrow().nav();
-        let new = self.ivars().subs_new.get();
+        let new = if state::get::<mica_core::settings::SidebarBadges>() {
+            self.ivars().subs_new.get()
+        } else {
+            0
+        };
         for (i, it) in v.bar.items.iter().enumerate() {
             let sel = on == Some(i);
             let (fg, fill) = if sel {
@@ -405,6 +414,13 @@ impl Delegate {
                 } else {
                     (pal().on_acc, pal().acc)
                 };
+                let (w, mut f) = (
+                    badge_width(&it.badge.stringValue().to_string()),
+                    it.badge.frame(),
+                );
+                f.origin.x += f.size.width - w;
+                f.size.width = w;
+                it.badge.setFrame(f);
                 it.badge.setTextColor(Some(&color(tc)));
                 it.badge.setBackgroundColor(Some(&color(bc)));
             }

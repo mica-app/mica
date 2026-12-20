@@ -544,11 +544,32 @@ impl Delegate {
     }
 
     /// A sideways row of 72 pt channel pictures with their names; each opens the channel.
+    /// The right-click menu of a channel in Subscriptions: its bell.
+    fn bell_menu(&self, channel_id: &str) -> Retained<NSMenu> {
+        let mtm = self.mtm();
+        let menu = NSMenu::new(mtm);
+        let item = unsafe {
+            menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Notify about new uploads"),
+                Some(sel!(toggleBell:)),
+                ns_string!(""),
+            )
+        };
+        unsafe { item.setTarget(self.target()) };
+        // SAFETY: a string is a fine represented object.
+        unsafe { item.setRepresentedObject(Some(&NSString::from_str(channel_id))) };
+        if crate::notify::is_belled(channel_id) {
+            item.setState(NSControlStateValueOn);
+        }
+        menu
+    }
+
     fn channel_row(&self, chans: &[(String, String, Option<String>)]) {
         if chans.is_empty() {
             return;
         }
         let mtm = self.mtm();
+        let subscriptions = matches!(&*self.ivars().route.borrow(), Route::Page(i) if crate::ui::SIDE[*i] == "Subscriptions");
         let head = self.views().head.clone();
         if let Some(old) = tagged(&head, "channels") {
             old.removeFromSuperview();
@@ -582,6 +603,10 @@ impl Delegate {
             hit.setIdentifier(Some(&NSString::from_str(&format!("channel:{id}"))));
             hit.setAccessibilityLabel(Some(&NSString::from_str(title)));
             hit.setFrame(rect(x, 0.0, CHANNEL_CELL, CHANNEL_ROW_H));
+            if subscriptions {
+                // SAFETY: a plain menu on a main-thread view.
+                unsafe { hit.setMenu(Some(&self.bell_menu(id))) };
+            }
             for v in [&*pic as &NSView, &name, &hit] {
                 doc.addSubview(v);
             }
