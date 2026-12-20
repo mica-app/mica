@@ -16,6 +16,15 @@
           "**/import/progress.html"
         ],
         "createdAt": "2026-12-19T15:39:19.492Z"
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "**/updater/*.html"
+        ],
+        "createdAt": "2026-12-20T08:38:31.803Z",
+        "reason": "Claude: remaining sweep is the indeterminate 'checking for updates' busy bar, not decorative or text motion"
       }
     ]
   }
