@@ -6,7 +6,9 @@
 
 /// Initial Google Sign-In URL. It lands on the tiny `robots.txt` page after authentication,
 /// so YouTube's full home page is never loaded.
-pub const GOOGLE_SIGN_IN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/robots.txt";
+// Sign-in lands where Google has always sent it; pressing Import moves to `EXTRACT_PAGE`.
+pub const GOOGLE_SIGN_IN_URL: &str =
+    "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/";
 
 /// Standard macOS Safari user-agent so Google Sign-In allows the embedded WebView.
 pub(crate) const SAFARI_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
