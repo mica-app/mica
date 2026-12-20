@@ -1156,6 +1156,7 @@ impl Delegate {
             })
             .collect();
         crate::playlists::drop_hidden_home(&mut ui.input);
+        crate::watched::drop_watched_home(&mut ui.input);
         let plan = crate::timed("home plan", || home::plan(&ui.input));
         let hero = home::hero(&ui.input);
         if plan.is_empty() && hero.is_none() {

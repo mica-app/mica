@@ -327,16 +327,23 @@ impl Delegate {
     pub(crate) fn layout_page_head(&self, cw: f64) {
         let head = self.views().head.clone();
         let inner = cw - 2.0 * PAD;
-        if let Some(t) = tagged(&head, "title") {
-            t.setFrame(rect(PAD, TITLE_Y, (inner - 240.0).max(120.0), TITLE_H));
-        }
         let mut right = cw - PAD;
-        for id in ["action", "action2", "action3"] {
+        for id in [
+            "action", "action2", "action3", "chip0", "chip1", "chip2", "chip3",
+        ] {
             if let Some(b) = tagged(&head, id) {
                 let w = b.frame().size.width;
                 b.setFrame(rect(right - w, TITLE_Y + 4.0, w, 36.0));
                 right -= w + 8.0;
             }
+        }
+        if let Some(t) = tagged(&head, "title") {
+            let room = if right < cw - PAD {
+                right - PAD
+            } else {
+                inner - 240.0
+            };
+            t.setFrame(rect(PAD, TITLE_Y, room.max(120.0), TITLE_H));
         }
         // History's controls share the row with the tabs, right-aligned.
         right = cw - PAD;
@@ -485,6 +492,28 @@ impl Delegate {
     /// Search results: the query as the title, matching channels above the videos.
     fn search_head(&self, q: &str) {
         self.page_title(q);
+        self.head_action("Filters", sel!(searchFilters:), "action", false);
+        for (i, (name, _)) in crate::searchfilter::chips(crate::searchfilter::options_for(q))
+            .into_iter()
+            .enumerate()
+        {
+            let b = pill_button(
+                self.mtm(),
+                &format!("{name}  ×"),
+                self.target(),
+                sel!(searchChip:),
+                false,
+            );
+            b.setTag(i as isize);
+            identify(&b, &format!("chip{i}"));
+            b.setAccessibilityLabel(Some(&NSString::from_str(&format!("Remove filter {name}"))));
+            b.setFrameSize(NSSize::new(
+                b.attributedTitle().size().width.ceil() + 32.0,
+                36.0,
+            ));
+            self.views().head.addSubview(&b);
+        }
+        self.layout_page_head(self.views().head.frame().size.width);
         let chans: Vec<_> = self
             .ivars()
             .search_channels
@@ -590,19 +619,45 @@ impl Delegate {
         let generation = self.ivars().generation.get();
         self.fill_head_for(&Route::Search(q.clone()));
         self.show_status("Loading videos…", false);
+        let opts = crate::searchfilter::options_for(&q);
         crate::runtime().spawn(async move {
-            let r = crate::data::search(&q).await;
+            let r = crate::data::search_with(&q, opts.params().as_deref()).await;
             crate::on_main(move |d| match r {
-                Ok(f) => {
+                Ok(mut f) => {
                     if generation != d.ivars().generation.get() {
                         return;
                     }
+                    #[cfg(feature = "test-hooks")]
+                    eprintln!(
+                        "mica: search {q:?} params={:?}: {} videos, {} channels, {} playlists",
+                        opts.params(),
+                        f.videos.len(),
+                        f.channels.len(),
+                        f.playlists.len()
+                    );
+                    #[cfg(feature = "test-hooks")]
+                    eprintln!(
+                        "mica: search sample {:?}",
+                        f.videos
+                            .iter()
+                            .chain(&f.playlists)
+                            .take(30)
+                            .map(|v| (&v.id, &v.length, &v.published))
+                            .collect::<Vec<_>>()
+                    );
                     crate::ui::set_paging(generation, true, f.continuation.clone());
-                    let nothing =
-                        f.videos.is_empty() && f.shorts.is_empty() && f.channels.is_empty();
+                    let nothing = f.videos.is_empty()
+                        && f.shorts.is_empty()
+                        && f.channels.is_empty()
+                        && f.playlists.is_empty();
+                    let only_channels = f.videos.is_empty() && !f.channels.is_empty();
                     d.set_search_channels(generation, f.channels);
-                    let empty_notice = nothing.then_some(f.notice).flatten();
+                    let empty_notice = nothing.then_some(f.notice.take()).flatten();
+                    f.videos.extend(f.playlists);
                     d.on_videos(generation, Ok(f.videos));
+                    if only_channels {
+                        d.show_status("", false);
+                    }
                     if let Some(notice) = empty_notice {
                         d.show_status(&notice, false);
                     }
@@ -610,6 +665,39 @@ impl Delegate {
                 Err(e) => d.on_videos(generation, Err(e)),
             });
         });
+    }
+
+    /// Search again with other sort and filters; they stay with this query.
+    pub(crate) fn apply_search_options(&self, q: String, o: mica_yt::search_params::SearchOptions) {
+        crate::searchfilter::set(&q, o);
+        self.show(Route::Search(q));
+    }
+
+    pub(crate) fn search_filters_menu(&self, anchor: &NSButton) {
+        let Route::Search(q) = self.ivars().route.borrow().clone() else {
+            return;
+        };
+        let o = crate::searchfilter::options_for(&q);
+        let entries = crate::searchfilter::menu(o, move |o| {
+            let q = q.clone();
+            crate::with_app(|d| d.apply_search_options(q, o));
+        });
+        crate::ui::popup(
+            self.mtm(),
+            &entries,
+            anchor,
+            NSPoint::new(0.0, anchor.bounds().size.height + 4.0),
+        );
+    }
+
+    pub(crate) fn search_chip_removed(&self, i: usize) {
+        let Route::Search(q) = self.ivars().route.borrow().clone() else {
+            return;
+        };
+        let chips = crate::searchfilter::chips(crate::searchfilter::options_for(&q));
+        if let Some((_, o)) = chips.get(i) {
+            self.apply_search_options(q, *o);
+        }
     }
 
     /// Places other than Home. Returns false for the ones

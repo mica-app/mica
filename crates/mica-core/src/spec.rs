@@ -673,7 +673,7 @@ pub const SPECS: &[SettingSpec] = &[
             ("views", "View count")
         ]),
         Some("search_sort"),
-        Soon
+        Now
     ),
     row!(
         "search_filter",
@@ -688,7 +688,7 @@ pub const SPECS: &[SettingSpec] = &[
             ("playlists", "Playlists")
         ]),
         Some("search_filter"),
-        Soon
+        Now
     ),
     row!(
         "notifications_bell",
@@ -1156,7 +1156,7 @@ pub const SPECS: &[SettingSpec] = &[
         "hide_watched",
         Appearance,
         "Hide watched videos",
-        "Feeds skip anything you have watched.",
+        "Home, Subscriptions and search skip videos you have watched. History, Downloads and playlists still show them.",
         &["seen", "history"],
         Toggle,
         Some("hide_watched"),

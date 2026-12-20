@@ -950,6 +950,18 @@ impl Store {
         })
     }
 
+    /// Videos the person has watched: any in history, and any played to 90% or more.
+    pub fn watched_ids(&self) -> Result<Vec<String>> {
+        self.read(|c| {
+            let mut s = c.prepare(
+                "SELECT video_id FROM history WHERE deleted = 0
+                 UNION SELECT video_id FROM progress WHERE deleted = 0
+                   AND (finished = 1 OR (duration_s > 0 AND position_s >= duration_s * 0.9))",
+            )?;
+            collect(s.query_map([], |r| r.get(0))?)
+        })
+    }
+
     pub fn hidden_videos(&self) -> Result<Vec<String>> {
         self.read(|c| {
             let mut s = c.prepare("SELECT video_id FROM hidden_video WHERE deleted = 0")?;
@@ -1189,6 +1201,17 @@ mod tests {
         s.save_progress("aaaaaaaaaaa", 595.0, 600.0).unwrap();
         assert_eq!(s.resume_position("aaaaaaaaaaa").unwrap(), None);
         assert_eq!(s.resume_position("bbbbbbbbbbb").unwrap(), None);
+    }
+
+    #[test]
+    fn watched_means_in_history_or_nearly_finished() {
+        let (_t, s) = store("watched");
+        s.add_history(&vid("aaaaaaaaaaa", "UCa", 1), 0.0).unwrap();
+        s.save_progress("bbbbbbbbbbb", 560.0, 600.0).unwrap();
+        s.save_progress("ccccccccccc", 300.0, 600.0).unwrap();
+        let mut w = s.watched_ids().unwrap();
+        w.sort();
+        assert_eq!(w, ["aaaaaaaaaaa", "bbbbbbbbbbb"]);
     }
 
     #[test]

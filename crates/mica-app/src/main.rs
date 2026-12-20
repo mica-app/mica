@@ -46,6 +46,7 @@ mod playlists;
 mod preview;
 mod profiles;
 mod richtext;
+mod searchfilter;
 mod settings;
 mod shorts;
 #[allow(dead_code)] // the in-memory stub is for tests and examples
@@ -62,6 +63,7 @@ mod theme;
 mod ui;
 mod updater;
 mod watch;
+mod watched;
 mod watchside;
 
 use std::cell::OnceCell;

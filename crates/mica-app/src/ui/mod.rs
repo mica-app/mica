@@ -838,6 +838,24 @@ define_class!(
             guard(|| crate::playlists::new_playlist(self, None))
         }
 
+        #[unsafe(method(searchFilters:))]
+        fn search_filters_clicked(&self, s: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = s {
+                    self.search_filters_menu(b);
+                }
+            })
+        }
+
+        #[unsafe(method(searchChip:))]
+        fn search_chip_clicked(&self, s: Option<&NSButton>) {
+            guard(|| {
+                if let Some(b) = s {
+                    self.search_chip_removed(b.tag() as usize);
+                }
+            })
+        }
+
         #[unsafe(method(playlistPlay:))]
         fn playlist_play_clicked(&self, _s: Option<&AnyObject>) {
             guard(|| {
@@ -1219,6 +1237,10 @@ fn test_settings_later(spec: String) {
                 let j = serde_json::Value::String(v.into());
                 let n = v.parse::<u8>().ok();
                 match k {
+                    "hide_watched" => {
+                        s.set::<HideWatched>(v == "on");
+                        true
+                    }
                     "theme" => serde_json::from_value(j).map(|x| s.set::<Theme>(x)).is_ok(),
                     "appearance" => serde_json::from_value(j)
                         .map(|x| s.set::<Appearance>(x))
@@ -1514,6 +1536,12 @@ impl Delegate {
                 self.load_shelf();
                 if *self.ivars().route.borrow() == Route::Home {
                     self.views().grid.reloadData();
+                }
+            }
+            "hide_watched" => {
+                let r = self.ivars().route.borrow().clone();
+                if self.hides_watched_here() || r == Route::Home {
+                    self.show(r);
                 }
             }
             "history_retention" => self.prune_history(),
@@ -2469,7 +2497,7 @@ impl Delegate {
 
     /// Build the screen for `route`. The previous screen's data and images go: only the
     /// route values stay in the back list.
-    fn show(&self, route: Route) {
+    pub(crate) fn show(&self, route: Route) {
         crate::lockpage::clear_notice();
         // A locked place is not built: a notice says so, and nothing is requested.
         let locked = crate::lockin::blocked(&route);
@@ -2754,11 +2782,17 @@ impl Delegate {
                         p.token = f.continuation.clone();
                     }
                 });
+                let mut videos = f.videos;
+                videos.extend(f.playlists);
+                if self.hides_watched_here() {
+                    crate::watched::drop_watched(&mut videos);
+                }
+                let before = self.ivars().items.borrow().len();
                 {
                     let mut items = self.ivars().items.borrow_mut();
                     let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
                     let head = self.ivars().head_page.borrow();
-                    items.extend(f.videos.into_iter().filter(|v| !seen.contains(&v.id)).map(
+                    items.extend(videos.into_iter().filter(|v| !seen.contains(&v.id)).map(
                         |mut v| {
                             if let (true, Some(h)) = (v.channel.is_empty(), head.as_ref()) {
                                 v.channel = h.title.clone();
@@ -2769,6 +2803,10 @@ impl Delegate {
                     ));
                 }
                 self.views().grid.reloadData();
+                // A page of nothing but watched videos would leave no scroll to ask for more.
+                if self.ivars().items.borrow().len() == before {
+                    self.more_page(before);
+                }
                 #[cfg(any(debug_assertions, feature = "test-hooks"))]
                 eprintln!(
                     "mica: next page loaded, {} videos now",
@@ -2863,32 +2901,27 @@ impl Delegate {
         {
             self.store_page("home", items);
         }
-        let is_downloads = matches!(
-            *self.ivars().route.borrow(),
-            Route::Page(i) if SIDE[i] == "Downloads"
-        );
-        if !is_downloads
-            && state::get::<mica_core::settings::HideWatched>()
-            && let Ok(items) = r
-        {
-            state::with_store(
-                |s| s.history(5000),
-                move |d, seen| {
-                    let seen: std::collections::HashSet<String> = seen
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|h| h.video_id)
-                        .collect();
-                    let items = items
-                        .into_iter()
-                        .filter(|v| !seen.contains(&v.id))
-                        .collect();
-                    d.show_videos(generation, Ok(items));
-                },
-            );
-            return;
-        }
+        let r = r.map(|mut items| {
+            if self.hides_watched_here() {
+                crate::watched::drop_watched(&mut items);
+            }
+            #[cfg(feature = "test-hooks")]
+            eprintln!("mica: on_videos keeps {} videos", items.len());
+            items
+        });
         self.show_videos(generation, r);
+    }
+
+    /// Hide watched applies to Subscriptions and search (Home filters its own lists).
+    fn hides_watched_here(&self) -> bool {
+        match &*self.ivars().route.borrow() {
+            Route::Page(i) => SIDE[*i] == "Subscriptions",
+            Route::Search(q) => {
+                crate::searchfilter::options_for(q).kind
+                    != Some(mica_yt::search_params::Kind::Playlist)
+            }
+            _ => false,
+        }
     }
 
     fn show_videos(&self, generation: u64, r: Result<Vec<VideoItem>, YtError>) {

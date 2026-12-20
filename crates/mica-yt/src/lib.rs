@@ -9,6 +9,7 @@ pub mod feed;
 pub mod hls;
 pub mod innertube;
 pub mod rss;
+pub mod search_params;
 pub mod sidx;
 pub mod storyboard;
 pub mod timedtext;

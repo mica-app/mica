@@ -44,6 +44,9 @@ pub struct Feed {
     pub videos: Vec<VideoItem>,
     pub shorts: Vec<VideoItem>,
     pub channels: Vec<ChannelItem>,
+    /// Playlists found by a search for them, one card each: the first video's id, the
+    /// playlist's title and "683 videos" in `views`.
+    pub playlists: Vec<VideoItem>,
     pub continuation: Option<String>,
     pub notice: Option<String>,
 }
@@ -433,6 +436,38 @@ fn lockup(l: &Value, want: u64) -> Option<VideoItem> {
     })
 }
 
+fn playlist_lockup(l: &Value, want: u64) -> Option<VideoItem> {
+    if l["contentType"] != "LOCKUP_CONTENT_TYPE_PLAYLIST" {
+        return None;
+    }
+    let id = video_id(find(l, "watchEndpoint")?["videoId"].as_str()?)?;
+    let md = &l["metadata"]["lockupMetadataViewModel"];
+    let rows = md["metadata"]["contentMetadataViewModel"]["metadataRows"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    let parts: Vec<String> = rows
+        .flat_map(|r| r["metadataParts"].as_array().into_iter().flatten())
+        .filter_map(|p| text(&p["text"]))
+        .collect();
+    let thumbs = &l["contentImage"]["collectionThumbnailViewModel"]["primaryThumbnail"]["thumbnailViewModel"];
+    Some(VideoItem {
+        id: id.into(),
+        title: text(&md["title"]).unwrap_or_default(),
+        channel: parts
+            .first()
+            .map(|p| clean(p, NAME_MAX, false))
+            .unwrap_or_default(),
+        channel_id: channel_id_in(&md["metadata"]),
+        views: find(thumbs, "thumbnailBadgeViewModel")
+            .and_then(|b| b["text"].as_str())
+            .map(|b| clean(b, NAME_MAX, false)),
+        published: parts.iter().find(|p| p.starts_with("Updated")).cloned(),
+        thumbnail: card_thumb(&thumbs["image"]["sources"], id, want),
+        ..VideoItem::default()
+    })
+}
+
 fn short_lockup(s: &Value) -> Option<VideoItem> {
     let id = find(s, "reelWatchEndpoint")
         .and_then(|r| r["videoId"].as_str())
@@ -784,11 +819,14 @@ impl<'de> serde::de::Visitor<'de> for Node<'_> {
                         }
                     }
                 }
-                Key::Lockup => self
-                    .st
-                    .feed
-                    .videos
-                    .extend(lockup(&m.next_value_seed(Pruned { ..item })?, GRID_THUMB_W)),
+                Key::Lockup => {
+                    let l = m.next_value_seed(Pruned { ..item })?;
+                    self.st.feed.videos.extend(lockup(&l, GRID_THUMB_W));
+                    self.st
+                        .feed
+                        .playlists
+                        .extend(playlist_lockup(&l, GRID_THUMB_W));
+                }
                 Key::ShortLockup => self
                     .st
                     .feed
@@ -904,7 +942,10 @@ fn collect(v: &Value, f: &mut Feed, want: u64) {
                             }
                         }
                     }
-                    "lockupViewModel" => f.videos.extend(lockup(x, want)),
+                    "lockupViewModel" => {
+                        f.videos.extend(lockup(x, want));
+                        f.playlists.extend(playlist_lockup(x, want));
+                    }
                     "shortsLockupViewModel" => f.shorts.extend(short_lockup(x)),
                     "reelItemRenderer" => f.shorts.extend(reel_item(x)),
                     "channelRenderer" => f.channels.extend(channel_renderer(x)),
