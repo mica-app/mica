@@ -5,6 +5,8 @@
 
 use std::ffi::{CStr, CString, c_char, c_void};
 
+// Without the Swift library (an older SDK, as on CI) only `Unsupported` is ever made.
+#[cfg_attr(not(mica_speech), allow(dead_code))]
 pub(crate) enum Status {
     /// Ready; the system's name for the language.
     Installed(String),
@@ -68,7 +70,8 @@ pub(crate) fn status(lang: &str) -> Status {
     }
     #[cfg(not(mica_speech))]
     {
-        let _ = (lang, CString::new(""), CStr::from_bytes_with_nul(b"\0"));
+        let _: (&str, &CStr) = (lang, c"");
+        let _ = CString::new("");
         Status::Unsupported
     }
 }
