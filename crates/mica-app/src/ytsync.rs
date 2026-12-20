@@ -428,6 +428,30 @@ thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
     static RUNNING: Cell<bool> = const { Cell::new(false) };
     static TIMERS: RefCell<Vec<Box<dyn std::any::Any>>> = const { RefCell::new(Vec::new()) };
+    /// Counts profile switches, so a run's answer that arrives after one is dropped.
+    static EPOCH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A profile switch: end the run and the schedule of the profile left. `begin` starts the
+/// new profile's.
+pub fn reset() {
+    EPOCH.with(|e| e.set(e.get().wrapping_add(1)));
+    #[cfg(target_os = "macos")]
+    TIMERS.with_borrow_mut(|t| {
+        for b in t.drain(..) {
+            if let Ok(timer) = b.downcast::<objc2::rc::Retained<objc2_foundation::NSTimer>>() {
+                timer.invalidate();
+            }
+        }
+    });
+    RUNNING.with(|r| r.set(false));
+    RUN.with(|r| *r.borrow_mut() = None);
+    #[cfg(target_os = "macos")]
+    mac::teardown();
+}
+
+fn epoch() -> u32 {
+    EPOCH.with(Cell::get)
 }
 
 fn now_ms() -> i64 {
@@ -530,16 +554,20 @@ fn start(manual: bool, home_only: bool) {
             ..Run::default()
         });
     });
+    let (profile, store, asked_in) = (
+        crate::profiles::active_id(),
+        crate::startup::store(),
+        epoch(),
+    );
     crate::runtime().spawn(async move {
-        let loaded = tokio::task::spawn_blocking(|| {
-            let saved = session_store().get(crate::profiles::active_id());
-            let recent = crate::startup::store()
-                .map(|s| recent_history(s))
-                .unwrap_or_default();
+        let loaded = tokio::task::spawn_blocking(move || {
+            let saved = session_store().get(&profile);
+            let recent = store.map(|s| recent_history(&s)).unwrap_or_default();
             (saved, recent)
         })
         .await;
         crate::on_main(move |_| match loaded {
+            _ if asked_in != epoch() => {}
             Ok((Ok(Some(saved)), recent)) => {
                 let cookies = unpack(&saved);
                 if cookies.is_empty() {
@@ -629,14 +657,19 @@ fn on_message(json: String) {
                     r.last_seen |= last;
                 }
             });
+            let (store, asked_in) = (crate::startup::store(), epoch());
             crate::runtime().spawn(async move {
                 let saved = tokio::task::spawn_blocking(move || {
-                    let s = crate::startup::store().ok_or("no database")?;
-                    save_part(s, &json)
+                    let s = store.ok_or("no database")?;
+                    save_part(&s, &json)
                 })
                 .await
                 .unwrap_or_else(|_| Err("task failed".into()));
-                crate::on_main(move |_| part_saved(saved));
+                crate::on_main(move |_| {
+                    if asked_in == epoch() {
+                        part_saved(saved)
+                    }
+                });
             });
         }
         Event::Log(l) => eprintln!("mica: sync: {l}"),
@@ -699,7 +732,7 @@ pub fn opt_in(cookies: Vec<Cookie>) {
     };
     crate::runtime().spawn(async move {
         let saved = tokio::task::spawn_blocking(move || {
-            session_store().put(crate::profiles::active_id(), &packed)
+            session_store().put(&crate::profiles::active_id(), &packed)
         })
         .await
         .unwrap_or_else(|_| Err("task failed".into()));
@@ -737,7 +770,7 @@ pub fn forget() {
     RUNNING.with(|r| r.set(false));
     #[cfg(target_os = "macos")]
     mac::teardown();
-    delete_for_profile(crate::profiles::active_id());
+    delete_for_profile(&crate::profiles::active_id());
 }
 
 /// The switch in Settings: turning it off pauses nothing half-way, it forgets; turning it
@@ -803,7 +836,7 @@ fn test_setup() -> Option<f64> {
     };
     let packed = pack(vec![c("SAPISID"), c("__Secure-3PAPISID"), c("SID")])?;
     session_store()
-        .put(crate::profiles::active_id(), &packed)
+        .put(&crate::profiles::active_id(), &packed)
         .ok()?;
     use mica_core::settings::SyncYoutube;
     crate::state::settings().set::<SyncYoutube>(true);

@@ -440,6 +440,20 @@ impl Delegate {
         true
     }
 
+    /// A profile switch: take Home apart and forget what it kept for the way back, what is
+    /// waiting to be built and the Undo for the old profile's removed rows.
+    pub(super) fn home_reset_for_profile(&self) {
+        KEPT.set(None);
+        ROWS_WAITING.with_borrow_mut(Vec::clear);
+        REMOVED.with_borrow_mut(|r| *r = None);
+        UNDO_ACTION.with_borrow_mut(|a| *a = None);
+        UNDO_SEQ.set(UNDO_SEQ.get() + 1);
+        if let Some(bar) = UNDO_BAR.with_borrow_mut(Option::take) {
+            bar.removeFromSuperview();
+        }
+        self.home_close();
+    }
+
     pub(super) fn home_close(&self) {
         ROW_BUILD.set(ROW_BUILD.get() + 1);
         let ui = self.ivars().home.borrow_mut().take();

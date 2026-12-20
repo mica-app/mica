@@ -142,6 +142,21 @@ thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
+/// A profile switch: the feed the next Shorts opens continues is the old profile's.
+pub(crate) fn reset_feed() {
+    FEED.with_borrow_mut(|f| *f = Feed::default());
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    FEED.with_borrow_mut(|f| f.items.push(VideoItem::default()));
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    FEED.with_borrow(|f| !f.items.is_empty())
+}
+
 fn with<R>(f: impl FnOnce(&mut Sess) -> R) -> Option<R> {
     SESS.with_borrow_mut(|s| s.as_mut().map(f))
 }

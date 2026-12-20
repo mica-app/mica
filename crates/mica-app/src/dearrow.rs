@@ -27,6 +27,21 @@ struct Book {
 
 thread_local!(static BOOK: RefCell<Book> = RefCell::new(Book::default()));
 
+/// A profile switch: what was asked for in the profile left (and what is queued) goes.
+pub(crate) fn reset() {
+    BOOK.with_borrow_mut(|b| *b = Book::default());
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    BOOK.with_borrow_mut(|b| b.queued.push("a".into()));
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    BOOK.with_borrow(|b| !b.queued.is_empty() || !b.known.is_empty())
+}
+
 fn enabled() -> bool {
     state::get::<ClickbaitFilter>()
 }

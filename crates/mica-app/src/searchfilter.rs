@@ -13,6 +13,21 @@ thread_local! {
     static CURRENT: RefCell<Option<(String, SearchOptions)>> = const { RefCell::new(None) };
 }
 
+/// A profile switch: the search on screen is gone, its filters with it.
+pub(crate) fn reset() {
+    CURRENT.with_borrow_mut(|c| *c = None);
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    CURRENT.with_borrow_mut(|c| *c = Some(("q".into(), SearchOptions::default())));
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    CURRENT.with_borrow(Option::is_some)
+}
+
 /// The options a new search starts with: the two settings.
 fn defaults() -> SearchOptions {
     let o = SearchOptions {

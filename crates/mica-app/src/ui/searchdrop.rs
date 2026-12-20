@@ -67,6 +67,30 @@ thread_local! {
     static FOCUS_NEXT: Cell<bool> = const { Cell::new(false) };
 }
 
+/// A profile switch: recent searches, suggestions and what was typed belong to the profile
+/// left (the views go with the window's rebuild).
+pub(crate) fn reset() {
+    ST.with_borrow_mut(|s| {
+        if let Some(t) = s.task.take() {
+            t.abort();
+        }
+        *s = State::default();
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    ST.with_borrow_mut(|s| {
+        s.recents.push("a".into());
+        s.cache.insert("a".into(), vec!["b".into()]);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    ST.with_borrow(|s| !s.recents.is_empty() || !s.cache.is_empty())
+}
+
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]

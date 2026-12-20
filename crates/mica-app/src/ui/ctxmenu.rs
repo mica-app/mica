@@ -221,6 +221,23 @@ thread_local! {
     static SEEN: RefCell<HashMap<String, VideoItem>> = RefCell::new(HashMap::new());
 }
 
+/// A profile switch: the rows noted from the old profile's History and video pages.
+pub(crate) fn reset() {
+    SEEN.with_borrow_mut(HashMap::clear);
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    SEEN.with_borrow_mut(|s| {
+        s.insert("a".into(), VideoItem::default());
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    SEEN.with_borrow(|s| !s.is_empty())
+}
+
 /// Remember a row of the video page or History, which carries no list of its own.
 pub(crate) fn note(v: &VideoItem) {
     SEEN.with_borrow_mut(|s| {
@@ -683,7 +700,7 @@ pub(crate) fn test_run() {
     crate::runtime().spawn(async {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         crate::on_main(|d| {
-            let Some(s) = crate::startup::store().cloned() else {
+            let Some(s) = crate::startup::store() else {
                 return eprintln!("ctx: no store");
             };
             let v = |n: u32| mica_store::VideoRow {

@@ -127,12 +127,23 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         .create(dir)
 }
 
-/// The app's picture store (under the data folder); `None` without a data folder.
-pub fn store() -> Option<&'static Store> {
-    static STORE: std::sync::OnceLock<Option<Store>> = std::sync::OnceLock::new();
-    STORE
-        .get_or_init(|| crate::startup::data_folder().map(|d| Store::new(d.join("pictures"))))
-        .as_ref()
+/// The picture store of the profile in use (under its data folder); `None` without a data
+/// folder. Follows a profile switch: the store is made again when the folder changes.
+pub fn store() -> Option<std::sync::Arc<Store>> {
+    static STORE: std::sync::Mutex<Option<(PathBuf, std::sync::Arc<Store>)>> =
+        std::sync::Mutex::new(None);
+    let dir = crate::startup::data_folder()?.join("pictures");
+    let mut cur = STORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((d, s)) = cur.as_ref()
+        && *d == dir
+    {
+        return Some(s.clone());
+    }
+    let s = std::sync::Arc::new(Store::new(dir.clone()));
+    *cur = Some((dir, s.clone()));
+    Some(s)
 }
 
 /// Clear the saved pictures: the one function for Clear history and the cache button.

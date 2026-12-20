@@ -75,7 +75,7 @@ define_class!(
                     return;
                 }
                 if id != OWN {
-                    surface::apply_surface(state::settings(), &id);
+                    surface::apply_surface(&state::settings(), &id);
                 }
                 self.after();
             })
@@ -87,7 +87,7 @@ define_class!(
                 let Some(id) = b.and_then(|b| b.identifier()).map(|s| s.to_string()) else {
                     return;
                 };
-                surface::apply_colour(state::settings(), &id);
+                surface::apply_colour(&state::settings(), &id);
                 self.after();
             })
         }
@@ -96,7 +96,7 @@ define_class!(
         fn text(&self, b: Option<&NSButton>) {
             guard(|| {
                 if let Some(b) = b {
-                    surface::set_picture_text(state::settings(), b.tag() == 1);
+                    surface::set_picture_text(&state::settings(), b.tag() == 1);
                     self.after();
                 }
             })

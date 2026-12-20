@@ -364,6 +364,26 @@ thread_local! {
     static SPACES: std::cell::RefCell<Option<Spaces>> = const { std::cell::RefCell::new(None) };
 }
 
+/// A profile switch: one Home space again; the new profile's saved spaces come back by
+/// `spaces_restore`.
+pub(crate) fn reset() {
+    SPACES.with_borrow_mut(|s| *s = None);
+    STORED.set(false);
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    with(|s| {
+        s.add(Space::new(Route::Search("x".into()), "x"), true);
+    });
+    STORED.set(true);
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    SPACES.with_borrow(Option::is_some) || STORED.get()
+}
+
 /// Run `f` on the spaces (made on first use with Home). Never call anything that can
 /// reach `with` again from inside `f`, and never run a menu or a dialog in it.
 pub(crate) fn with<R>(f: impl FnOnce(&mut Spaces) -> R) -> R {

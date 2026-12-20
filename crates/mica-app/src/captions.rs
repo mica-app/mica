@@ -247,6 +247,12 @@ pub(crate) fn clear() {
     }
 }
 
+/// A profile switch: the place and size held back while history was paused or private.
+pub(crate) fn reset_profile() {
+    HELD_PLACE.set(None);
+    HELD_SIZE.set(None);
+}
+
 pub(crate) fn set_text(t: String) {
     if TEXT.with_borrow(|s| *s == t) {
         return;

@@ -44,7 +44,7 @@ pub(crate) fn rows(feed: &RssFeed) -> Vec<VideoRow> {
 /// Refresh every subscription that is due, then call `done` on the main thread. Does
 /// nothing (and never calls `done`) if a refresh is already running.
 pub fn refresh(done: impl FnOnce(&Delegate, Report) + Send + 'static) {
-    let (Some(store), Some(yt)) = (crate::startup::store().cloned(), crate::yt()) else {
+    let (Some(store), Some(yt)) = (crate::startup::store(), crate::yt()) else {
         return;
     };
     if RUNNING.swap(true, Ordering::AcqRel) {

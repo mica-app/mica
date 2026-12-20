@@ -277,6 +277,11 @@ thread_local! {
     static LIVE: RefCell<Option<Retained<Card>>> = const { RefCell::new(None) };
 }
 
+/// A profile switch: the card on screen belonged to the old profile's Home.
+pub(super) fn reset() {
+    LIVE.with_borrow_mut(|c| *c = None);
+}
+
 /// Remove a category through the card on screen (with its Undo line).
 pub(super) fn remove_named(name: &str) {
     if let Some(c) = LIVE.with_borrow(Clone::clone) {

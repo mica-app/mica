@@ -502,6 +502,14 @@ pub(crate) fn leave() {
     }
 }
 
+/// A profile switch: close the page and forget every card built for the old profile.
+pub(crate) fn reset() {
+    leave();
+    home_card::reset();
+    PENDING_SECTION.set(None);
+    PENDING.set(None);
+}
+
 /// Place the page in the main window's content area (called by `relayout`).
 pub(crate) fn layout(x: f64, w: f64, h: f64) {
     let Some(c) = CURRENT.with(|c| c.borrow().clone()) else {
@@ -1379,7 +1387,7 @@ impl Controller {
                     "Reset your look?",
                     "Theme, layout, sidebar and shortcuts go back to their defaults. Your history and downloads stay.",
                 ) {
-                    mica_core::look::reset(crate::state::settings());
+                    mica_core::look::reset(&crate::state::settings());
                     crate::menus::refresh(mtm);
                     self.render();
                 }
@@ -1476,7 +1484,7 @@ fn export_look(mtm: MainThreadMarker) {
     let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
         return;
     };
-    let file = mica_core::look::export(crate::state::settings());
+    let file = mica_core::look::export(&crate::state::settings());
     let saved = serde_json::to_vec_pretty(&file)
         .ok()
         .is_some_and(|b| std::fs::write(&path, b).is_ok());
@@ -1510,7 +1518,7 @@ pub(super) fn choose_picture(mtm: MainThreadMarker) -> bool {
         return false;
     }
     let bright = crate::background::picture_brightness(&path).unwrap_or(60);
-    mica_core::surface::apply_picture(crate::state::settings(), &path, bright);
+    mica_core::surface::apply_picture(&crate::state::settings(), &path, bright);
     true
 }
 
@@ -1532,7 +1540,7 @@ fn import_look(mtm: MainThreadMarker) {
         .and_then(|_| std::fs::read_to_string(&path).ok());
     let result = text
         .and_then(|t| serde_json::from_str(&t).ok())
-        .map(|v| mica_core::look::import(crate::state::settings(), &v));
+        .map(|v| mica_core::look::import(&crate::state::settings(), &v));
     let (title, detail) = match result {
         Some(Ok(n)) => ("Look imported", format!("{n} settings were applied.")),
         Some(Err(e)) => ("Could not import", e.to_string()),

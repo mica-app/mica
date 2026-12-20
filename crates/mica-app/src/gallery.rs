@@ -118,13 +118,13 @@ thread_local! {
 /// settings change.
 pub fn apply(id: &str) {
     if let Some(t) = themes::find(id) {
-        themes::apply(crate::state::settings(), t);
+        themes::apply(&crate::state::settings(), t);
         crate::customize::redraw_open();
     }
 }
 
 fn reset_default() {
-    themes::reset(crate::state::settings());
+    themes::reset(&crate::state::settings());
     crate::customize::redraw_open();
 }
 
@@ -139,7 +139,7 @@ pub fn refresh_all() {
 }
 
 fn current_id() -> String {
-    themes::current(crate::state::settings()).map_or(String::new(), |t| t.id.to_owned())
+    themes::current(&crate::state::settings()).map_or(String::new(), |t| t.id.to_owned())
 }
 
 /// `MICA_TEST_GALLERY=text` starts the gallery filtered, for hidden screenshot runs.

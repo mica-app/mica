@@ -215,6 +215,11 @@ pub(crate) fn active() -> bool {
     info().is_some()
 }
 
+/// A profile switch: the lock belongs to the profile left; `load` reads the new one's.
+pub(crate) fn reset() {
+    gate(|g| *g = Gate::default());
+}
+
 /// Read the stored lock when Mica starts; time that passed while it was closed counts.
 pub(crate) fn load(d: &Delegate) {
     #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -658,5 +663,14 @@ mod tests {
         assert!(device_failed());
         assert!(wait_left().is_some());
         gate(|g| *g = Gate::default());
+    }
+
+    #[test]
+    fn a_profile_switch_drops_the_lock_of_the_profile_left() {
+        with_global(&[What::Shorts], || {
+            assert!(info().is_some());
+            reset();
+            assert!(info().is_none());
+        });
     }
 }

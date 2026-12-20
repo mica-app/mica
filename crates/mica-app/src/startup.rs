@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use mica_core::Settings;
 use mica_core::settings::MemoryBackend;
@@ -58,25 +58,78 @@ pub fn data_folder() -> Option<PathBuf> {
     crate::profiles::active().map(|a| a.dir.clone())
 }
 
+/// What a lock holds: poisoning only means another thread panicked, the data is intact.
+fn read<T>(l: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    l.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write<T>(l: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    l.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The profile in use's database and settings. Swapped by [`swap_profile`]; callers take an
+/// `Arc` clone and never keep it across a switch, so a switch cannot leave one profile's
+/// store in the hands of another's code (a task that started before keeps writing to the
+/// store it started with, which is the right one).
+static STORE: RwLock<Option<Option<Arc<Store>>>> = RwLock::new(None);
+static SETTINGS: RwLock<Option<Arc<Settings>>> = RwLock::new(None);
+
+fn open_store() -> Option<Arc<Store>> {
+    let dir = data_folder().or_else(|| {
+        eprintln!("mica: no data folder (HOME is not set)");
+        None
+    })?;
+    let opened = crate::profiles::make_private_dir(&dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| Store::open(&dir.join("mica.db")).map_err(|e| e.to_string()));
+    opened
+        .map(Arc::new)
+        .inspect_err(|e| eprintln!("mica: could not open the database: {e}"))
+        .ok()
+}
+
 /// The app's database, opened on first use; `None` (logged once) if it cannot be opened,
 /// in which case settings stay in memory for this run.
-pub fn store() -> Option<&'static Arc<Store>> {
-    static STORE: OnceLock<Option<Arc<Store>>> = OnceLock::new();
-    STORE
-        .get_or_init(|| {
-            let dir = data_folder().or_else(|| {
-                eprintln!("mica: no data folder (HOME is not set)");
-                None
-            })?;
-            let opened = crate::profiles::make_private_dir(&dir)
-                .map_err(|e| e.to_string())
-                .and_then(|()| Store::open(&dir.join("mica.db")).map_err(|e| e.to_string()));
-            opened
-                .map(Arc::new)
-                .inspect_err(|e| eprintln!("mica: could not open the database: {e}"))
-                .ok()
-        })
-        .as_ref()
+pub fn store() -> Option<Arc<Store>> {
+    if let Some(s) = read(&STORE).as_ref() {
+        return s.clone();
+    }
+    write(&STORE).get_or_insert_with(open_store).clone()
+}
+
+/// Stores left by a switch that have not finished closing (their writer still runs).
+static CLOSING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Close a store left by a switch, off the main thread: wait until nothing else holds it
+/// (a task that started before the switch), then drop it, which finishes its queued
+/// writes. The counter lets [`wait_closed`] hold back opening the same file again, and
+/// quitting.
+pub fn close_later(store: Arc<Store>) {
+    CLOSING.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    crate::runtime().spawn_blocking(move || {
+        let mut store = store;
+        for _ in 0..250 {
+            match Arc::try_unwrap(store) {
+                Ok(s) => {
+                    drop(s);
+                    break;
+                }
+                Err(shared) => {
+                    store = shared;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+        }
+        CLOSING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    });
+}
+
+/// Wait (at most `max`) for the stores left by switches to finish closing.
+pub fn wait_closed(max: std::time::Duration) {
+    let start = std::time::Instant::now();
+    while CLOSING.load(std::sync::atomic::Ordering::Acquire) > 0 && start.elapsed() < max {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 /// Stored settings that change at launch, before anything reads them: a private session
@@ -99,26 +152,44 @@ fn launch_fixups(rows: &[(String, String)]) -> Vec<(&'static str, &'static str)>
     writes
 }
 
-pub fn settings() -> &'static Arc<Settings> {
-    static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
-    SETTINGS.get_or_init(|| {
-        let s = match store() {
-            Some(s) => {
-                if let Ok(rows) = s.setting_rows() {
-                    for (k, v) in launch_fixups(&rows) {
-                        if s.put_setting(k, v).is_err() {
-                            eprintln!("mica: could not update setting {k} at launch");
-                        }
+/// The settings over `store`, with the launch fixups applied.
+fn open_settings(store: Option<&Arc<Store>>) -> Arc<Settings> {
+    let s = match store {
+        Some(s) => {
+            if let Ok(rows) = s.setting_rows() {
+                for (k, v) in launch_fixups(&rows) {
+                    if s.put_setting(k, v).is_err() {
+                        eprintln!("mica: could not update setting {k} at launch");
                     }
                 }
-                Settings::new(StoreSettings(s.clone()))
             }
-            None => Settings::new(MemoryBackend::default()),
-        };
-        let existing = s.get_raw(intro::KEY_INTRO_DONE) == Some(Value::Bool(true));
-        mica_core::themes::switch_to_stone_once(&s, existing);
-        Arc::new(s)
-    })
+            Settings::new(StoreSettings(s.clone()))
+        }
+        None => Settings::new(MemoryBackend::default()),
+    };
+    let existing = s.get_raw(intro::KEY_INTRO_DONE) == Some(Value::Bool(true));
+    mica_core::themes::switch_to_stone_once(&s, existing);
+    Arc::new(s)
+}
+
+pub fn settings() -> Arc<Settings> {
+    if let Some(s) = read(&SETTINGS).as_ref() {
+        return s.clone();
+    }
+    let store = store();
+    write(&SETTINGS)
+        .get_or_insert_with(|| open_settings(store.as_ref()))
+        .clone()
+}
+
+/// Put an opened profile's database and its settings in place of the ones in use; the old
+/// ones are returned so the caller closes them off the main thread (dropping a store waits
+/// for its writer).
+pub fn swap_profile(store: Arc<Store>) -> (Option<Arc<Store>>, Option<Arc<Settings>>) {
+    let settings = open_settings(Some(&store));
+    let old_store = write(&STORE).replace(Some(store)).flatten();
+    let old_settings = write(&SETTINGS).replace(settings);
+    (old_store, old_settings)
 }
 
 /// The string-keyed view of the real settings that the launch animation and the intro use.
@@ -217,7 +288,7 @@ pub fn begin(mtm: MainThreadMarker, window: &NSWindow) {
 }
 
 fn sink() -> Rc<dyn SettingsSink> {
-    Rc::new(CoreSink(settings().clone()))
+    Rc::new(CoreSink(settings()))
 }
 
 /// Help → Replay the intro (command `help.intro`).

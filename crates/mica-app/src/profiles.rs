@@ -2,14 +2,15 @@
 //! `mica.db` and picture store, so nothing of one can reach another through a forgotten
 //! filter. The existing data folder is the first profile and is never moved or rewritten;
 //! the others live in `profiles/<id>/` beside it. `profiles.json` in the top folder lists
-//! them. A switch relaunches the app into the chosen profile (see [`relaunch`]): the store,
-//! the settings and every cache are process-wide, so a fresh process is the one switch
-//! that cannot leak.
+//! them. A switch happens in place (`settings::profiles_card::switch_to`): the store and the
+//! settings in `startup` are swapped, and every in-memory cache holding the old profile's
+//! data is emptied. `--profile=<id>` still starts the app in a profile.
 
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use mica_store::{Store, StoreError};
 use serde_json::{Value, json};
@@ -24,7 +25,6 @@ pub const COLOURS: [&str; 6] = ["amber", "highlighter", "blue", "teal", "green",
 
 const FILE: &str = "profiles.json";
 const FLAG_PROFILE: &str = "--profile=";
-const FLAG_PARENT: &str = "--relaunch-from=";
 
 /// Settings kept the same in every profile: copied from the profile being left into the one
 /// being entered at every switch, and into a new profile when it is made.
@@ -621,34 +621,71 @@ pub fn choose<'a>(reg: &'a Registry, asked: Option<&str>) -> &'a str {
         .map_or(FIRST, |p| p.id.as_str())
 }
 
-/// The profile this run uses, decided once from the data folder and the arguments.
-pub fn active() -> Option<&'static Active> {
-    static ACTIVE: OnceLock<Option<Active>> = OnceLock::new();
-    ACTIVE
-        .get_or_init(|| {
-            let top = crate::startup::top_folder()?;
-            let args: Vec<String> = std::env::args().collect();
-            let mut reg = Registry::load(&top);
-            let id = choose(&reg, profile_flag(&args)).to_owned();
-            let dir = dir_of(&top, &id)?;
-            // Only a person who has made profiles has a list to keep up to date.
-            if reg.intact && top.join(FILE).exists() {
-                reg.last.clone_from(&id);
-                let t = now_ms();
-                if let Some(p) = reg.profiles.iter_mut().find(|p| p.id == id) {
-                    p.last_used = t;
-                }
-                if reg.save(&top).is_err() {
-                    eprintln!("mica: could not save the profile list");
-                }
-            }
-            Some(Active { id, dir, top })
-        })
-        .as_ref()
+static ACTIVE: RwLock<Option<Option<Arc<Active>>>> = RwLock::new(None);
+/// Counts the switches: a task started before one compares it to drop its answer.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub fn epoch() -> u64 {
+    EPOCH.load(Ordering::Acquire)
 }
 
-pub fn active_id() -> &'static str {
-    active().map_or(FIRST, |a| a.id.as_str())
+/// Make `id` the profile in use and write the list's `last` and its `last_used`. Only a
+/// person who has made profiles has a list to keep up to date.
+fn activate(top: &Path, mut reg: Registry, id: &str) -> Option<Active> {
+    let dir = dir_of(top, id)?;
+    if reg.intact && top.join(FILE).exists() {
+        reg.last = id.to_owned();
+        let t = now_ms();
+        if let Some(p) = reg.profiles.iter_mut().find(|p| p.id == id) {
+            p.last_used = t;
+        }
+        if reg.save(top).is_err() {
+            eprintln!("mica: could not save the profile list");
+        }
+    }
+    Some(Active {
+        id: id.to_owned(),
+        dir,
+        top: top.to_path_buf(),
+    })
+}
+
+/// The profile this run uses: decided from the data folder and the arguments the first
+/// time, then whatever [`enter`] last chose.
+pub fn active() -> Option<Arc<Active>> {
+    if let Some(a) = ACTIVE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return a.clone();
+    }
+    let mut w = ACTIVE.write().unwrap_or_else(PoisonError::into_inner);
+    w.get_or_insert_with(|| {
+        let top = crate::startup::top_folder()?;
+        let args: Vec<String> = std::env::args().collect();
+        let reg = Registry::load(&top);
+        let id = choose(&reg, profile_flag(&args)).to_owned();
+        activate(&top, reg, &id).map(Arc::new)
+    })
+    .clone()
+}
+
+/// Switch the profile in use to `id` (a valid id of a listed profile).
+pub fn enter(id: &str) -> Result<Arc<Active>, Error> {
+    let top = active().ok_or(Error::Unknown)?.top.clone();
+    let reg = Registry::load(&top);
+    if !valid_id(id) || reg.get(id).is_none() {
+        return Err(Error::Unknown);
+    }
+    let a = Arc::new(activate(&top, reg, id).ok_or(Error::Unknown)?);
+    *ACTIVE.write().unwrap_or_else(PoisonError::into_inner) = Some(Some(a.clone()));
+    EPOCH.fetch_add(1, Ordering::AcqRel);
+    Ok(a)
+}
+
+pub fn active_id() -> String {
+    active().map_or_else(|| FIRST.to_owned(), |a| a.id.clone())
 }
 
 pub fn registry() -> Registry {
@@ -660,72 +697,6 @@ pub fn commit(reg: &Registry) -> Result<(), Error> {
     let a = active().ok_or(Error::Unknown)?;
     reg.save(&a.top)?;
     Ok(())
-}
-
-// ---- Switching: a fresh process ----
-
-/// The arguments for the next process: ours without the profile and relaunch flags, plus
-/// the profile to enter and the process that must be gone first.
-pub fn relaunch_args(args: &[String], id: &str, parent: u32) -> Vec<String> {
-    let mut out: Vec<String> = args
-        .iter()
-        .skip(1)
-        .filter(|a| {
-            !a.starts_with(FLAG_PROFILE)
-                && !a.starts_with(FLAG_PARENT)
-                && a.as_str() != "--force-first-launch"
-        })
-        .cloned()
-        .collect();
-    out.push(format!("{FLAG_PROFILE}{id}"));
-    out.push(format!("{FLAG_PARENT}{parent}"));
-    out
-}
-
-/// Start this same program again, into profile `id`. The new process waits until this one
-/// has gone before it opens anything ([`wait_for_parent`]), so there is never a second
-/// copy and never two writers on one database. It runs the executable that is running now,
-/// so the app can sit in any folder, and keeps the environment (a test copy keeps its
-/// hidden window; its step script is replaced by `MICA_TEST_STEPS_CHILD`).
-pub fn relaunch(id: &str) -> io::Result<()> {
-    if !valid_id(id) {
-        return Err(io::Error::other("not a profile id"));
-    }
-    let args: Vec<String> = std::env::args().collect();
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    cmd.args(relaunch_args(&args, id, std::process::id()))
-        .stdin(std::process::Stdio::null());
-    match std::env::var("MICA_TEST_STEPS_CHILD") {
-        Ok(steps) => cmd.env("MICA_TEST_STEPS", steps),
-        Err(_) => cmd.env_remove("MICA_TEST_STEPS"),
-    };
-    cmd.env_remove("MICA_TEST_STEPS_CHILD").spawn().map(drop)
-}
-
-/// First thing in a process started by [`relaunch`]: wait for the one that started it to
-/// go. If it does not go within 30 seconds this process ends instead of opening a second
-/// copy.
-pub fn wait_for_parent() {
-    let args: Vec<String> = std::env::args().collect();
-    let Some(parent) = args
-        .iter()
-        .find_map(|a| a.strip_prefix(FLAG_PARENT))
-        .and_then(|p| p.parse::<i32>().ok())
-    else {
-        return;
-    };
-    for _ in 0..600 {
-        // Once the starting process is gone this one belongs to launchd.
-        unsafe extern "C" {
-            fn getppid() -> i32;
-        }
-        // SAFETY: getppid has no arguments and cannot fail.
-        if unsafe { getppid() } != parent {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    std::process::exit(0);
 }
 
 #[cfg(test)]
@@ -985,28 +956,14 @@ mod tests {
     }
 
     #[test]
-    fn relaunch_arguments_replace_ours_and_keep_the_data_folder() {
-        let args: Vec<String> = [
-            "/x/Mica",
-            "--data-dir",
-            "/d e",
-            "--profile=main",
-            "--relaunch-from=4",
-            "--force-first-launch",
-            "--reduce-motion",
-        ]
-        .map(String::from)
-        .to_vec();
+    fn the_profile_flag_starts_the_app_in_a_profile() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         assert_eq!(
-            relaunch_args(&args, "p0123456789ab", 77),
-            [
-                "--data-dir",
-                "/d e",
-                "--reduce-motion",
-                "--profile=p0123456789ab",
-                "--relaunch-from=77"
-            ]
+            profile_flag(&args(&["/x/Mica", "--profile=p0123456789ab"])),
+            Some("p0123456789ab")
         );
+        assert_eq!(profile_flag(&args(&["/x/Mica", "--profile=../x"])), None);
+        assert_eq!(profile_flag(&args(&["/x/Mica"])), None);
     }
 
     fn row(id: &str) -> VideoRow {

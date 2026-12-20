@@ -20,6 +20,23 @@ thread_local! {
     static QUEUE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
+/// A profile switch: the not-interested list and the queue belong to the profile left.
+pub(crate) fn reset() {
+    HIDDEN.with_borrow_mut(|h| *h = None);
+    QUEUE.with_borrow_mut(Vec::clear);
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    HIDDEN.with_borrow_mut(|h| *h = Some(HashSet::from(["a".to_owned()])));
+    QUEUE.with_borrow_mut(|q| q.push("a".into()));
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    HIDDEN.with_borrow(Option::is_some) || QUEUE.with_borrow(|q| !q.is_empty())
+}
+
 const FAILED: &str = "Couldn't save that. Try again.";
 
 // ---- Not interested ----

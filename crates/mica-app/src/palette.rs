@@ -488,6 +488,15 @@ thread_local! {
     static CURRENT: RefCell<Option<Retained<Palette>>> = const { RefCell::new(None) };
 }
 
+/// A profile switch: close the bar and forget the old profile's picks and online results.
+pub(crate) fn reset() {
+    with_palette(|p| {
+        p.hide();
+        *p.ivars().saved.borrow_mut() = Saved::default();
+        *p.ivars().online.borrow_mut() = Online::default();
+    });
+}
+
 fn with_palette(f: impl FnOnce(&Palette)) {
     let p = CURRENT.with(|c| c.borrow().clone());
     if let Some(p) = p {

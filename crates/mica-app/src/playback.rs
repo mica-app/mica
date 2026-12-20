@@ -400,6 +400,27 @@ thread_local! {
     static AUDIO_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// A profile switch: nothing carries over from the old profile's playing (the chain of
+/// autoplayed videos, where to resume, what a space kept).
+pub(crate) fn reset_profile() {
+    RESUME_AT.with_borrow_mut(|r| *r = None);
+    CHAIN.with_borrow_mut(Vec::clear);
+    AUTOPLAYED.set(false);
+    SPACE_START.with_borrow_mut(|r| *r = None);
+    STREAM_OFFER.with_borrow_mut(|r| *r = None);
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    RESUME_AT.with_borrow_mut(|r| *r = Some(("a".into(), 3.0)));
+    CHAIN.with_borrow_mut(|c| c.push("a".into()));
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    RESUME_AT.with_borrow(Option::is_some) || CHAIN.with_borrow(|c| !c.is_empty())
+}
+
 /// Whether audio-only playback mode is active.
 pub(crate) fn is_audio_only() -> bool {
     AUDIO_ONLY.get()

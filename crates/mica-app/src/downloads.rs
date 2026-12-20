@@ -428,6 +428,44 @@ fn recover_rows_on_launch(
     Ok(rows)
 }
 
+/// A profile switch: running downloads stop where they are (their rows stay in the profile's
+/// database as they are, and come back paused when it is entered again, as after a quit),
+/// and the status cache and reserved space are emptied.
+pub(crate) fn reset() {
+    TASKS.with_borrow_mut(|t| {
+        for (_, h) in t.drain() {
+            h.abort();
+        }
+    });
+    STATUS.with_borrow_mut(HashMap::clear);
+    reserved_map()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    STATUS.with_borrow_mut(|m| {
+        m.insert(
+            "a".into(),
+            Entry {
+                dl_id: None,
+                state: DownloadState::Paused,
+                bytes_done: 0,
+                bytes_total: 0,
+                path: None,
+                active: false,
+            },
+        );
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    STATUS.with_borrow(|m| !m.is_empty())
+}
+
 /// Populate the in-memory download status cache from the store at launch.
 pub(crate) fn load_cache() {
     let dir = crate::startup::data_folder().map(|d| d.join("downloads"));
@@ -600,7 +638,7 @@ pub(crate) fn cancel(video_id: &str) {
     crate::with_app(|d| d.sync_download_pill(video_id));
 
     let vid = video_id.to_owned();
-    let Some(store) = crate::startup::store().cloned() else {
+    let Some(store) = crate::startup::store() else {
         if let (Some(p), Some(id)) = (cached_path.as_deref(), dl_id.as_deref()) {
             remove_files_for_row(p, id, false);
         }
@@ -642,7 +680,7 @@ pub(crate) fn remove(video_id: &str) {
     crate::with_app(|d| d.sync_download_pill(video_id));
 
     let vid = video_id.to_owned();
-    let Some(store) = crate::startup::store().cloned() else {
+    let Some(store) = crate::startup::store() else {
         if let Some(p) = cached_path.as_deref() {
             if let Some(id) = dl_id.as_deref() {
                 remove_files_for_row(p, id, true);
@@ -690,7 +728,7 @@ pub(crate) fn remove_all() {
         }
     });
 
-    let Some(store) = crate::startup::store().cloned() else {
+    let Some(store) = crate::startup::store() else {
         for (id, p) in &cached {
             if let Some(id) = id.as_deref() {
                 remove_files_for_row(p, id, true);
@@ -764,7 +802,7 @@ pub(crate) fn start(d: &Delegate, row: &VideoRow) {
         d.toast("Could not prepare downloads folder.");
         return;
     };
-    let Some(store) = crate::startup::store().cloned() else {
+    let Some(store) = crate::startup::store() else {
         d.toast("Downloads are unavailable right now.");
         return;
     };
@@ -982,7 +1020,7 @@ pub(crate) fn mark_unplayable(video_id: &str) {
     if let Some(p) = &e.path {
         let _ = fs::remove_file(p);
     }
-    let (Some(dl_id), Some(store)) = (e.dl_id, crate::startup::store().cloned()) else {
+    let (Some(dl_id), Some(store)) = (e.dl_id, crate::startup::store()) else {
         return;
     };
     let _ = store.update_download_progress(&dl_id, 0, 0);

@@ -363,6 +363,27 @@ struct Prefs {
 
 thread_local!(static PREFS: Cell<Option<Prefs>> = const { Cell::new(None) });
 
+/// A profile switch: volume and mute are read again from the new profile's database.
+pub(crate) fn reset_prefs() {
+    PREFS.with(|p| p.set(None));
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    PREFS.with(|p| {
+        p.set(Some(Prefs {
+            volume: 0.5,
+            muted: true,
+            speed: 2.0,
+        }))
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    PREFS.with(|p| p.get().is_some())
+}
+
 fn prefs() -> Prefs {
     PREFS.with(|p| {
         p.get().unwrap_or_else(|| {

@@ -33,6 +33,7 @@ pub(crate) mod hero;
 mod home_view;
 pub(crate) mod motion;
 mod netback;
+mod profile_switch;
 pub(crate) mod restyle;
 pub(crate) mod rows;
 pub(crate) mod searchbar;
@@ -350,6 +351,8 @@ define_class!(
                 {
                     eprintln!("mica: some changes may not have been saved");
                 }
+                // A profile left by a switch finishes its last writes first.
+                crate::startup::wait_closed(std::time::Duration::from_secs(3));
             })
         }
 
@@ -1290,8 +1293,8 @@ fn test_settings_later(spec: String) {
                         d.filter_test(v);
                         true
                     }
-                    "look_surface" => mica_core::surface::apply_surface(s, v),
-                    "look_colour" => mica_core::surface::apply_colour(s, v),
+                    "look_surface" => mica_core::surface::apply_surface(&s, v),
+                    "look_colour" => mica_core::surface::apply_colour(&s, v),
                     "videos_per_row" => n.map(|x| s.set::<VideosPerRow>(x)).is_some(),
                     other => s.set_raw(other, n.map_or(j, serde_json::Value::from)),
                 };
@@ -1512,8 +1515,12 @@ impl Delegate {
     /// Follow settings live: re-read them whenever one changes.
     fn watch_settings(&self) {
         let mut rx = state::settings().subscribe();
+        let profile = crate::profiles::epoch();
         crate::runtime().spawn(async move {
             while rx.changed().await.is_ok() {
+                if crate::profiles::epoch() != profile {
+                    break;
+                }
                 let key = rx.borrow_and_update().key;
                 crate::on_main(move |d| d.on_setting(key));
             }

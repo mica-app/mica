@@ -18,6 +18,21 @@ thread_local! {
     static SEEN: RefCell<Option<(Instant, HashSet<String>)>> = const { RefCell::new(None) };
 }
 
+/// A profile switch: the old profile's watched ids must not hide the new one's videos.
+pub(crate) fn reset() {
+    SEEN.with_borrow_mut(|c| *c = None);
+}
+
+#[cfg(test)]
+pub(crate) fn test_fill() {
+    SEEN.with_borrow_mut(|c| *c = Some((Instant::now(), HashSet::from(["a".to_owned()]))));
+}
+
+#[cfg(test)]
+pub(crate) fn test_holds() -> bool {
+    SEEN.with_borrow(Option::is_some)
+}
+
 fn with_seen<R>(f: impl FnOnce(&HashSet<String>) -> R) -> R {
     SEEN.with_borrow_mut(|c| {
         if c.as_ref().is_none_or(|(at, _)| at.elapsed() > FRESH) {

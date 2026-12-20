@@ -119,7 +119,7 @@ fn look_palette() -> Palette {
 /// The palette for the current settings: the applied gallery theme's own colours, else the
 /// base, mode and accent.
 pub fn resolve(theme: ThemeName, dark: bool, acc: AccentName) -> Palette {
-    match mica_core::themes::current(crate::state::settings()) {
+    match mica_core::themes::current(&crate::state::settings()) {
         Some(t) if t.id == "stone" => look_palette(),
         Some(t) => of_theme(t),
         None => palette(theme, dark, acc),

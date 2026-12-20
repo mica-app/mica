@@ -15,11 +15,11 @@ static HTTP: OnceLock<Option<Http>> = OnceLock::new();
 /// Re-read the opt-in hosts after a settings change (only if the client exists).
 pub fn follow_settings() {
     if let Some(Some(h)) = HTTP.get() {
-        h.policy().follow(settings());
+        h.policy().follow(&settings());
     }
 }
 
-pub fn settings() -> &'static Settings {
+pub fn settings() -> std::sync::Arc<Settings> {
     crate::startup::settings()
 }
 
@@ -34,7 +34,7 @@ pub fn save_keymap(m: &mica_core::commands::Keymap) {
 
 /// Whether anything about what the user watches may be stored (see `mica_core::privacy`).
 pub fn may_remember() -> bool {
-    mica_core::privacy::may_remember(settings())
+    mica_core::privacy::may_remember(&settings())
 }
 
 pub fn get<S: Setting>() -> S::Value {
@@ -52,7 +52,7 @@ pub fn http() -> Option<&'static Http> {
         let h = Http::new()
             .inspect_err(|_| eprintln!("mica: network client did not start"))
             .ok()?;
-        h.policy().follow(settings());
+        h.policy().follow(&settings());
         Some(h)
     })
     .as_ref()
@@ -71,7 +71,7 @@ pub fn with_store<R: Send + 'static>(
     f: impl FnOnce(&Store) -> Result<R, StoreError> + Send + 'static,
     done: impl FnOnce(&Delegate, Option<R>) + Send + 'static,
 ) {
-    let Some(s) = crate::startup::store().cloned() else {
+    let Some(s) = crate::startup::store() else {
         crate::on_main(move |d| done(d, None));
         return;
     };
@@ -102,6 +102,7 @@ pub fn write(f: impl FnOnce(&Store) -> Result<(), StoreError> + Send + 'static) 
 /// connection and do not wait for queued writes.
 pub fn read_now<R>(f: impl FnOnce(&Store) -> Result<R, StoreError>) -> Option<R> {
     let s = crate::startup::store()?;
-    f(s).inspect_err(|e| eprintln!("mica: database: {}", store_kind(e)))
+    f(&s)
+        .inspect_err(|e| eprintln!("mica: database: {}", store_kind(e)))
         .ok()
 }

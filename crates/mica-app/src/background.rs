@@ -141,7 +141,7 @@ fn gradient_stops() -> [u32; 3] {
     if state::get::<BackgroundBuiltin>() != BackgroundStyle::Gradient {
         return [0; 3];
     }
-    mica_core::themes::current(state::settings()).map_or([0; 3], |t| t.grad)
+    mica_core::themes::current(&state::settings()).map_or([0; 3], |t| t.grad)
 }
 
 fn contents(img: Option<&CFRetained<CGImage>>) -> Option<&AnyObject> {

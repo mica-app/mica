@@ -1,8 +1,7 @@
 //! Profiles: the card in Settings, the button at the bottom of the side bar and the one way
-//! to switch. A switch starts Mica again in the chosen profile (`profiles::relaunch`): the
-//! store, the settings and every cache belong to the process, so a new process is the one
-//! switch with nothing left over. Nothing here holds a RefCell borrow across a menu or a
-//! dialog.
+//! to switch. A switch happens in place: the database and settings are swapped and every
+//! cache of the old profile is emptied (`Delegate::enter_profile`), in the same window.
+//! Nothing here holds a RefCell borrow across a menu or a dialog.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -126,7 +125,7 @@ fn nth(i: isize) -> Option<Profile> {
 
 /// The profile in use. The bar always shows its button, so "New profile…" can be found.
 pub(crate) fn bar_profile() -> Option<Profile> {
-    listed().get(profiles::active_id()).cloned()
+    listed().get(&profiles::active_id()).cloned()
 }
 
 fn accent(colour: &str) -> (u32, u32) {
@@ -153,7 +152,7 @@ pub(crate) fn avatar(mtm: MainThreadMarker, p: &Profile, size: f64) -> Retained<
 
 fn menu(mtm: MainThreadMarker, button: &NSButton) {
     let reg = listed();
-    let active = profiles::active_id().to_owned();
+    let active = profiles::active_id();
     let mut list: Vec<Entry> = reg
         .profiles
         .iter()
@@ -383,7 +382,7 @@ fn remove(mtm: MainThreadMarker, id: &str) {
     let Some(top) = profiles::active().map(|a| a.top.clone()) else {
         return;
     };
-    match profiles::remove(&top, &p.id, profiles::active_id(), profiles::move_to_trash) {
+    match profiles::remove(&top, &p.id, &profiles::active_id(), profiles::move_to_trash) {
         Ok(_) => {
             crate::ytsync::delete_for_profile(&p.id);
             crate::with_app(changed);
@@ -422,7 +421,10 @@ fn unlocked(what: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// Leave this profile for `id`: stop what plays, make sure what was written has reached the disk, carry the shared settings over, then start again.
+/// Leave this profile for `id` without leaving the process: stop what plays, make sure what
+/// was written has reached the disk, carry the shared settings over, open the target's
+/// database, swap it in, empty every cache of the old profile (`Delegate::enter_profile`
+/// lists them) and show the new profile's Home in the same window.
 pub(crate) fn switch_to(id: &str) {
     if id == profiles::active_id() || !profiles::valid_id(id) || !switching_allowed() {
         return;
@@ -436,6 +438,7 @@ pub(crate) fn switch_to(id: &str) {
     crate::playback::stop();
     crate::playback::end_held_now();
     crate::shorts::stop();
+    crate::downloads::reset();
     let id = id.to_owned();
     crate::runtime().spawn(async move {
         // The progress of what was playing is written by tasks that are still queued.
@@ -443,7 +446,7 @@ pub(crate) fn switch_to(id: &str) {
         let target = id.clone();
         let done = tokio::task::spawn_blocking(move || prepare(&target)).await;
         crate::on_main(move |d| match done {
-            Ok(Ok(())) => finish(d, &id),
+            Ok(Ok(store)) => finish(d, &id, store),
             _ => {
                 SWITCHING.store(false, Ordering::Release);
                 d.toast("Could not switch profiles");
@@ -452,9 +455,10 @@ pub(crate) fn switch_to(id: &str) {
     });
 }
 
-/// Off the main thread: flush this profile's database and bring the shared settings (and,
-/// for a profile never entered, its starting markers) into the target's database.
-fn prepare(id: &str) -> Result<(), mica_store::StoreError> {
+/// Off the main thread: flush this profile's database, open the target's (after a store
+/// left by an earlier switch has closed) and bring the shared settings (and, for a profile
+/// never entered, its starting markers) into it.
+fn prepare(id: &str) -> Result<std::sync::Arc<mica_store::Store>, mica_store::StoreError> {
     let (Some(from), Some(a)) = (crate::startup::store(), profiles::active()) else {
         return Err(mica_store::StoreError::InvalidInput("profile"));
     };
@@ -464,35 +468,43 @@ fn prepare(id: &str) -> Result<(), mica_store::StoreError> {
     };
     profiles::make_private_dir(&dir)
         .map_err(|e| mica_store::StoreError::Io(e.kind().to_string()))?;
+    crate::startup::wait_closed(std::time::Duration::from_secs(5));
     let db = dir.join("mica.db");
     let fresh = !db.exists();
     let to = mica_store::Store::open(&db)?;
     if fresh {
-        profiles::seed(from, &to)
+        profiles::seed(&from, &to)?;
     } else {
-        profiles::sync_shared(from, &to)
+        profiles::sync_shared(&from, &to)?;
     }
+    Ok(std::sync::Arc::new(to))
 }
 
-fn finish(d: &Delegate, id: &str) {
-    match profiles::relaunch(id) {
-        Ok(()) => {
-            eprintln!("mica: switching profile");
-            // If the quit is cancelled or the new copy gives up, switching works again.
-            crate::runtime().spawn(async {
-                tokio::time::sleep(std::time::Duration::from_secs(35)).await;
-                crate::on_main(|d| {
-                    SWITCHING.store(false, Ordering::Release);
-                    d.toast("Could not switch profiles");
-                });
-            });
-            NSApplication::sharedApplication(d.mtm()).terminate(None);
-        }
-        Err(_) => {
-            SWITCHING.store(false, Ordering::Release);
-            d.toast("Could not switch profiles");
-        }
+/// On the main thread: write the last things of the old profile, make the target the one in
+/// use (and `last` in profiles.json), swap the database and settings, and enter it.
+fn finish(d: &Delegate, id: &str, store: std::sync::Arc<mica_store::Store>) {
+    // A private session ends with the profile, as it ended when Mica quit.
+    crate::state::settings().set::<mica_core::settings::PrivateSession>(false);
+    d.spaces_persist_now();
+    if let Some(old) = crate::startup::store()
+        && old.flush().is_err()
+    {
+        eprintln!("mica: some changes may not have been saved");
     }
+    if let Err(e) = profiles::enter(id) {
+        SWITCHING.store(false, Ordering::Release);
+        return d.toast(&e.to_string());
+    }
+    let (old_store, old_settings) = crate::startup::swap_profile(store);
+    drop(old_settings);
+    reload();
+    d.enter_profile();
+    d.refresh_profile_item();
+    if let Some(old) = old_store {
+        crate::startup::close_later(old);
+    }
+    eprintln!("mica: switched profile");
+    SWITCHING.store(false, Ordering::Release);
 }
 
 // ---- The card ----
@@ -625,6 +637,9 @@ pub(crate) fn build(mtm: MainThreadMarker, w: f64) -> (Retained<NSView>, f64) {
 
 /// `profile-menu`, `profile-add`, `profile-addswitch`, `profile-switch:N`, `profile-remove:N`,
 /// `profile-rename:N`, `profile-colour:N:C`, `profile-settings`: N counts from the first profile.
+/// `profile-seed:TAG` puts three videos in History and Continue watching, two searches and a
+/// Watch later video named after TAG into the profile in use; `profile-report` logs the pid,
+/// the profile in use and what its database holds.
 #[cfg(feature = "test-hooks")]
 pub(crate) fn test_step(d: &Delegate, step: &str) {
     let mtm = d.mtm();
@@ -633,6 +648,49 @@ pub(crate) fn test_step(d: &Delegate, step: &str) {
     let n: Option<usize> = parts.next().and_then(|v| v.parse().ok());
     let id = n.and_then(|n| listed().profiles.get(n).map(|p| p.id.clone()));
     match (what, id) {
+        ("profile-seed", _) => {
+            let tag = step.split(':').nth(1).unwrap_or("T").to_owned();
+            crate::state::write(move |s| {
+                for i in 1..=3 {
+                    let v = mica_store::VideoRow {
+                        id: format!("{tag}seed{i:06}").chars().take(11).collect(),
+                        title: format!("{tag} history video {i}"),
+                        channel_title: Some(format!("{tag} channel")),
+                        duration_s: Some(600),
+                        ..Default::default()
+                    };
+                    s.add_history(&v, 120.0)?;
+                    s.save_progress(&v.id, 120.0, 600.0)?;
+                }
+                s.record_search(&format!("{tag} search one"))?;
+                s.record_search(&format!("{tag} search two"))?;
+                Ok(())
+            });
+        }
+        ("profile-report", _) => {
+            let tag = step.split(':').nth(1).unwrap_or("").to_owned();
+            let rows = crate::state::read_now(|s| {
+                Ok((
+                    s.history_profile(100)?.len(),
+                    s.recent_searches("", 30)?,
+                    s.watched_ids()?.len(),
+                ))
+            });
+            let titles = crate::state::read_now(|s| {
+                Ok(s.history_profile(100)?
+                    .into_iter()
+                    .map(|r| r.title)
+                    .collect::<Vec<_>>())
+            });
+            eprintln!(
+                "test: profile-report {tag} pid={} active={} history={:?} searches={:?} titles={:?}",
+                std::process::id(),
+                profiles::active_id(),
+                rows.as_ref().map(|r| r.0),
+                rows.as_ref().map(|r| r.1.clone()),
+                titles,
+            );
+        }
         ("profile-menu", _) => {
             if let Some(b) = d.profile_button() {
                 menu(mtm, &b);

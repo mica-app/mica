@@ -142,7 +142,7 @@ pub(crate) async fn cached(
     ttl_ms: i64,
     shrink: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static,
 ) -> Option<Vec<u8>> {
-    let store = crate::startup::store().cloned();
+    let store = crate::startup::store();
     if let Some(s) = store.clone() {
         let u = url.to_owned();
         let hit = tokio::task::spawn_blocking(move || s.cache_get(&u))
