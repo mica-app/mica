@@ -548,6 +548,7 @@ mod mac {
         #[allow(deprecated)] // the pool is shared per app now; that is what we want to terminate
         let pool = unsafe { config.processPool() };
         let store = unsafe { config.websiteDataStore() };
+        let gpu = crate::webkit::gpu_pid(&pool);
         unsafe {
             web.stopLoading();
             let c = web.configuration().userContentController();
@@ -563,20 +564,7 @@ mod mac {
         window.setContentView(None);
         window.orderOut(None);
         window.close();
-        // WebKit keeps idle helper processes alive for a while after the last web view is gone.
-        // These two SPI calls (checked at runtime) end them now; Mica has no other web view, so the shared pool is only the intro.
-        let pool_sel = objc2::sel!(_terminateAllWebContentProcesses);
-        if pool.class().responds_to(pool_sel) {
-            let _: () = unsafe { objc2::msg_send![&*pool, _terminateAllWebContentProcesses] };
-        } else {
-            eprintln!("intro: web content processes will exit on their own");
-        }
-        let net_sel = objc2::sel!(_terminateNetworkProcess);
-        if store.class().responds_to(net_sel) {
-            let _: () = unsafe { objc2::msg_send![&*store, _terminateNetworkProcess] };
-        } else {
-            eprintln!("intro: the network process will exit on its own");
-        }
+        crate::webkit::end_helpers(&pool, &store, gpu);
     }
 
     /// Snapshot the page to a PNG file (test harness).

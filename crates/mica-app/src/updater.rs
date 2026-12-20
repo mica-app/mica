@@ -1789,6 +1789,7 @@ mod mac {
         #[allow(deprecated)]
         let pool = unsafe { config.processPool() };
         let store = unsafe { config.websiteDataStore() };
+        let gpu = crate::webkit::gpu_pid(&pool);
         unsafe {
             web.stopLoading();
             let c = config.userContentController();
@@ -1805,16 +1806,7 @@ mod mac {
         window.orderOut(None);
         window.close();
 
-        if !crate::intro::is_open() {
-            let pool_sel = objc2::sel!(_terminateAllWebContentProcesses);
-            if pool.class().responds_to(pool_sel) {
-                let _: () = unsafe { msg_send![&*pool, _terminateAllWebContentProcesses] };
-            }
-            let net_sel = objc2::sel!(_terminateNetworkProcess);
-            if store.class().responds_to(net_sel) {
-                let _: () = unsafe { msg_send![&*store, _terminateNetworkProcess] };
-            }
-        }
+        crate::webkit::end_helpers(&pool, &store, gpu);
     }
 }
 

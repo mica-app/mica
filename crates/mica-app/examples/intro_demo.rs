@@ -12,6 +12,13 @@
 mod intro;
 #[path = "../src/sink.rs"]
 mod sink;
+#[path = "../src/webkit.rs"]
+mod webkit;
+mod google_import {
+    pub fn is_open() -> bool {
+        false
+    }
+}
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};

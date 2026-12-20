@@ -66,6 +66,7 @@ mod updater;
 mod watch;
 mod watched;
 mod watchside;
+mod webkit;
 mod ytsync;
 
 use std::cell::OnceCell;
