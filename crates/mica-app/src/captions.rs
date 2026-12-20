@@ -72,6 +72,7 @@ pub(crate) enum Mode {
 /// Text size as a share of the picture's height.
 fn size_share(s: CaptionSizeName) -> f64 {
     match s {
+        CaptionSizeName::VerySmall => 0.026,
         CaptionSizeName::Small => 0.034,
         CaptionSizeName::Medium => 0.044,
         CaptionSizeName::Large => 0.058,
@@ -703,7 +704,8 @@ define_class!(
     }
 );
 
-const SIZES: [(CaptionSizeName, &str); 4] = [
+const SIZES: [(CaptionSizeName, &str); 5] = [
+    (CaptionSizeName::VerySmall, "Very small"),
     (CaptionSizeName::Small, "Small"),
     (CaptionSizeName::Medium, "Medium"),
     (CaptionSizeName::Large, "Large"),

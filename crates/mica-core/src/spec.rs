@@ -247,6 +247,7 @@ pub const SPECS: &[SettingSpec] = &[
         "How large captions are. Drag captions on the picture to move them; double click puts them back.",
         &["subtitles", "cc", "text size"],
         Choice(&[
+            ("very_small", "Very small"),
             ("small", "Small"),
             ("medium", "Medium"),
             ("large", "Large"),

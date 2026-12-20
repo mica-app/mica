@@ -405,6 +405,7 @@ choice!(CinemaSoundMode {
     Off
 });
 choice!(CaptionSizeName {
+    VerySmall,
     Small,
     Medium,
     Large,
