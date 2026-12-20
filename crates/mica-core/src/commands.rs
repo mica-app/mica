@@ -132,8 +132,8 @@ pub const COMMANDS: &[Command] = &[
     ),
     c!(
         "file.import",
-        "Import subscriptions",
-        ["File", "Import subscriptions…"],
+        "Import a file (Takeout, subscriptions)",
+        ["File", "Import a file (Takeout, subscriptions)…"],
         ["cmd+shift+i"],
         always
     ),
@@ -141,13 +141,6 @@ pub const COMMANDS: &[Command] = &[
         "file.import_google",
         "Import from Google account",
         ["File", "Import from Google account…"],
-        [],
-        always
-    ),
-    c!(
-        "file.import_history",
-        "Import watch history or subscriptions",
-        ["File", "Import watch history or subscriptions…"],
         [],
         always
     ),
@@ -223,13 +216,6 @@ pub const COMMANDS: &[Command] = &[
         "Subscriptions",
         ["Go", "Subscriptions"],
         ["cmd+3"],
-        always
-    ),
-    c!(
-        "go.explore",
-        "Explore",
-        ["Go", "Explore"],
-        ["cmd+4"],
         always
     ),
     c!(

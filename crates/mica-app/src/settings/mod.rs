@@ -18,6 +18,7 @@ use crate::guard;
 use crate::icons;
 use crate::theme::{color, color_a, pal};
 use crate::ui::{FlipView, flip, label, pill_button, rect, wrapping};
+use profiles_card::{run_alert, run_panel};
 
 mod home_card;
 mod lock_card;
@@ -1422,7 +1423,7 @@ fn edit_word_filters(mtm: MainThreadMarker) {
 fn export_look(mtm: MainThreadMarker) {
     let panel = NSSavePanel::savePanel(mtm);
     panel.setNameFieldStringValue(ns_string!("My Mica look.json"));
-    if panel.runModal() != NSModalResponseOK {
+    if run_panel(&panel) != NSModalResponseOK {
         return;
     }
     let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
@@ -1446,7 +1447,7 @@ pub(super) fn choose_picture(mtm: MainThreadMarker) -> bool {
     panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(
         &["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"].map(NSString::from_str),
     )));
-    if panel.runModal() != NSModalResponseOK {
+    if run_panel(&panel) != NSModalResponseOK {
         return false;
     }
     let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
@@ -1458,7 +1459,7 @@ pub(super) fn choose_picture(mtm: MainThreadMarker) -> bool {
         alert.setInformativeText(ns_string!(
             "Choose a PNG, JPEG, HEIC, GIF, TIFF or WebP image."
         ));
-        alert.runModal();
+        run_alert(&alert);
         return false;
     }
     let bright = crate::background::picture_brightness(&path).unwrap_or(60);
@@ -1471,7 +1472,7 @@ fn import_look(mtm: MainThreadMarker) {
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
-    if panel.runModal() != NSModalResponseOK {
+    if run_panel(&panel) != NSModalResponseOK {
         return;
     }
     let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {
@@ -1493,7 +1494,7 @@ fn import_look(mtm: MainThreadMarker) {
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(&detail));
-    alert.runModal();
+    run_alert(&alert);
 }
 
 /// Ask before deleting data, unless "Ask before clearing data" is off.
@@ -1506,7 +1507,7 @@ fn confirm(mtm: MainThreadMarker, title: &str, detail: &str) -> bool {
     alert.setInformativeText(&NSString::from_str(detail));
     alert.addButtonWithTitle(ns_string!("Cancel"));
     alert.addButtonWithTitle(ns_string!("Clear"));
-    alert.runModal() == NSAlertSecondButtonReturn
+    run_alert(&alert) == NSAlertSecondButtonReturn
 }
 
 /// "12 MB" for the HTTP cache; "0 MB" when the store cannot be read.
@@ -1518,7 +1519,7 @@ fn cache_size() -> String {
 pub(crate) fn export(mtm: MainThreadMarker) {
     let panel = NSSavePanel::savePanel(mtm);
     panel.setNameFieldStringValue(ns_string!("Mica export.json"));
-    if panel.runModal() != NSModalResponseOK {
+    if run_panel(&panel) != NSModalResponseOK {
         return;
     }
     let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| p.to_string()) else {

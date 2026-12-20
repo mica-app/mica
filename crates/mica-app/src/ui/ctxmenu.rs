@@ -124,6 +124,23 @@ fn build(
     m
 }
 
+/// The tag of the first item titled `title`, looking into submenus.
+#[cfg(feature = "test-hooks")]
+fn find_tag(menu: &NSMenu, title: &str) -> Option<isize> {
+    for i in 0..menu.numberOfItems() {
+        let Some(it) = menu.itemAtIndex(i) else {
+            continue;
+        };
+        if it.action().is_some() && it.title().to_string() == title {
+            return Some(it.tag());
+        }
+        if let Some(found) = it.submenu().and_then(|sub| find_tag(&sub, title)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Show a menu at `at` (in `view`'s coordinates); the chosen action runs once it closed.
 pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NSPoint) {
     // A menu shows even from a hidden test window, so tests print it.
@@ -142,22 +159,12 @@ pub(crate) fn popup(mtm: MainThreadMarker, list: &[Entry], view: &NSView, at: NS
             let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
             let mut acts = Vec::new();
             let menu = build(mtm, list, &target, &mut acts);
-            let mut n = 0;
-            for i in 0..menu.numberOfItems() {
-                let Some(it) = menu.itemAtIndex(i) else {
-                    continue;
-                };
-                if it.action().is_none() {
-                    continue;
-                }
-                if it.title().to_string() == pick {
-                    if let Some(act) = acts.get(n) {
-                        eprintln!("test: picked {pick:?}");
-                        act();
-                    }
-                    break;
-                }
-                n += 1;
+            // Each item's tag is its place in `acts`, also inside submenus.
+            if let Some(tag) = find_tag(&menu, &pick)
+                && let Some(act) = usize::try_from(tag).ok().and_then(|i| acts.get(i))
+            {
+                eprintln!("test: picked {pick:?}");
+                act();
             }
         }
         return;

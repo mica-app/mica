@@ -701,7 +701,7 @@ fn ask_download(mtm: MainThreadMarker, lang: &str) -> bool {
     ));
     a.addButtonWithTitle(&NSString::from_str("Download"));
     a.addButtonWithTitle(&NSString::from_str("Not now"));
-    a.runModal() == NSAlertFirstButtonReturn
+    crate::settings::profiles_card::run_alert(&a) == NSAlertFirstButtonReturn
 }
 
 // MARK: the menu

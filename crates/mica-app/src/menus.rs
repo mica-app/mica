@@ -32,7 +32,6 @@ const IMPLEMENTED: &[&str] = &[
     "file.export",
     "file.import",
     "file.import_google",
-    "file.import_history",
     "edit.search",
     "view.sidebar",
     "view.reload",
@@ -42,7 +41,6 @@ const IMPLEMENTED: &[&str] = &[
     "go.home",
     "go.shorts",
     "go.subscriptions",
-    "go.explore",
     "go.history",
     "go.playlists",
     "go.watch_later",
@@ -74,14 +72,13 @@ const IMPLEMENTED: &[&str] = &[
     "playback.full_screen_video",
 ];
 
-/// Place a `go.*` command opens: History, Watch later and Playlists are Library tabs,
-/// Explore is the topic rows on Home. Downloads stays dimmed until it works.
+/// Place a `go.*` command opens: History, Watch later and Playlists are Library tabs.
+/// Downloads stays dimmed until it works.
 pub(crate) fn destination(id: &str) -> Option<&'static str> {
     Some(match id {
         "go.home" => "Home",
         "go.shorts" => "Shorts",
         "go.subscriptions" => "Subscriptions",
-        "go.explore" => "Home",
         "go.history" => "History",
         "go.playlists" => "Playlists",
         "go.watch_later" => "Watch later",
@@ -162,7 +159,6 @@ pub fn run(mtm: MainThreadMarker, id: &str) {
                 "file.new_playlist" => Some(sel!(newPlaylist:)),
                 "file.import" => Some(sel!(importSubscriptions:)),
                 "file.import_google" => Some(sel!(importGoogleAccount:)),
-                "file.import_history" => Some(sel!(importSubscriptions:)),
                 "view.sidebar" => Some(sel!(toggleSidebar:)),
                 "view.reload" => Some(sel!(refreshPage:)),
                 "go.back" => Some(sel!(goBack:)),

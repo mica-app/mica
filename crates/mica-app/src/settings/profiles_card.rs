@@ -181,19 +181,20 @@ fn test_dialogs() -> bool {
     std::env::var_os("MICA_TEST_WINDOW").is_some() && std::env::var_os("MICA_TEST_MODAL").is_none()
 }
 
-/// Test builds: keep a real alert hidden and press its first button after a second.
+/// Test builds: keep a real dialog hidden and end it after a second: an alert with its
+/// first button, a file panel as cancelled.
 #[cfg(feature = "test-hooks")]
-fn test_modal(a: &NSAlert, f: Option<&NSTextField>) {
+fn test_modal(w: &objc2_app_kit::NSWindow, f: Option<&NSTextField>, code: isize) {
     if std::env::var_os("MICA_TEST_MODAL").is_none() {
         return;
     }
-    a.window().setLevel(crate::TEST_LEVEL);
+    w.setLevel(crate::TEST_LEVEL);
     if let Some(f) = f {
         f.setStringValue(&NSString::from_str("Modal"));
     }
-    let block = block2::RcBlock::new(|_t: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+    let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<objc2_foundation::NSTimer>| {
         if let Some(mtm) = MainThreadMarker::new() {
-            NSApplication::sharedApplication(mtm).stopModalWithCode(NSAlertFirstButtonReturn);
+            NSApplication::sharedApplication(mtm).stopModalWithCode(code);
         }
     });
     let t = unsafe {
@@ -203,6 +204,38 @@ fn test_modal(a: &NSAlert, f: Option<&NSTextField>) {
         objc2_foundation::NSRunLoop::currentRunLoop()
             .addTimer_forMode(&t, objc2_foundation::NSRunLoopCommonModes)
     };
+}
+
+/// `runModal` for every alert: a hidden test window answers with the first button, or with
+/// `MICA_TEST_MODAL=1` shows the real alert hidden and presses it after a second.
+pub(crate) fn run_alert(a: &NSAlert) -> isize {
+    #[cfg(feature = "test-hooks")]
+    {
+        if std::env::var_os("MICA_TEST_MODAL").is_some() {
+            test_modal(&a.window(), None, NSAlertFirstButtonReturn);
+        } else if std::env::var_os("MICA_TEST_WINDOW").is_some() {
+            eprintln!(
+                "test: dialog {:?} answered with its first button",
+                a.messageText()
+            );
+            return NSAlertFirstButtonReturn;
+        }
+    }
+    a.runModal()
+}
+
+/// The same for open and save panels, which a hidden test cannot fill in: cancelled.
+pub(crate) fn run_panel(p: &objc2_app_kit::NSSavePanel) -> isize {
+    #[cfg(feature = "test-hooks")]
+    {
+        if std::env::var_os("MICA_TEST_MODAL").is_some() {
+            test_modal(p, None, objc2_app_kit::NSModalResponseCancel);
+        } else if std::env::var_os("MICA_TEST_WINDOW").is_some() {
+            eprintln!("test: file panel cancelled");
+            return objc2_app_kit::NSModalResponseCancel;
+        }
+    }
+    p.runModal()
 }
 
 /// A name from the person. Nothing may be borrowed when this runs.
@@ -225,7 +258,7 @@ fn ask_name(mtm: MainThreadMarker, title: &str, ok: &str, initial: &str) -> Opti
     a.setAccessoryView(Some(&f));
     a.window().setInitialFirstResponder(Some(&f));
     #[cfg(feature = "test-hooks")]
-    test_modal(&a, Some(&f));
+    test_modal(&a.window(), Some(&f), NSAlertFirstButtonReturn);
     #[cfg(feature = "test-hooks")]
     eprintln!("test: name dialog opening");
     let answer = a.runModal();

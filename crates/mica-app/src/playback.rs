@@ -231,15 +231,6 @@ define_class!(
             })
         }
 
-        #[unsafe(method(pickSpeed:))]
-        fn pick_speed(&self, item: Option<&NSMenuItem>) {
-            guard(|| {
-                if let (Some(m), Some(i)) = (MainThreadMarker::new(), item) {
-                    pick_speed(m, i.tag())
-                }
-            })
-        }
-
         #[unsafe(method(goLive:))]
         fn go_live(&self, _s: Option<&AnyObject>) {
             guard(go_live)
@@ -1572,33 +1563,19 @@ fn speed_menu(b: &NSButton) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let Some((cur, target)) =
-        with(|s| Some((s.player.as_ref()?.speed(), s.target.clone()))).flatten()
-    else {
+    let Some(cur) = with(|s| s.player.as_ref().map(|p| p.speed())).flatten() else {
         return;
     };
-    let menu = NSMenu::new(mtm);
-    let t: &AnyObject = &target;
-    for (i, r) in crate::keys::SPEEDS.iter().enumerate() {
-        // SAFETY: a valid selector, implemented by PlayTarget.
-        let item = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(&speed_name(*r)),
-                Some(sel!(pickSpeed:)),
-                ns_string!(""),
-            )
-        };
-        item.setTag(i as isize);
-        // SAFETY: the target is the session's PlayTarget, which outlives the menu.
-        unsafe { item.setTarget(Some(t)) };
-        if (r - cur).abs() < 0.01 {
-            item.setState(NSControlStateValueOn);
-        }
-        menu.addItem(&item);
-    }
+    let list: Vec<_> = crate::keys::SPEEDS
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let on = (r - cur).abs() < 0.01;
+            crate::ui::Entry::item(speed_name(*r), on, move || pick_speed(mtm, i as isize))
+        })
+        .collect();
     // No session borrow is held while the menu tracks.
-    menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(b));
+    crate::ui::popup(mtm, &list, b, NSPoint::new(0.0, 0.0));
 }
 
 fn pick_speed(mtm: MainThreadMarker, i: isize) {
@@ -2514,6 +2491,18 @@ fn starts_line(reason: &str) -> Option<String> {
     (!t.is_empty() && t.chars().count() <= 90).then(|| t.to_owned())
 }
 
+/// YouTube's own words, when it gave a short plain reason: when a stream starts, or why a
+/// video (an ended live stream with no recording, say) can't be played.
+fn reason_line(e: &YtError) -> Option<String> {
+    match e {
+        YtError::LiveUpcoming(t)
+        | YtError::Premiere(t)
+        | YtError::ClientUnavailable(t)
+        | YtError::Unknown(_, t) => starts_line(t),
+        _ => None,
+    }
+}
+
 /// The player gave up on its item. A downloaded file that will not play is dropped and the
 /// stream offered; anything else gets the normal error.
 fn item_failed() {
@@ -2537,13 +2526,9 @@ fn show_error(mtm: MainThreadMarker, e: &YtError) {
     eprintln!("mica: playback: {}", data::err_kind(e));
     let (line, retry, browser) = error_line(e);
     // When it starts is in the text YouTube sent ("Premieres in 2 hours").
-    let when = match e {
-        YtError::LiveUpcoming(t) | YtError::Premiere(t) => starts_line(t),
-        _ => None,
-    };
-    let line = when.as_deref().unwrap_or(line);
+    let line = reason_line(e).unwrap_or_else(|| line.to_owned());
     let offline = matches!(e, YtError::Offline | YtError::Timeout | YtError::Network(_));
-    show_notice(mtm, line, (retry, browser, offline), "Try again");
+    show_notice(mtm, &line, (retry, browser, offline), "Try again");
 }
 
 fn show_notice(
@@ -3773,6 +3758,22 @@ mod tests {
         );
         assert_eq!(starts_line("  \n "), None);
         assert_eq!(starts_line(&"x".repeat(200)), None);
+    }
+
+    #[test]
+    fn an_unplayable_video_says_why_in_youtubes_words() {
+        let ended =
+            YtError::ClientUnavailable("This live stream recording is not available.".into());
+        assert_eq!(
+            reason_line(&ended).as_deref(),
+            Some("This live stream recording is not available.")
+        );
+        assert!(error_line(&ended).2, "Open in browser stays");
+        assert_eq!(
+            reason_line(&YtError::ClientUnavailable(String::new())),
+            None
+        );
+        assert_eq!(reason_line(&YtError::Private), None);
     }
 
     #[test]

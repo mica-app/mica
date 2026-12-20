@@ -219,7 +219,7 @@ pub(crate) fn choose_import_file(mtm: objc2::MainThreadMarker) -> Option<std::pa
     p.setMessage(Some(&NSString::from_str(
         "Choose a Google Takeout file (subscriptions.csv, watch-history.json/.html, search-history.json) or an OPML file.",
     )));
-    if p.runModal() != NSModalResponseOK {
+    if crate::settings::profiles_card::run_panel(&p) != NSModalResponseOK {
         return None;
     }
     p.URL()?
@@ -279,7 +279,7 @@ pub(crate) fn confirm_detected_import(
     a.setInformativeText(&NSString::from_str(&summary));
     a.addButtonWithTitle(&NSString::from_str("Import"));
     a.addButtonWithTitle(&NSString::from_str("Cancel"));
-    a.runModal() == NSAlertFirstButtonReturn
+    crate::settings::profiles_card::run_alert(&a) == NSAlertFirstButtonReturn
 }
 
 /// One plain sentence in a sheet-less alert.
@@ -287,7 +287,7 @@ pub(crate) fn tell(mtm: objc2::MainThreadMarker, title: &str, text: &str) {
     let a = NSAlert::new(mtm);
     a.setMessageText(&NSString::from_str(title));
     a.setInformativeText(&NSString::from_str(text));
-    a.runModal();
+    crate::settings::profiles_card::run_alert(&a);
 }
 
 /// Ask before clearing history; it cannot be undone.
@@ -299,7 +299,7 @@ pub(crate) fn confirm_clear_history(mtm: objc2::MainThreadMarker) -> bool {
     ));
     a.addButtonWithTitle(&NSString::from_str("Clear history"));
     a.addButtonWithTitle(&NSString::from_str("Cancel"));
-    a.runModal() == NSAlertFirstButtonReturn
+    crate::settings::profiles_card::run_alert(&a) == NSAlertFirstButtonReturn
 }
 
 impl Delegate {

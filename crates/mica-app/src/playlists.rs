@@ -259,7 +259,7 @@ pub(crate) fn ask_name(
     f.setAccessibilityLabel(Some(&NSString::from_str("Playlist name")));
     a.setAccessoryView(Some(&f));
     a.window().setInitialFirstResponder(Some(&f));
-    if a.runModal() != NSAlertFirstButtonReturn {
+    if crate::settings::profiles_card::run_alert(&a) != NSAlertFirstButtonReturn {
         return None;
     }
     let name = f.stringValue().to_string();
@@ -277,7 +277,7 @@ fn confirm_delete(mtm: MainThreadMarker, name: &str) -> bool {
     ));
     a.addButtonWithTitle(&NSString::from_str("Delete playlist"));
     a.addButtonWithTitle(&NSString::from_str("Cancel"));
-    a.runModal() == NSAlertFirstButtonReturn
+    crate::settings::profiles_card::run_alert(&a) == NSAlertFirstButtonReturn
 }
 
 /// Ask for a name, make the playlist, and put `first` in it if given.

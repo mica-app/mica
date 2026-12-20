@@ -406,6 +406,20 @@ pub fn filter(master: &str, cap: Cap) -> Result<Filtered, YtError> {
         return audio_only(&entries, &groups, dropped_keys, dropped_unsafe);
     }
 
+    // A synthesized master has the one variant there is; a taller picture beats no picture.
+    let cap = if entries
+        .iter()
+        .any(|e| e.variant().is_some_and(|(_, _, u)| u == LOCAL_VIDEO_URI))
+    {
+        Cap {
+            max_height: u32::MAX,
+            max_fps: None,
+            ..cap
+        }
+    } else {
+        cap
+    };
+
     // Which variants stay, and which groups do they reference?
     let (mut audio, mut subs) = (HashSet::new(), HashSet::new());
     let mut kept = 0;
@@ -881,6 +895,11 @@ mod tag_allowlist_tests {
         )
         .unwrap();
 
+        // sample_video_audio is 1080p: lower caps still keep the one variant there is.
+        for h in [720, 360] {
+            let f = filter(&hls.master, Cap::new(h)).unwrap();
+            assert!(f.text.contains(LOCAL_VIDEO_URI), "cap {h}");
+        }
         let filtered = filter(&hls.master, Cap::new(1080)).unwrap();
         assert_eq!(filtered.dropped_keys, 0);
         assert_eq!(filtered.dropped_unsafe, 0);

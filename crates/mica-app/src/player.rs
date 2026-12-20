@@ -239,6 +239,8 @@ struct JumpState {
     /// The jump AVPlayer is working on, and its number.
     going: Cell<Option<f64>>,
     number: Cell<u32>,
+    /// Count of requests; the timer of the latest one is the only one that may send.
+    presses: Cell<u32>,
     since: Cell<Option<std::time::Instant>>,
 }
 
@@ -262,18 +264,17 @@ impl Jump {
     fn to(&self, player: &Retained<AVPlayer>, item: &Retained<AVPlayerItem>, t: f64, slack: f64) {
         self.0.want.set(Some(t));
         self.0.slack.set(slack);
+        let n = self.0.presses.get().wrapping_add(1);
+        self.0.presses.set(n);
         if self.0.going.get().is_none() {
             self.send(player, item);
             return;
         }
-        let (me, p, i, n) = (
-            self.clone(),
-            player.clone(),
-            item.clone(),
-            self.0.number.get(),
-        );
+        let (me, p, i) = (self.clone(), player.clone(), item.clone());
+        // The last request of a burst goes out `PATIENCE` after it, replacing whatever
+        // is still on its way; earlier requests' own jumps no longer cancel it.
         let late = RcBlock::new(move |_t: NonNull<NSTimer>| {
-            if me.0.number.get() == n && me.0.want.get() != me.0.going.get() {
+            if me.0.presses.get() == n && me.0.want.get() != me.0.going.get() {
                 me.send(&p, &i);
             }
         });

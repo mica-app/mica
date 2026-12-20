@@ -195,6 +195,7 @@ pub struct Registry {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Name,
+    Taken,
     Full,
     Unknown,
     First,
@@ -206,6 +207,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Error::Name => "Give the profile a name",
+            Error::Taken => "Another profile already has that name",
             Error::Full => "There is no room for another profile",
             Error::Unknown => "That profile does not exist",
             Error::First => "The first profile cannot be removed",
@@ -426,9 +428,23 @@ impl Registry {
         write_atomic(&top.join(FILE), v.to_string().as_bytes())
     }
 
+    /// No other profile (not `except`) has this name, ignoring case.
+    fn check_free(&self, name: &str, except: &str) -> Result<(), Error> {
+        let key = name.to_lowercase();
+        if self
+            .profiles
+            .iter()
+            .any(|p| p.id != except && p.name.to_lowercase() == key)
+        {
+            return Err(Error::Taken);
+        }
+        Ok(())
+    }
+
     /// A new profile. Its folder is made when it is first entered.
     pub fn add(&mut self, name: &str, colour: Option<&str>) -> Result<Profile, Error> {
         let name = clean_name(name).ok_or(Error::Name)?;
+        self.check_free(&name, "")?;
         if self.profiles.len() >= MAX_PROFILES {
             return Err(Error::Full);
         }
@@ -457,6 +473,7 @@ impl Registry {
 
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), Error> {
         let name = clean_name(name).ok_or(Error::Name)?;
+        self.check_free(&name, id)?;
         self.profiles
             .iter_mut()
             .find(|p| p.id == id)
@@ -803,6 +820,18 @@ mod tests {
         .expect("write");
         assert!(!Registry::load(&top).intact);
         assert_eq!(clean_name("a\u{202E}b\u{200B}c").as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn two_profiles_cannot_share_a_name() {
+        let mut r = Registry::only_first();
+        let first = r.profiles[0].name.clone();
+        assert_eq!(r.add(&first.to_uppercase(), None), Err(Error::Taken));
+        let sam = r.add("Sam", None).expect("add").id;
+        assert_eq!(r.add(" sam ", None), Err(Error::Taken));
+        assert_eq!(r.rename(&sam, &first.to_lowercase()), Err(Error::Taken));
+        assert_eq!(r.rename(&sam, "SAM"), Ok(()), "own name, other case");
+        assert_eq!(r.profiles.len(), 2);
     }
 
     #[test]

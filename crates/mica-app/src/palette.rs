@@ -203,7 +203,6 @@ fn glyph_for(kind: &Kind) -> &'static str {
             "go.playlists" => PLAYLISTS,
             "go.watch_later" => WATCH_LATER,
             "go.downloads" => DOWNLOADS,
-            "go.explore" => TRENDING,
             "edit.search" => SEARCH,
             "view.customize" => CUSTOMIZE,
             "app.settings" | "app.lock_in" | "app.profiles" => SETTINGS,
