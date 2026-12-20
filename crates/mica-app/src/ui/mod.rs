@@ -2839,13 +2839,12 @@ impl Delegate {
                 });
                 let mut videos = f.videos;
                 videos.extend(f.playlists);
+                crate::playlists::drop_hidden(&mut videos);
                 if self.hides_watched_here() {
                     crate::watched::drop_watched(&mut videos);
                 }
                 let before = self.ivars().items.borrow().len();
                 {
-                    let mut videos = f.videos;
-                    crate::playlists::drop_hidden(&mut videos);
                     let mut items = self.ivars().items.borrow_mut();
                     let seen: HashSet<String> = items.iter().map(|v| v.id.clone()).collect();
                     let head = self.ivars().head_page.borrow();
