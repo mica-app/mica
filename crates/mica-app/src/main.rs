@@ -66,6 +66,7 @@ mod updater;
 mod watch;
 mod watched;
 mod watchside;
+mod ytsync;
 
 use std::cell::OnceCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};

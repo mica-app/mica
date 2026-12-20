@@ -68,8 +68,15 @@ pub struct AccountImportPlan {
     /// Channel pictures for `home_videos`, by video id (checked image hosts only).
     pub home_avatars: std::collections::HashMap<String, String>,
     pub home_topics: Vec<String>,
+    /// YouTube's live home feed for the signed-in account (sync only), no Shorts.
+    pub live_home: Vec<VideoRow>,
+    /// The personal topic chips above that feed, each with its own videos (at most
+    /// `MAX_LIVE_CHIPS`). Their channel pictures are in `home_avatars` too.
+    pub live_chips: Vec<(String, Vec<VideoRow>)>,
     pub skipped: usize,
 }
+
+const MAX_LIVE_CHIPS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetectedImport {
@@ -1330,6 +1337,42 @@ pub fn parse_account_import_json(json: &str) -> Result<AccountImportPlan> {
         }
     }
 
+    plan.live_home = parse_video_list(root.get("live_home"), &mut plan.skipped);
+    plan.live_home.retain(|v| !v.is_short);
+    let mut avatar_lists = vec![root.get("live_home")];
+    if let Some(chips) = root.get("live_chips").and_then(|v| v.as_array()) {
+        for chip in chips.iter().take(MAX_LIVE_CHIPS) {
+            let label = chip
+                .get("label")
+                .and_then(|v| v.as_str())
+                .map(|l| clean_text(l, MAX_TOPIC_CHARS))
+                .unwrap_or_default();
+            let mut videos = parse_video_list(chip.get("videos"), &mut plan.skipped);
+            videos.retain(|v| !v.is_short);
+            avatar_lists.push(chip.get("videos"));
+            if !label.is_empty() && !videos.is_empty() {
+                plan.live_chips.push((label, videos));
+            }
+        }
+    }
+    for list in avatar_lists {
+        for o in list
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_object())
+        {
+            if let (Some(id), Some(url)) = (
+                o.get("id").and_then(|v| v.as_str()),
+                o.get("avatar_url")
+                    .and_then(|v| v.as_str())
+                    .and_then(safe_image_url),
+            ) {
+                plan.home_avatars.insert(id.to_owned(), url);
+            }
+        }
+    }
+
     if let Some(arr) = root.get("home_topics").and_then(|v| v.as_array()) {
         let mut seen = HashSet::new();
         for item in arr {
@@ -1797,6 +1840,34 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_home_and_chips_drop_shorts_and_keep_avatars() {
+        let v = |id: &str, short: bool| {
+            serde_json::json!({"id": id, "title": "T", "is_short": short,
+                "avatar_url": "https://yt3.ggpht.com/a=s88"})
+        };
+        let json = serde_json::json!({
+            "live_home": [v("aaaaaaaaaaa", false), v("bbbbbbbbbbb", true)],
+            "live_chips": [
+                {"label": "Minecraft", "videos": [v("ccccccccccc", false), v("ddddddddddd", true)]},
+                {"label": "Empty", "videos": [v("eeeeeeeeeee", true)]},
+            ],
+        })
+        .to_string();
+        let p = parse_account_import_json(&json).unwrap();
+        assert_eq!(
+            p.live_home
+                .iter()
+                .map(|v| v.id.as_str())
+                .collect::<Vec<_>>(),
+            ["aaaaaaaaaaa"]
+        );
+        assert_eq!(p.live_chips.len(), 1);
+        assert_eq!(p.live_chips[0].0, "Minecraft");
+        assert_eq!(p.live_chips[0].1.len(), 1);
+        assert!(p.home_avatars.contains_key("ccccccccccc"));
     }
 
     #[test]

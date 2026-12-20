@@ -562,6 +562,36 @@ pub fn test_open(mtm: MainThreadMarker) {
             });
         });
     }
+    // `MICA_TEST_SHOT=path`: after 6 s, write the main window's picture there (a window under
+    // the wallpaper cannot be photographed by screencapture).
+    if let Ok(path) = std::env::var("MICA_TEST_SHOT") {
+        crate::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+            crate::on_main(move |d| {
+                let Some(view) = NSApplication::sharedApplication(d.mtm())
+                    .windows()
+                    .firstObject()
+                    .and_then(|w| w.contentView())
+                else {
+                    return;
+                };
+                let bounds = view.bounds();
+                let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(bounds) else {
+                    return;
+                };
+                view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+                // SAFETY: plain PNG encoding of a bitmap made above.
+                if let Some(png) = unsafe {
+                    rep.representationUsingType_properties(
+                        NSBitmapImageFileType::PNG,
+                        &NSDictionary::new(),
+                    )
+                } {
+                    let _ = std::fs::write(&path, png.to_vec());
+                }
+            });
+        });
+    }
     // `MICA_TEST_SETTINGS_LEAVE=seconds`: go back to Home after that long (memory checks).
     if let Some(n) = std::env::var("MICA_TEST_SETTINGS_LEAVE")
         .ok()
@@ -1049,6 +1079,7 @@ impl Controller {
         let ctl_w = match s.control {
             Control::Choice(_) => 190.0,
             Control::Stepper { .. } => 96.0,
+            Control::Button(t) if t.len() > 12 => 168.0,
             Control::Button(_) => 96.0,
             _ => 52.0,
         };
@@ -1058,6 +1089,9 @@ impl Controller {
         t.setFrame(rect(tx, 14.0, text_w - (tx - 16.0), 20.0));
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
+            None if s.id == "sync_now" => {
+                format!("{} {}", crate::ytsync::status_line(), s.description)
+            }
             None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),
             None => s.description.to_owned(),
         };
@@ -1301,6 +1335,11 @@ impl Controller {
             _ => None,
         };
         let Some(value) = value else { return };
+        if key == "sync_youtube" {
+            crate::ytsync::switch_changed(value.as_bool() == Some(true));
+            self.render();
+            return;
+        }
         if !write_setting(key, &value) {
             return;
         }
@@ -1355,6 +1394,14 @@ impl Controller {
                     crate::picstore::clear();
                     crate::macsub::clear_files();
                 }
+            }
+            "sync_now" => {
+                crate::ytsync::sync_now_manual();
+                self.render();
+            }
+            "sync_forget" => {
+                crate::ytsync::forget();
+                self.render();
             }
             "clear_searches" => {
                 if confirm(
