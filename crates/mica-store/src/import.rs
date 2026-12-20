@@ -1843,6 +1843,34 @@ mod tests {
     }
 
     #[test]
+    fn live_home_and_chips_drop_shorts_and_keep_avatars() {
+        let v = |id: &str, short: bool| {
+            serde_json::json!({"id": id, "title": "T", "is_short": short,
+                "avatar_url": "https://yt3.ggpht.com/a=s88"})
+        };
+        let json = serde_json::json!({
+            "live_home": [v("aaaaaaaaaaa", false), v("bbbbbbbbbbb", true)],
+            "live_chips": [
+                {"label": "Minecraft", "videos": [v("ccccccccccc", false), v("ddddddddddd", true)]},
+                {"label": "Empty", "videos": [v("eeeeeeeeeee", true)]},
+            ],
+        })
+        .to_string();
+        let p = parse_account_import_json(&json).unwrap();
+        assert_eq!(
+            p.live_home
+                .iter()
+                .map(|v| v.id.as_str())
+                .collect::<Vec<_>>(),
+            ["aaaaaaaaaaa"]
+        );
+        assert_eq!(p.live_chips.len(), 1);
+        assert_eq!(p.live_chips[0].0, "Minecraft");
+        assert_eq!(p.live_chips[0].1.len(), 1);
+        assert!(p.home_avatars.contains_key("ccccccccccc"));
+    }
+
+    #[test]
     fn parse_account_import_json_validates_and_sanitizes() {
         let json = r#"{
             "channels": [

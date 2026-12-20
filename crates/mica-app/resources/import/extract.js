@@ -392,7 +392,11 @@
       }
       const chips = [];
       for (const { label, tok } of chipTokens) {
-        const cd = await browse({ continuation: tok });
+        let cd;
+        try { cd = await browse({ continuation: tok }); } catch (e) {
+          if (e && e.signedOut) throw e;
+          continue;
+        }
         noteLogin(cd);
         const vids = [];
         collectVideos(cd, vids, new Set());

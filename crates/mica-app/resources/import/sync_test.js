@@ -68,6 +68,16 @@ async function run(sync, pages, cookie = 'SAPISID=abc') {
   assert.deepStrictEqual(live.live_chips.map((c) => [c.label, c.videos.length]), [['Minecraft', 3]]);
   assert.ok(!r.requested.includes('FEhistory') && !r.requested.includes('FEchannels'), 'home-only reads only the feed');
   assert.ok(r.posts.some((p) => p.log && p.log.includes('logged_in=true')));
+  // Shorts in the feed or a chip never reach Home; a chip whose request fails is skipped.
+  const short = (n) => ({ reelItemRenderer: { videoId: vid(n), headline: { simpleText: 'Short ' + n } } });
+  r = await run({ known: [], home_only: true }, { ...livePages, h2: { contents: [short(41), video(25)] },
+    chipA: { contents: [short(42), video(31)] } });
+  const noShorts = r.posts.find((p) => p.live_home);
+  assert.ok(![...noShorts.live_home, ...noShorts.live_chips.flatMap((c) => c.videos)].some((v) => v.is_short));
+  r = await run({ known: [], home_only: true }, { ...livePages, chipA: { status: 500 } });
+  const skipped = r.posts.find((p) => p.live_home);
+  assert.strictEqual(skipped.live_home.length, 6);
+  assert.strictEqual(skipped.live_chips.length, 0);
   r = await run({ known: [], home_only: true }, { ...livePages, FEwhat_to_watch: home('0') });
   assert.ok(r.posts.some((p) => p.signed_out) && !r.posts.some((p) => p.live_home), 'a signed-out feed is refused');
 

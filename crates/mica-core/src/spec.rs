@@ -1017,7 +1017,14 @@ pub const SPECS: &[SettingSpec] = &[
         Privacy,
         "Keep Mica up to date with YouTube",
         "Mica only reads your account, never posts, and the sign-in stays in this Mac's Keychain.",
-        &["sync", "youtube", "account", "subscriptions", "history", "keychain"],
+        &[
+            "sync",
+            "youtube",
+            "account",
+            "subscriptions",
+            "history",
+            "keychain"
+        ],
         Toggle,
         Some("sync_youtube"),
         Now

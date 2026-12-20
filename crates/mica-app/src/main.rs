@@ -15,7 +15,6 @@ mod feedsync;
 mod fonts;
 mod gallery;
 mod google_import;
-mod ytsync;
 mod hires;
 mod history;
 mod home;
@@ -67,6 +66,7 @@ mod updater;
 mod watch;
 mod watched;
 mod watchside;
+mod ytsync;
 
 use std::cell::OnceCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};

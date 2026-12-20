@@ -4,9 +4,9 @@
 //! runs a read-only InnerTube browse script on demand, passes the extracted JSON to the caller,
 //! and tears down the web view and its helper processes immediately afterwards.
 
-/// Initial Google Sign-In URL that redirects to YouTube home after authentication.
-pub const GOOGLE_SIGN_IN_URL: &str =
-    "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/";
+/// Initial Google Sign-In URL. It lands on the tiny `robots.txt` page after authentication,
+/// so YouTube's full home page is never loaded.
+pub const GOOGLE_SIGN_IN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/robots.txt";
 
 /// Standard macOS Safari user-agent so Google Sign-In allows the embedded WebView.
 pub(crate) const SAFARI_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
@@ -104,11 +104,11 @@ const PROGRESS_HTML: &str = include_str!("../resources/import/progress.html");
 
 pub(crate) const EXTRACT_JS: &str = include_str!("../resources/import/extract.js");
 
-#[cfg(target_os = "macos")]
-pub use mac::{is_open, show};
 #[cfg(all(target_os = "macos", test))]
 #[allow(unused_imports)]
 pub use mac::teardown;
+#[cfg(target_os = "macos")]
+pub use mac::{is_open, show};
 
 #[cfg(target_os = "macos")]
 mod mac {

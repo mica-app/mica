@@ -7,6 +7,7 @@
 //! what is new with the import script in sync mode, saves it, and tears the web view down.
 
 use std::cell::{Cell, RefCell};
+#[cfg(any(test, feature = "test-hooks", not(target_os = "macos")))]
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 /// Where the hidden web view lands before the script runs: tiny, and on youtube.com so the
 /// script's requests are same-origin.
 const SYNC_PAGE: &str = "https://www.youtube.com/robots.txt";
+#[cfg(all(target_os = "macos", not(test)))]
 const KEYCHAIN_SERVICE: &str = "Mica YouTube sync";
 const FIRST_RUN_DELAY_S: f64 = 60.0;
 const EVERY_S: f64 = 6.0 * 3600.0;
@@ -115,10 +117,10 @@ fn account(profile: &str) -> String {
     format!("profile-{profile}")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 pub struct Keychain;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 impl SessionStore for Keychain {
     fn put(&self, profile: &str, data: &str) -> Result<(), String> {
         security_framework::passwords::set_generic_password(
@@ -150,7 +152,7 @@ impl SessionStore for Keychain {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
 /// A file in a folder: the stand-in for tests and test copies.
@@ -193,6 +195,16 @@ fn test_copy() -> bool {
 
 /// The store this run uses: the Keychain, or in a test copy a file in its data folder.
 fn session_store() -> Box<dyn SessionStore> {
+    #[cfg(test)]
+    return Box::new(FileStore(
+        std::env::temp_dir().join("mica-unit-test-keychain"),
+    ));
+    #[cfg(not(test))]
+    session_store_real()
+}
+
+#[cfg(not(test))]
+fn session_store_real() -> Box<dyn SessionStore> {
     #[cfg(feature = "test-hooks")]
     if test_copy() {
         let dir = crate::startup::data_folder().unwrap_or_default();
@@ -276,7 +288,9 @@ pub fn ago(now_ms: i64, then_ms: u64) -> String {
 pub enum Event {
     SignedOut,
     Failed(String),
-    Batch { last: bool },
+    Batch {
+        last: bool,
+    },
     /// A line for the log (counts only, never what was read).
     Log(String),
     Other,
@@ -390,7 +404,11 @@ pub fn save_part(s: &mica_store::Store, json: &str) -> Result<Saved, String> {
 /// The recent history the script compares against.
 fn recent_history(s: &mica_store::Store) -> Vec<(String, i64)> {
     s.history(KNOWN_MAX)
-        .map(|rows| rows.into_iter().map(|r| (r.video_id, r.watched_at)).collect())
+        .map(|rows| {
+            rows.into_iter()
+                .map(|r| (r.video_id, r.watched_at))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -561,12 +579,15 @@ fn mark_expired(_manual: bool) {
 
 fn end_run(changed: bool) {
     RUNNING.with(|r| r.set(false));
-    let home_only = RUN.with(|r| r.borrow_mut().take()).is_some_and(|r| r.home_only);
+    let home_only = RUN
+        .with(|r| r.borrow_mut().take())
+        .is_some_and(|r| r.home_only);
+    // Not inside the script's own message callback: the web view goes a moment later.
     #[cfg(target_os = "macos")]
-    mac::teardown();
+    mac::teardown_soon();
     // A Refresh that started a run always shows what came back (or the old feed).
     if changed || home_only {
-        crate::with_app(|d| d.reload_page());
+        crate::with_app(|d| d.refresh_in_place());
     }
 }
 
@@ -635,7 +656,7 @@ fn part_saved(result: Result<Saved, String>) {
                 run.failed = true;
             }
         }
-        (run.last_seen && run.pending_saves == 0).then(|| (run.manual, run.saved, run.failed))
+        (run.last_seen && run.pending_saves == 0).then_some((run.manual, run.saved, run.failed))
     });
     let Some((manual, saved, failed)) = finished else {
         return;
@@ -653,7 +674,10 @@ fn part_saved(result: Result<Saved, String>) {
         toast(&if saved.total() == 0 {
             "Mica is already up to date with YouTube".to_owned()
         } else {
-            format!("Synced {} new from YouTube", saved.history + saved.subs + saved.watch_later)
+            format!(
+                "Synced {} new from YouTube",
+                saved.history + saved.subs + saved.watch_later
+            )
         });
     }
     end_run(saved.total() > 0);
@@ -748,7 +772,10 @@ pub fn begin() {
             NSTimer::scheduledTimerWithTimeInterval_repeats_block(EVERY_S, true, &every),
         )
     };
-    TIMERS.with(|t| t.borrow_mut().extend([Box::new(timers.0) as _, Box::new(timers.1) as _]));
+    TIMERS.with(|t| {
+        t.borrow_mut()
+            .extend([Box::new(timers.0) as _, Box::new(timers.1) as _])
+    });
 }
 
 /// A test copy that asks for sync (`MICA_TEST_SYNC=seconds`) gets a made-up sign-in in its
@@ -912,6 +939,18 @@ mod mac {
 
     thread_local! {
         static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
+        static GENERATION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Tear the web view down in a moment, unless a newer run has started by then.
+    pub fn teardown_soon() {
+        let generation = GENERATION.with(std::cell::Cell::get);
+        let block = RcBlock::new(move |_t: NonNull<NSTimer>| {
+            if GENERATION.with(std::cell::Cell::get) == generation {
+                teardown();
+            }
+        });
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, false, &block) };
     }
 
     fn ns(s: &str) -> Retained<NSString> {
@@ -989,6 +1028,7 @@ mod mac {
             return;
         };
         teardown();
+        GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
         let script = format!(
             "window.__micaSync = {args};\n{}",
             crate::google_import::EXTRACT_JS
@@ -1007,10 +1047,9 @@ mod mac {
             config
                 .preferences()
                 .setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::None);
-            config.userContentController().addScriptMessageHandler_name(
-                ProtocolObject::from_ref(&*delegate),
-                &ns(HANDLER),
-            );
+            config
+                .userContentController()
+                .addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &ns(HANDLER));
         }
         let web = unsafe {
             WKWebView::initWithFrame_configuration(
@@ -1127,7 +1166,10 @@ mod tests {
         ])
         .expect("has a sign-in");
         let kept = unpack(&packed);
-        let names: Vec<_> = kept.iter().map(|c| (c.name.as_str(), c.domain.as_str())).collect();
+        let names: Vec<_> = kept
+            .iter()
+            .map(|c| (c.name.as_str(), c.domain.as_str()))
+            .collect();
         assert_eq!(
             names,
             [
@@ -1187,12 +1229,27 @@ mod tests {
         assert_eq!(blocked_by(ok), None);
         assert!(blocked_by(Gates::default()).is_some());
         for g in [
-            Gates { incognito: true, ..ok },
+            Gates {
+                incognito: true,
+                ..ok
+            },
             Gates { locked: true, ..ok },
-            Gates { running: true, ..ok },
-            Gates { import_open: true, ..ok },
-            Gates { expired: true, ..ok },
-            Gates { test_copy_blocked: true, ..ok },
+            Gates {
+                running: true,
+                ..ok
+            },
+            Gates {
+                import_open: true,
+                ..ok
+            },
+            Gates {
+                expired: true,
+                ..ok
+            },
+            Gates {
+                test_copy_blocked: true,
+                ..ok
+            },
         ] {
             assert!(blocked_by(g).is_some(), "{g:?}");
         }
@@ -1222,11 +1279,11 @@ mod tests {
     #[test]
     fn script_messages_are_told_apart() {
         assert_eq!(classify(&json!({"signed_out": true})), Event::SignedOut);
+        assert_eq!(classify(&json!({"error": "x"})), Event::Failed("x".into()));
         assert_eq!(
-            classify(&json!({"error": "x"})),
-            Event::Failed("x".into())
+            classify(&json!({"batch": true})),
+            Event::Batch { last: false }
         );
-        assert_eq!(classify(&json!({"batch": true})), Event::Batch { last: false });
         assert_eq!(
             classify(&json!({"batch": true, "last": true})),
             Event::Batch { last: true }
@@ -1255,6 +1312,37 @@ mod tests {
         let recent = recent_history(&s);
         assert_eq!(recent, vec![("abcdefghijk".to_owned(), 1_700_000_000_000)]);
         assert!(save_part(&s, "not json").is_err());
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_live_feed_and_its_chips_are_saved_for_home() {
+        let dir = std::env::temp_dir().join(format!("mica-ytsync-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let s = mica_store::Store::open(&dir.join("mica.db")).expect("store");
+        let v = |id: &str| json!({"id": id, "title": "T", "channel_title": "C", "duration_s": 60});
+        let part = json!({
+            "batch": true,
+            "live_home": [v("aaaaaaaaaaa"), v("bbbbbbbbbbb")],
+            "live_chips": [{"label": "Minecraft", "videos": [v("ccccccccccc")]}],
+        })
+        .to_string();
+        let saved = save_part(&s, &part).expect("saved");
+        assert_eq!(saved.live, 3);
+        assert_eq!(
+            s.page_get(LIVE_HOME)
+                .expect("get")
+                .expect("page")
+                .items
+                .len(),
+            2
+        );
+        let labels = s.page_get(LIVE_CHIPS).expect("get").expect("page");
+        assert_eq!(labels.items[0].title, "Minecraft");
+        let chip = s.page_get(&live_chip_key(0)).expect("get").expect("page");
+        assert_eq!(chip.items.len(), 1);
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -1059,7 +1059,9 @@ impl Controller {
         t.setFrame(rect(tx, 14.0, text_w - (tx - 16.0), 20.0));
         let desc = match s.availability.note() {
             Some(n) => format!("{} {n}.", s.description),
-            None if s.id == "sync_now" => format!("{} {}", crate::ytsync::status_line(), s.description),
+            None if s.id == "sync_now" => {
+                format!("{} {}", crate::ytsync::status_line(), s.description)
+            }
             None if s.id == "clear_cache" => format!("Cache: {}. {}", cache_size(), s.description),
             None => s.description.to_owned(),
         };
