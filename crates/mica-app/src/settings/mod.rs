@@ -562,6 +562,36 @@ pub fn test_open(mtm: MainThreadMarker) {
             });
         });
     }
+    // `MICA_TEST_SHOT=path`: after 6 s, write the main window's picture there (a window under
+    // the wallpaper cannot be photographed by screencapture).
+    if let Ok(path) = std::env::var("MICA_TEST_SHOT") {
+        crate::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+            crate::on_main(move |d| {
+                let Some(view) = NSApplication::sharedApplication(d.mtm())
+                    .windows()
+                    .firstObject()
+                    .and_then(|w| w.contentView())
+                else {
+                    return;
+                };
+                let bounds = view.bounds();
+                let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(bounds) else {
+                    return;
+                };
+                view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+                // SAFETY: plain PNG encoding of a bitmap made above.
+                if let Some(png) = unsafe {
+                    rep.representationUsingType_properties(
+                        NSBitmapImageFileType::PNG,
+                        &NSDictionary::new(),
+                    )
+                } {
+                    let _ = std::fs::write(&path, png.to_vec());
+                }
+            });
+        });
+    }
     // `MICA_TEST_SETTINGS_LEAVE=seconds`: go back to Home after that long (memory checks).
     if let Some(n) = std::env::var("MICA_TEST_SETTINGS_LEAVE")
         .ok()

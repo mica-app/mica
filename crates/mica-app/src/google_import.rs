@@ -86,7 +86,7 @@ pub fn google_import_subframe_allowed(url: &str) -> bool {
 }
 
 /// True when the URL is on `www.youtube.com` or `m.youtube.com` over HTTPS without port/userinfo.
-fn is_youtube_page(url: &str) -> bool {
+pub(crate) fn is_youtube_page(url: &str) -> bool {
     https_host(url).is_some_and(|host| host == "www.youtube.com" || host == "m.youtube.com")
 }
 
@@ -450,7 +450,8 @@ mod mac {
             {
                 Some("hide") => return self.hide_window(),
                 Some("close") => return schedule_teardown(),
-                Some("keep_sync") => {
+                // Only the done screen's own line may keep the sign-in.
+                Some("keep_sync") if self.ivars().done.get() => {
                     let on = parsed
                         .as_ref()
                         .and_then(|v| v.get("on"))

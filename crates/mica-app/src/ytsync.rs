@@ -585,6 +585,7 @@ fn end_run(changed: bool) {
     // Not inside the script's own message callback: the web view goes a moment later.
     #[cfg(target_os = "macos")]
     mac::teardown_soon();
+    crate::release_free_memory_soon();
     // A Refresh that started a run always shows what came back (or the old feed).
     if changed || home_only {
         crate::with_app(|d| d.refresh_in_place());
@@ -605,14 +606,19 @@ fn on_message(json: String) {
     let Ok(msg) = serde_json::from_str::<Value>(&json) else {
         return;
     };
-    let manual = RUN.with(|r| r.borrow().as_ref().is_some_and(|r| r.manual));
+    let Some(manual) = RUN.with(|r| r.borrow().as_ref().map(|r| r.manual)) else {
+        return;
+    };
     match classify(&msg) {
         Event::SignedOut => {
             mark_expired(manual);
             end_run(false);
         }
         Event::Failed(e) => {
-            eprintln!("mica: sync stopped: {e}");
+            eprintln!(
+                "mica: sync stopped: {}",
+                e.chars().take(200).collect::<String>()
+            );
             fail(manual);
             end_run(false);
         }
@@ -859,7 +865,10 @@ mod mac {
         unsafe impl WKScriptMessageHandler for Delegate {
             #[unsafe(method(userContentController:didReceiveScriptMessage:))]
             fn did_receive(&self, _c: &WKUserContentController, message: &WKScriptMessage) {
-                // Only our own script posts here: the web view never leaves robots.txt.
+                // Only the main frame of the one tiny page, and only during a run.
+                if !unsafe { message.frameInfo().isMainFrame() } {
+                    return;
+                }
                 let body = unsafe { message.body() };
                 if let Some(json) = body.downcast_ref::<NSString>() {
                     (self.ivars().on_message)(json.to_string());
@@ -875,19 +884,18 @@ mod mac {
                 action: &WKNavigationAction,
                 handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
             ) {
+                // Only the one tiny page, in the main frame: no redirects elsewhere, no frames.
                 let is_main = unsafe { action.targetFrame() }
                     .as_ref()
-                    .is_none_or(|f| unsafe { f.isMainFrame() });
+                    .is_some_and(|f| unsafe { f.isMainFrame() });
                 let url = unsafe { action.request() }
                     .URL()
                     .and_then(|u| u.absoluteString())
                     .map(|s| s.to_string())
                     .unwrap_or_default();
-                let ok = if is_main {
-                    crate::google_import::google_import_url_allowed(&url)
-                } else {
-                    crate::google_import::google_import_subframe_allowed(&url)
-                };
+                let ok = is_main
+                    && crate::google_import::is_youtube_page(&url)
+                    && crate::google_import::google_import_url_allowed(&url);
                 handler.call((if ok {
                     WKNavigationActionPolicy::Allow
                 } else {
