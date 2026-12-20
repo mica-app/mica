@@ -922,7 +922,8 @@ mod tests {
         assert!(r.rename(&a.id, "Alex").is_ok());
         assert_eq!(r.rename("p000000000000", "Zed"), Err(Error::Unknown));
         while r.profiles.len() < MAX_PROFILES {
-            r.add("More", None).expect("room");
+            r.add(&format!("More {}", r.profiles.len()), None)
+                .expect("room");
         }
         assert_eq!(r.add("One too many", None), Err(Error::Full));
     }
