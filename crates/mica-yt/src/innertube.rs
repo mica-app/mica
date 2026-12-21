@@ -827,7 +827,10 @@ fn build_client(loopback: bool, allow: fn(&Url) -> bool) -> Result<reqwest::Clie
         }
     });
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
+        // Limit silence, not total time: a 10 MB download piece on a slow line is still
+        // arriving when a 15 s whole-request limit cut it off ("Download failed: timeout").
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(20))
         .https_only(!loopback)
         .redirect(redirects)
         .pool_max_idle_per_host(1)
