@@ -1594,6 +1594,7 @@ impl Delegate {
 
     /// Download pill reflects whether this video is queued, downloading, or saved offline.
     pub(crate) fn sync_download_pill(&self, video: &str) {
+        crate::spotlight::changed();
         {
             let g = self.ivars().watch.borrow();
             let Some(w) = g.as_ref().filter(|w| w.page.id == video) else {

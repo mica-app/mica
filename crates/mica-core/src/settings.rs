@@ -558,6 +558,9 @@ settings! {
     WordFilters: String = "word_filters", String::new();
     NotificationSound: bool = "notification_sound", false;
     PrivateSession: bool = "private_session", false;
+    /// Let Spotlight find the videos in this profile's history, Watch later and downloads.
+    /// Off: the index sits outside Mica's data folder and outside Lock in.
+    SpotlightHistory: bool = "spotlight_history", false;
     /// Keep Mica up to date with the YouTube account the person chose to sync (one way,
     /// read only). Off until they say so.
     SyncYoutube: bool = "sync_youtube", false;

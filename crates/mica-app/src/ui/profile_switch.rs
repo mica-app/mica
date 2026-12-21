@@ -95,6 +95,7 @@ impl Delegate {
         crate::downloads::load_cache();
         self.spaces_restore();
         crate::ytsync::begin();
+        crate::spotlight::replace();
     }
 }
 

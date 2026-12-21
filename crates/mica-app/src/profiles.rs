@@ -143,6 +143,7 @@ const PER_PROFILE: &[&str] = &[
     "word_filters",
     "notification_sound",
     "private_session",
+    "spotlight_history",
     "sync_youtube",
     "sync_last",
     "sync_expired",

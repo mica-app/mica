@@ -2643,6 +2643,7 @@ fn tick() {
             eprintln!("mica: playback nudged after a freeze");
         }
         let (pos, dur) = (p.position(), p.duration());
+        crate::handoff::tick(&s.id, pos, p.is_playing(), p.is_live());
         if let Some(to) = crate::timed("tick sponsor", || crate::sponsor::tick(&s.host, pos, dur)) {
             p.seek_to(to);
         }
@@ -3122,6 +3123,7 @@ pub(crate) fn stop() {
     crate::captions::clear();
     crate::preview::clear();
     crate::corner::clear();
+    crate::handoff::stop();
     let Some(mut s) = SESSION.with_borrow_mut(Option::take) else {
         return;
     };

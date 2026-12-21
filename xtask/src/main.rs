@@ -299,6 +299,11 @@ fn info_plist(icon: bool) -> String {
 	</dict>
 	<key>LSMinimumSystemVersion</key>
 	<string>{MIN_MACOS}</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>NSUserActivityTypeBrowsingWeb</string>
+		<string>com.apple.corespotlightitem</string>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
@@ -325,6 +330,7 @@ mod tests {
                 "MallocSpaceEfficient</key>\n\t\t<string>1",
                 "NSPrincipalClass</key>\n\t<string>NSApplication",
                 "NSHighResolutionCapable</key>\n\t<true/>",
+                "NSUserActivityTypeBrowsingWeb</string>",
                 "CFBundleExecutable</key>\n\t<string>mica",
             ] {
                 assert!(p.contains(k), "{k}");

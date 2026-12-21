@@ -94,7 +94,14 @@ pub fn with_store<R: Send + 'static>(
 
 /// Fire-and-forget store write.
 pub fn write(f: impl FnOnce(&Store) -> Result<(), StoreError> + Send + 'static) {
-    with_store(f, |_, _| {});
+    with_store(
+        move |s| {
+            let r = f(s);
+            crate::spotlight::changed();
+            r
+        },
+        |_, _| {},
+    );
 }
 
 /// Read synchronously on the calling thread: only for small indexed lookups that must

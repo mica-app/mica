@@ -390,6 +390,16 @@ pub const SPECS: &[SettingSpec] = &[
         Now
     ),
     row!(
+        "spotlight_history",
+        Privacy,
+        "Show my Mica history in Spotlight",
+        "Spotlight can find the last 500 videos you watched, your Watch later list and your downloads, and opens them in Mica. The titles and channels go to macOS's search index, which Lock in does not cover. Nothing is added in Incognito, and turning this off or clearing history removes it.",
+        &["spotlight", "search", "index", "history", "mac"],
+        Toggle,
+        Some("spotlight_history"),
+        Now
+    ),
+    row!(
         "search_history_paused",
         Privacy,
         "Pause search history",

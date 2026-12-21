@@ -323,6 +323,7 @@ define_class!(
                     crate::startup::begin(self.mtm(), w);
                 }
                 crate::ytsync::begin();
+                crate::spotlight::replace();
                 // A locked app loads nothing, so the opening animation would wait for a
                 // Home that never comes: the calm page replaces it at once.
                 if crate::lockin::app_locked() {
@@ -374,6 +375,20 @@ define_class!(
                     crate::playback::window_hidden(false);
                 }
                 true
+            })
+        }
+
+        /// Spotlight opening one of our items, or a web Handoff arriving from another device.
+        #[unsafe(method(application:continueUserActivity:restorationHandler:))]
+        fn continue_activity(
+            &self,
+            _app: &NSApplication,
+            activity: &objc2_foundation::NSUserActivity,
+            _restore: &AnyObject,
+        ) -> bool {
+            guard(|| {
+                crate::spotlight::opened_link(activity)
+                    .is_some_and(|link| self.open_intake_str(&link))
             })
         }
 
@@ -951,6 +966,7 @@ define_class!(
                 let on = !state::get::<PrivateSession>();
                 state::settings().set::<PrivateSession>(on);
                 crate::data::clear_visitor();
+                crate::spotlight::changed();
                 self.sync_incognito();
                 self.toast(if on {
                     "Incognito on — nothing is saved"
@@ -1172,6 +1188,7 @@ define_class!(
                     state::with_store(
                         |s| s.delete_history(None),
                         |d, r| {
+                            crate::spotlight::forget();
                             d.toast(if r.is_some() { "History cleared" } else { "Couldn't clear history. Try again." });
                             let route = d.ivars().route.borrow().clone();
                             d.show(route);
@@ -3059,6 +3076,11 @@ impl Delegate {
             crate::links::Intake::Watch(id) => Route::Watch(id),
             crate::links::Intake::Short(id) => Route::Shorts(id),
             crate::links::Intake::Channel(id) => Route::Channel(id),
+            crate::links::Intake::Search(q) => Route::Search(q),
+            crate::links::Intake::PlayWatchLater => {
+                self.play_watch_later();
+                return true;
+            }
         };
         if self.built() {
             self.navigate(route);
@@ -3071,6 +3093,17 @@ impl Delegate {
             PENDING_ROUTE.set(Some(route));
         }
         true
+    }
+
+    /// Start the first video of Watch later (what "Play all" there does).
+    fn play_watch_later(&self) {
+        state::with_store(
+            |s| s.playlist_items(mica_store::WATCH_LATER),
+            |d, rows| match rows.and_then(|r| r.into_iter().find(|(v, _)| !v.is_short)) {
+                Some((v, _)) => d.navigate(Route::Watch(v.id)),
+                None => d.toast("Watch later has nothing to play."),
+            },
+        );
     }
 
     fn load_watch(&self, id: String) {

@@ -17,7 +17,14 @@ pub(crate) enum Intake {
     Watch(String),
     Short(String),
     Channel(String),
+    /// `mica://play/watchlater`: start the first video of Watch later.
+    PlayWatchLater,
+    /// `mica://search?q=...`: show the results of a search.
+    Search(String),
 }
+
+/// Longest search a link may start.
+const MAX_QUERY: usize = 200;
 
 fn host_and_rest(url: &str) -> Option<(String, &str)> {
     let lower = url.get(..8)?.to_ascii_lowercase();
@@ -36,7 +43,7 @@ fn host_and_rest(url: &str) -> Option<(String, &str)> {
     Some((host.to_ascii_lowercase(), &after[end..]))
 }
 
-fn valid_id(s: &str) -> bool {
+pub(crate) fn valid_id(s: &str) -> bool {
     s.len() == 11
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -118,6 +125,16 @@ pub(crate) fn parse_intake(raw: &str) -> Option<Intake> {
                 let id = segs.next()?.split('#').next().unwrap_or("");
                 (segs.next().is_none() && valid_channel_id(id))
                     .then(|| Intake::Channel(id.to_owned()))
+            }
+            "play" => (segs.next() == Some("watchlater") && segs.next().is_none())
+                .then_some(Intake::PlayWatchLater),
+            "search" => {
+                let q = query_value(&format!("?{query_part}"), "q")?;
+                let q = q.trim();
+                (!q.is_empty()
+                    && q.chars().count() <= MAX_QUERY
+                    && !q.chars().any(char::is_control))
+                .then(|| Intake::Search(q.to_owned()))
             }
             _ => None,
         };
@@ -222,6 +239,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shortcuts_urls() {
+        assert_eq!(
+            parse_intake("mica://play/watchlater"),
+            Some(Intake::PlayWatchLater)
+        );
+        assert_eq!(
+            parse_intake("mica://play/watchlater/"),
+            Some(Intake::PlayWatchLater)
+        );
+        assert_eq!(
+            parse_intake("mica://search?q=lofi%20beats+mix"),
+            Some(Intake::Search("lofi beats mix".into()))
+        );
+    }
+
+    #[test]
     fn only_http_and_https_open() {
         assert_eq!(resolve("javascript:alert(1)"), None);
         assert_eq!(resolve("file:///etc/passwd"), None);
@@ -308,6 +341,11 @@ mod tests {
             Some(Intake::Watch("dQw4w9WgXcQ".into()))
         );
         assert_eq!(parse_intake("mica://watch?v=bad"), None);
+        assert_eq!(parse_intake("mica://search"), None);
+        assert_eq!(parse_intake("mica://search?q=%20"), None);
+        assert_eq!(parse_intake("mica://search?q=a%00b"), None);
+        assert_eq!(parse_intake("mica://play/other"), None);
+        assert_eq!(parse_intake("mica://play/watchlater/x"), None);
         assert_eq!(parse_intake("mica://video/too-short"), None);
         assert_eq!(parse_intake("mica://unknown/dQw4w9WgXcQ"), None);
         assert_eq!(parse_intake("https://example.com/not-youtube"), None);

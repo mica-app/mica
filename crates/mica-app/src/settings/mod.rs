@@ -1354,6 +1354,9 @@ impl Controller {
         if key.starts_with("caption_") {
             crate::captions::settings_changed();
         }
+        if key == "spotlight_history" {
+            crate::spotlight::replace();
+        }
         if key == "layout_preset" {
             // The preset changed other rows: show their new values.
             self.render();
@@ -1398,7 +1401,10 @@ impl Controller {
                     "Clear watch history?",
                     "Everything you have watched is deleted from this Mac. This cannot be undone.",
                 ) {
-                    crate::state::write(|s| s.delete_history(None));
+                    crate::state::with_store(
+                        |s| s.delete_history(None),
+                        |_, _| crate::spotlight::forget(),
+                    );
                     crate::picstore::clear();
                     crate::macsub::clear_files();
                 }
