@@ -6,6 +6,7 @@ mod background;
 mod captions;
 mod captions_yt;
 mod channel;
+mod chat;
 mod cinema;
 mod corner;
 mod customize;

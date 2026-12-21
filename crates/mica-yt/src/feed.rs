@@ -76,6 +76,8 @@ pub struct WatchPage {
     pub related: Vec<VideoItem>,
     pub related_continuation: Option<String>,
     pub comments_token: Option<String>,
+    /// Live chat, or the chat replay of a finished stream.
+    pub chat: Option<crate::chat::ChatRef>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -146,7 +148,7 @@ const DESCRIPTION_MAX: usize = 10_000;
 /// invisible spacers (zero-width joiners stay: emoji sequences and Persian need them),
 /// at most `max` characters. `multiline` keeps newlines; otherwise all whitespace runs
 /// collapse to one space.
-fn clean(s: &str, max: usize, multiline: bool) -> String {
+pub(crate) fn clean(s: &str, max: usize, multiline: bool) -> String {
     let mut out = String::new();
     let (mut n, mut gap) = (0, false);
     for c in s.chars() {
@@ -1059,6 +1061,7 @@ pub fn parse_watch(id: &str, v: &Value) -> WatchPage {
         related: related.videos,
         related_continuation: related.continuation,
         comments_token,
+        chat: crate::chat::chat_ref(v),
     }
 }
 

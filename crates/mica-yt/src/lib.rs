@@ -3,6 +3,7 @@
 //! rustypipe (GPL-3.0, https://codeberg.org/ThetaDev/rustypipe) is the reference for the
 //! response models, not a dependency.
 
+pub mod chat;
 pub mod error;
 pub mod extractor;
 pub mod feed;

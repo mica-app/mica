@@ -1,0 +1,245 @@
+{
+ "continuationContents": {
+  "liveChatContinuation": {
+   "continuations": [
+    {
+     "invalidationContinuationData": {
+      "invalidationId": {
+       "topic": "chat~fake"
+      },
+      "timeoutMs": 10000,
+      "continuation": "TOKEN_next"
+     }
+    }
+   ],
+   "actions": [
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatViewerEngagementMessageRenderer": {
+        "id": "e1",
+        "message": {
+         "runs": [
+          {
+           "text": "Welcome to live chat!"
+          }
+         ]
+        }
+       }
+      }
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatTextMessageRenderer": {
+        "id": "t1",
+        "timestampUsec": "1700000000000000",
+        "authorName": {
+         "simpleText": "@first"
+        },
+        "authorExternalChannelId": "UCfake",
+        "message": {
+         "runs": [
+          {
+           "text": "hello "
+          },
+          {
+           "emoji": {
+            "emojiId": "UCfake/abc",
+            "shortcuts": [
+             ":face-green-smiling:"
+            ],
+            "isCustomEmoji": true,
+            "image": {
+             "accessibility": {
+              "accessibilityData": {
+               "label": "face-green-smiling"
+              }
+             }
+            }
+           }
+          },
+          {
+           "text": " there "
+          },
+          {
+           "emoji": {
+            "emojiId": "\ud83d\ude00",
+            "shortcuts": [
+             ":grinning_face:"
+            ],
+            "image": {
+             "accessibility": {
+              "accessibilityData": {
+               "label": "grinning face"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "c"
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatPaidMessageRenderer": {
+        "id": "p1",
+        "timestampUsec": "1700000000000000",
+        "authorName": {
+         "simpleText": "@donor"
+        },
+        "authorExternalChannelId": "UCfake",
+        "purchaseAmountText": {
+         "simpleText": "$5.00"
+        },
+        "message": {
+         "runs": [
+          {
+           "text": "Great stream"
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "c"
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatPaidStickerRenderer": {
+        "id": "s1",
+        "timestampUsec": "1700000000000000",
+        "authorName": {
+         "simpleText": "@sticker"
+        },
+        "authorExternalChannelId": "UCfake",
+        "purchaseAmountText": {
+         "simpleText": "\u00a5500"
+        }
+       }
+      },
+      "clientId": "c"
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatMembershipItemRenderer": {
+        "id": "m1",
+        "timestampUsec": "1700000000000000",
+        "authorName": {
+         "simpleText": "@newbie"
+        },
+        "authorExternalChannelId": "UCfake",
+        "headerSubtext": {
+         "runs": [
+          {
+           "text": "Welcome to Lofi!"
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "c"
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatMembershipItemRenderer": {
+        "id": "m2",
+        "timestampUsec": "1700000000000000",
+        "authorName": {
+         "simpleText": "@loyal"
+        },
+        "authorExternalChannelId": "UCfake",
+        "headerPrimaryText": {
+         "runs": [
+          {
+           "text": "Member for 6 months"
+          }
+         ]
+        },
+        "headerSubtext": {
+         "simpleText": "Tier one"
+        }
+       }
+      },
+      "clientId": "c"
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatSponsorshipsGiftPurchaseAnnouncementRenderer": {
+        "id": "g1",
+        "authorExternalChannelId": "UCfake",
+        "header": {
+         "liveChatSponsorshipsHeaderRenderer": {
+          "authorName": {
+           "simpleText": "@giver"
+          },
+          "primaryText": {
+           "runs": [
+            {
+             "text": "Sent 5 Lofi gift memberships"
+            }
+           ]
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addLiveChatTickerItemAction": {
+      "item": {
+       "liveChatTickerPaidMessageItemRenderer": {
+        "id": "tk"
+       }
+      }
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "addChatItemAction": {
+      "item": {
+       "liveChatTextMessageRenderer": {
+        "id": "t2",
+        "timestampUsec": "1700000000000000",
+        "authorName": {
+         "simpleText": "@second"
+        },
+        "authorExternalChannelId": "UCfake",
+        "message": {
+         "runs": [
+          {
+           "text": "last one"
+          }
+         ]
+        }
+       }
+      },
+      "clientId": "c"
+     }
+    }
+   ]
+  }
+ }
+}

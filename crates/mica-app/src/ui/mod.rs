@@ -1445,6 +1445,7 @@ impl Delegate {
             screen,
             has_video: screen == Screen::Watch,
             playing: screen == Screen::Watch && crate::playback::has_player(),
+            has_chat: crate::chat::has_chat(),
             can_go_back: !self.ivars().back.borrow().is_empty(),
             can_go_forward: !self.ivars().fwd.borrow().is_empty(),
         }
@@ -1887,6 +1888,11 @@ impl Delegate {
                         }
                         other if other.starts_with("pinch:") || other.starts_with("pan:") => {
                             crate::playback::test_feature(other)
+                        }
+                        "chat" => crate::chat::toggle(),
+                        "chatlog" => crate::chat::test_log(),
+                        other if other.starts_with("cseek:") => {
+                            crate::playback::seek_to(other[6..].parse().unwrap_or(0.0))
                         }
                         "mac" => crate::macsub::toggle(),
                         w if crate::soundtrack::is_step(w) => crate::soundtrack::test_step(w),

@@ -31,6 +31,7 @@ const API_BODY_KEYS: &[&str] = &[
     "browseId",
     "params",
     "query",
+    "currentPlayerState",
 ];
 const CONTEXT_CLIENT_KEYS: &[&str] = &[
     "clientName",
@@ -136,6 +137,11 @@ async fn innertube_requests_carry_only_listed_fields() {
         (Endpoint::Browse, json!({"browseId": "FEwhat_to_watch"})),
         (Endpoint::Next, json!({"continuation": "abc"})),
         (Endpoint::Search, json!({"query": "rust", "params": "x"})),
+        (Endpoint::LiveChat, json!({"continuation": "abc"})),
+        (
+            Endpoint::LiveChatReplay,
+            json!({"continuation": "abc", "currentPlayerState": {"playerOffsetMs": "1000"}}),
+        ),
     ] {
         let _ = yt.web_json(ep, body).await;
     }

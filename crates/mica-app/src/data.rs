@@ -231,6 +231,25 @@ pub async fn comments(token: &str) -> Result<CommentPage, YtError> {
     Ok(parse_comments(&v))
 }
 
+/// One request of a video's chat. A replay is asked with the video time it is at.
+pub async fn chat(
+    token: &str,
+    replay: bool,
+    offset_ms: u64,
+) -> Result<mica_yt::chat::ChatPage, YtError> {
+    allowed(What::Comments)?;
+    let (ep, body) = if replay {
+        (
+            Endpoint::LiveChatReplay,
+            json!({"continuation": token, "currentPlayerState": {"playerOffsetMs": offset_ms.to_string()}}),
+        )
+    } else {
+        (Endpoint::LiveChat, json!({ "continuation": token }))
+    };
+    let v = client()?.yt.web_json(ep, body).await?;
+    Ok(mica_yt::chat::parse_chat(&v))
+}
+
 /// YouTube's suggestions for `q` (only reachable while the user has them switched on:
 /// the host policy follows the setting). Empty on any failure.
 pub async fn online_suggestions(q: &str) -> Vec<String> {
