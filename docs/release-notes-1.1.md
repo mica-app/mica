@@ -10,8 +10,4 @@
 - **Theme store**: browse and install colour themes from Settings > Appearance.
 - **Spotlight** can find videos you've watched (off by default, Settings > Privacy), **Handoff** to continue a video on your iPhone or iPad, and Shortcuts links (`mica://play/watchlater`, `mica://search?q=…`).
 
-## Fixed
-- Holding an arrow key at 4K settles much faster, and quick skips land sooner.
-- Subscriptions update again after a change on YouTube's side.
-
 Updates arrive inside the app. New downloads: open the disk image and drag Mica to Applications; the first time, right-click Mica and choose Open.
