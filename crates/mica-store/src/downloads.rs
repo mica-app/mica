@@ -258,8 +258,7 @@ mod tests {
         let t = TempDb::new("dl-v4");
         let s = Store::open(&t.path()).unwrap();
         s.read(|c| {
-            assert_eq!(user_version(c)?, 4);
-            assert_eq!(SCHEMA_VERSION, 4);
+            assert_eq!(user_version(c)?, SCHEMA_VERSION);
             let idx: i64 = c.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_dl_state'",
                 [],

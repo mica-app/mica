@@ -21,6 +21,7 @@ impl Delegate {
         *self.ivars().route.borrow() == Route::Home
             && self.ivars().grid_kind.get() == crate::pages::GridKind::Videos
             && state::get::<ShortsOnHome>() != ShortsMode::Hide
+            && !thin()
     }
 
     /// Grid index of the shelf: after the first row of videos.

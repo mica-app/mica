@@ -254,6 +254,13 @@ pub const COMMANDS: &[Command] = &[
         always
     ),
     c!(
+        "go.viewing_time",
+        "Viewing time",
+        ["Go", "Viewing time"],
+        [],
+        always
+    ),
+    c!(
         "video.watch_later",
         "Save to Watch later",
         ["Video", "Save to Watch later"],

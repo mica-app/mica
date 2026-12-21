@@ -275,7 +275,11 @@ fn shown_offset(v: &NSView) -> f64 {
 }
 
 fn card_size(short: bool) -> (f64, f64) {
-    let w = if short { SHORT_CARD_W } else { WIDE_W };
+    let w = if short && !thin() {
+        SHORT_CARD_W
+    } else {
+        WIDE_W
+    };
     (
         w,
         if short {

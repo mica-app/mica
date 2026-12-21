@@ -54,6 +54,7 @@ pub(crate) fn content_x() -> f64 {
     CONTENT_X
 }
 pub(crate) use ctxmenu::{Entry, note as note_item, popup};
+pub(crate) use thumbs::thin;
 use thumbs::*;
 pub(crate) use views::*;
 pub(crate) use widgets::*;
@@ -95,7 +96,7 @@ const SHELF_ID: &str = "shorts-shelf";
 
 /// Every place a command or the bar can open, by name. `Route::Page` holds an index into
 /// this list, so saved routes and command ids keep their meaning. Index 0 is Home.
-pub(crate) const SIDE: [&str; 12] = [
+pub(crate) const SIDE: [&str; 13] = [
     "Home",
     "Shorts",
     "Subscriptions",
@@ -108,15 +109,17 @@ pub(crate) const SIDE: [&str; 12] = [
     "News",
     "Help",
     "Downloads",
+    "Viewing time",
 ];
 
 /// The tabs of Library, in order.
-pub(crate) const LIBRARY_TABS: [&str; 5] = [
+pub(crate) const LIBRARY_TABS: [&str; 6] = [
     "Carry on",
     "Watch later",
     "History",
     "Playlists",
     "Downloads",
+    "Viewing time",
 ];
 
 pub(crate) fn sidebar_pinned(name: &str) -> bool {
@@ -171,7 +174,8 @@ impl Route {
             Route::Page(i) => match SIDE[*i] {
                 "Shorts" => Some(1),
                 "Subscriptions" => Some(2),
-                "Carry on" | "Watch later" | "History" | "Playlists" | "Downloads" => Some(3),
+                "Carry on" | "Watch later" | "History" | "Playlists" | "Downloads"
+                | "Viewing time" => Some(3),
                 _ => None,
             },
             Route::Playlist(_) => Some(3),
@@ -347,6 +351,7 @@ define_class!(
         fn will_terminate(&self, _n: &NSNotification) {
             guard(|| {
                 self.spaces_persist_now();
+                crate::stats::flush();
                 if let Some(s) = crate::startup::store()
                     && s.flush().is_err()
                 {
@@ -1618,6 +1623,7 @@ impl Delegate {
                 self.views().grid.reloadData();
                 self.views().layout.invalidateLayout();
             }
+            "thin_mode" => self.rebuild(),
             "density" | "videos_per_row" | "card_size" | "list_view" => {
                 self.apply_theme();
                 self.views().layout.setMinimumLineSpacing(gap_y());
@@ -1888,6 +1894,19 @@ impl Delegate {
                         "replay" => crate::startup::replay_intro(d.mtm()),
                         other if other.starts_with("profile-") => {
                             crate::settings::profiles_card::test_step(d, other)
+                        }
+                        // `statsdemo`: fourteen days of made-up watch time for the Viewing time page.
+                        "statsdemo" => crate::stats::test_seed(),
+                        other if other.starts_with("statstoday:") => {
+                            crate::stats::test_today(other[11..].parse().unwrap_or(0));
+                        }
+                        // `set:thin_mode=true`: change a setting as its Settings control does.
+                        other if other.starts_with("set:") => {
+                            if let Some((k, v)) = other[4..].split_once('=')
+                                && let Ok(v) = serde_json::from_str(v)
+                            {
+                                crate::settings::write_setting(k, &v);
+                            }
                         }
                         // `click:600:300`, `rclick:600:300`: real mouse events, from the top left.
                         other if other.contains("click:") => d.test_click(other),
@@ -2337,6 +2356,7 @@ impl Delegate {
                 self.layout_watch();
             }
             self.layout_history();
+            self.layout_stats();
         }
         self.spaces_place_plus();
         let iw = v.incognito.attributedTitle().size().width.ceil() + 32.0;

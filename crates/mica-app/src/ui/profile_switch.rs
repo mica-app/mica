@@ -41,6 +41,7 @@ pub(crate) fn reset_memory() {
     crate::shorts::reset_feed();
     crate::playback::reset_profile();
     crate::lockin::reset();
+    crate::stats::reset();
     crate::captions::clear();
     crate::captions::reset_profile();
     crate::sponsor::end();

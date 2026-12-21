@@ -216,7 +216,9 @@ struct Flick {
 
 #[allow(dead_code)]
 fn allowed() -> bool {
-    !crate::startup::reduce_motion() && !NSProcessInfo::processInfo().isLowPowerModeEnabled()
+    !crate::ui::thin()
+        && !crate::startup::reduce_motion()
+        && !NSProcessInfo::processInfo().isLowPowerModeEnabled()
 }
 
 /// The pointer came to rest on a card: `pic` is the card's picture view, `id` its video.

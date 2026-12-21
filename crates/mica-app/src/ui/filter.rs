@@ -9,7 +9,7 @@ impl Delegate {
     /// Pages that list videos and carry the bar in the strip above them.
     pub(crate) fn filterable(&self, r: &Route) -> bool {
         match r {
-            Route::Page(i) => !matches!(SIDE[*i], "Home" | "Shorts" | "Help"),
+            Route::Page(i) => !matches!(SIDE[*i], "Home" | "Shorts" | "Help" | "Viewing time"),
             Route::Channel(_) | Route::Search(_) => true,
             _ => false,
         }

@@ -10,6 +10,7 @@ mod downloads;
 pub mod export;
 pub mod import;
 mod pages;
+mod watchtime;
 
 pub use data::{
     CachedBody, ChannelRow, ERROR_LOG_MAX, ErrorEntry, HTTP_CACHE_MAX_BYTES, HistoryRow,
@@ -17,6 +18,7 @@ pub use data::{
 };
 pub use downloads::DownloadRow;
 pub use pages::{DueFeed, PageItem, StoredPage};
+pub use watchtime::DayTotal;
 
 use rusqlite::Connection;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -90,6 +92,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0004_downloads",
         include_str!("../migrations/0004_downloads.sql"),
+    ),
+    (
+        "0005_watch_time",
+        include_str!("../migrations/0005_watch_time.sql"),
     ),
 ];
 
@@ -459,7 +465,7 @@ mod tests {
         let t = TempDb::new("m1");
         let s = Store::open(&t.path()).unwrap();
         s.read(|c| {
-            assert_eq!(user_version(c)?, 4);
+            assert_eq!(user_version(c)?, 5);
             let names = tables(c);
             for want in [
                 "setting",
@@ -482,6 +488,7 @@ mod tests {
                 "page_store",
                 "space_state",
                 "download",
+                "watch_time",
             ] {
                 assert!(names.iter().any(|n| n == want), "missing {want}");
             }
@@ -558,7 +565,7 @@ mod tests {
             Store::open(&t.path()),
             Err(StoreError::NewerVersion {
                 found: 99,
-                known: 4
+                known: SCHEMA_VERSION
             })
         ));
         assert_eq!(std::fs::read(t.path()).unwrap(), before);

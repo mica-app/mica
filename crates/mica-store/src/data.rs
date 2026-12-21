@@ -678,6 +678,7 @@ impl Store {
                 // Clearing all history also clears what was stored about it.
                 c.execute("DELETE FROM page_store", [])?;
                 c.execute("DELETE FROM space_state", [])?;
+                c.execute("DELETE FROM watch_time", [])?;
             }
             Ok(())
         })

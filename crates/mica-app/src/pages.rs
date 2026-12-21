@@ -586,8 +586,8 @@ impl Delegate {
             let pic = flip(mtm, Some(crate::ui::avatar_hue(title)), 24.0);
             pic.setFrame(rect(x + (CHANNEL_CELL - AVATAR) / 2.0, 6.0, AVATAR, AVATAR));
             match avatar {
-                Some(url) => self.image_into(&pic, url, url, 160),
-                None => {
+                Some(url) if !crate::ui::thin() => self.image_into(&pic, url, url, 160),
+                _ => {
                     let initial = title.chars().next().map(String::from).unwrap_or_default();
                     let l = label(mtm, &initial, 28.0, true, pal().ink);
                     l.setAlignment(NSTextAlignment::Center);
@@ -735,6 +735,7 @@ impl Delegate {
         match name {
             "Carry on" => self.load_carry_on(),
             "History" => self.show_history(None),
+            "Viewing time" => self.show_stats(),
             "Watch later" => self.load_playlist(
                 WATCH_LATER.into(),
                 "Nothing saved yet. Open a video and choose Save to Watch later.",

@@ -61,6 +61,8 @@ mod sponsor;
 mod spotlight;
 mod startup;
 mod state;
+mod stats;
+mod statsview;
 mod system;
 mod theme;
 mod ui;
