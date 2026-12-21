@@ -1,0 +1,26 @@
+{
+  "id": "grey-ridge",
+  "name": "Grey ridge",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "grey-ridge.jpg",
+  "dim": 55,
+  "mode": "dark",
+  "light": {
+    "bg": "#F2F0EC",
+    "ink": "#262420",
+    "mute": "#575551",
+    "line": "#D1CFCB",
+    "soft": "#E6E4E0",
+    "hov": "#DCDAD6"
+  },
+  "dark": {
+    "bg": "#1B1A18",
+    "ink": "#EDEAE4",
+    "mute": "#BBB8B3",
+    "line": "#3D3B39",
+    "soft": "#282624",
+    "hov": "#32312E"
+  }
+}

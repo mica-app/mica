@@ -1,0 +1,25 @@
+{
+  "id": "mainframe",
+  "name": "Mainframe",
+  "author": "Mica",
+  "version": 1,
+  "accent": "green",
+  "background": "lines",
+  "mode": "dark",
+  "light": {
+    "bg": "#F0F7EE",
+    "ink": "#0C2A12",
+    "mute": "#435B47",
+    "line": "#CCD6CB",
+    "soft": "#E2EBE1",
+    "hov": "#D7E0D6"
+  },
+  "dark": {
+    "bg": "#020A04",
+    "ink": "#7DFF9B",
+    "mute": "#5FC477",
+    "line": "#16311C",
+    "soft": "#09190D",
+    "hov": "#102515"
+  }
+}

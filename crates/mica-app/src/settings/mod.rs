@@ -343,11 +343,6 @@ define_class!(
             })
         }
 
-        #[unsafe(method(browseThemes:))]
-        fn browse_themes(&self, _s: Option<&AnyObject>) {
-            guard(|| crate::themestore::toggle(self.mtm()))
-        }
-
         #[unsafe(method(refreshCache:))]
         fn refresh_cache(&self, _s: Option<&AnyObject>) {
             guard(|| self.render())
@@ -382,10 +377,12 @@ pub(crate) fn restyle(_mtm: MainThreadMarker, _old: crate::theme::Palette, _old_
         let Some(c) = c.borrow().clone() else { return };
         c.restyle_nav();
         // The Home list's icons are tinted when built.
-        if matches!(&*c.ivars().view.borrow(), View::Section(Section::Home)) {
+        if matches!(
+            &*c.ivars().view.borrow(),
+            View::Section(Section::Home | Section::Look)
+        ) {
             c.render();
         }
-        crate::gallery::refresh_all();
     });
 }
 
@@ -971,26 +968,6 @@ impl Controller {
             card.setFrame(rect(x0, y, cw, h));
             doc.addSubview(&card);
             y += h + 28.0;
-            let t = label(mtm, "Themes", 16.0, true, pal().ink);
-            t.setFrame(rect(x0, y, cw, 24.0));
-            doc.addSubview(&t);
-            let more =
-                crate::ui::text_button(mtm, "Browse themes…", Some(self), sel!(browseThemes:));
-            more.setAttributedTitle(&crate::ui::attributed(
-                "Browse themes…",
-                13.0,
-                true,
-                pal().ink,
-            ));
-            more.setFrame(rect(x0 + cw - 130.0, y, 130.0, 24.0));
-            more.setAccessibilityLabel(Some(ns_string!("Browse online themes")));
-            doc.addSubview(&more);
-            y += 34.0;
-            let g = crate::gallery::build(mtm, cw, 420.0);
-            g.setFrame(rect(x0, y, cw, 420.0));
-            doc.addSubview(&g);
-            self.ivars().rows.borrow_mut().insert("themes", g);
-            y += 444.0;
         }
         let cols = if cw >= 960.0 { 2 } else { 1 };
         let colw = (cw - COL_GAP * (cols as f64 - 1.0)) / cols as f64;
@@ -1520,7 +1497,7 @@ fn export_look(mtm: MainThreadMarker) {
 }
 
 /// Let the user pick a picture for the background; only a readable image is kept.
-pub(super) fn choose_picture(mtm: MainThreadMarker) -> bool {
+pub(crate) fn choose_picture(mtm: MainThreadMarker) -> bool {
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);

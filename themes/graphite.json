@@ -1,8 +1,8 @@
 {
   "id": "graphite",
-  "name": "Graphite",
+  "name": "Soft graphite",
   "author": "Mica",
-  "version": 1,
+  "version": 2,
   "accent": "blue",
   "light": {
     "bg": "#F3F3F4",

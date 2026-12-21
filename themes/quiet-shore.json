@@ -1,0 +1,26 @@
+{
+  "id": "quiet-shore",
+  "name": "Quiet shore",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "image": "quiet-shore.jpg",
+  "dim": 40,
+  "mode": "light",
+  "light": {
+    "bg": "#EDEFF1",
+    "ink": "#20272D",
+    "mute": "#51575C",
+    "line": "#CCCFD2",
+    "soft": "#E1E3E5",
+    "hov": "#D6D9DB"
+  },
+  "dark": {
+    "bg": "#171B1F",
+    "ink": "#E6EBEF",
+    "mute": "#B4B9BD",
+    "line": "#383C40",
+    "soft": "#23272B",
+    "hov": "#2E3236"
+  }
+}

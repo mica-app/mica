@@ -1,0 +1,23 @@
+{
+  "id": "greenline",
+  "name": "Greenline",
+  "author": "Mica",
+  "version": 1,
+  "accent": "green",
+  "light": {
+    "bg": "#F2FFF0",
+    "ink": "#00240D",
+    "mute": "#3A5943",
+    "line": "#CBDCCC",
+    "soft": "#E3F2E2",
+    "hov": "#D7E7D7"
+  },
+  "dark": {
+    "bg": "#001A09",
+    "ink": "#E6FFE9",
+    "mute": "#AFC8B3",
+    "line": "#253F2D",
+    "soft": "#0E2816",
+    "hov": "#193322"
+  }
+}

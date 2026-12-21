@@ -1,0 +1,26 @@
+{
+  "id": "new-leaf",
+  "name": "New leaf",
+  "author": "Mica",
+  "version": 1,
+  "accent": "green",
+  "image": "new-leaf.jpg",
+  "mode": "light",
+  "dim": 20,
+  "light": {
+    "bg": "#EDF4E1",
+    "ink": "#1C2E17",
+    "mute": "#4E5E47",
+    "line": "#CCD4C1",
+    "soft": "#E0E8D5",
+    "hov": "#D6DECB"
+  },
+  "dark": {
+    "bg": "#111A0F",
+    "ink": "#E4F0DC",
+    "mute": "#B1BDAB",
+    "line": "#333C30",
+    "soft": "#1E271B",
+    "hov": "#283226"
+  }
+}

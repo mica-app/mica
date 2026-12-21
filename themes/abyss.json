@@ -1,0 +1,25 @@
+{
+  "id": "abyss",
+  "name": "Abyss",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "background": "grid",
+  "mode": "dark",
+  "light": {
+    "bg": "#EAF3F4",
+    "ink": "#0A2226",
+    "mute": "#405457",
+    "line": "#C6D2D3",
+    "soft": "#DDE6E8",
+    "hov": "#D1DCDD"
+  },
+  "dark": {
+    "bg": "#02080B",
+    "ink": "#DCEFF0",
+    "mute": "#A8B8B9",
+    "line": "#252D30",
+    "soft": "#0F1619",
+    "hov": "#1A2124"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "kelp-bed",
+  "name": "Kelp bed",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "background": "grain",
+  "light": {
+    "bg": "#E9F4F1",
+    "ink": "#11302C",
+    "mute": "#455F5B",
+    "line": "#C6D5D1",
+    "soft": "#DCE8E5",
+    "hov": "#D1DEDB"
+  },
+  "dark": {
+    "bg": "#0C1D1C",
+    "ink": "#DDF1EE",
+    "mute": "#ABBEBC",
+    "line": "#2D3F3E",
+    "soft": "#192A29",
+    "hov": "#233433"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "saffron",
+  "name": "Saffron",
+  "author": "Mica",
+  "version": 1,
+  "accent": "yellow",
+  "background": "dots",
+  "light": {
+    "bg": "#F8EDC6",
+    "ink": "#2E2308",
+    "mute": "#5E5336",
+    "line": "#D8CDA8",
+    "soft": "#ECE1BB",
+    "hov": "#E2D7B1"
+  },
+  "dark": {
+    "bg": "#1F1808",
+    "ink": "#FBEFC4",
+    "mute": "#C6BB97",
+    "line": "#423A26",
+    "soft": "#2C2513",
+    "hov": "#37301D"
+  }
+}

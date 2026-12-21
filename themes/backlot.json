@@ -1,0 +1,25 @@
+{
+  "id": "backlot",
+  "name": "Backlot",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "background": "grain",
+  "mode": "dark",
+  "light": {
+    "bg": "#E8EFEF",
+    "ink": "#10282A",
+    "mute": "#445859",
+    "line": "#C5CFCF",
+    "soft": "#DBE3E3",
+    "hov": "#D0D9D9"
+  },
+  "dark": {
+    "bg": "#0A1214",
+    "ink": "#C9DDDD",
+    "mute": "#9BACAD",
+    "line": "#293234",
+    "soft": "#151E20",
+    "hov": "#1F282A"
+  }
+}

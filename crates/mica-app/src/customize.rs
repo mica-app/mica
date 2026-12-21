@@ -85,6 +85,14 @@ define_class!(
             })
         }
 
+        #[unsafe(method(looks:))]
+        fn looks(&self, _s: Option<&AnyObject>) {
+            guard(|| {
+                close_current();
+                crate::themestore::toggle(self.mtm());
+            })
+        }
+
         #[unsafe(method(redraw:))]
         fn redraw(&self, _s: Option<&AnyObject>) {
             guard(|| self.build())
@@ -191,17 +199,18 @@ impl Drawer {
         root.addSubview(&done);
         self.ivars().labels.borrow_mut().clear();
         let mut y = 64.0;
-        let tl = label(mtm, "Themes", 14.0, true, p.ink);
+        let tl = label(mtm, "Look", 14.0, true, p.ink);
         tl.setFrame(rect(20.0, y, WIDTH - 120.0, 18.0));
         root.addSubview(&tl);
-        let all = pill_button(mtm, "See all", me, sel!(more:), false);
-        all.setFrame(rect(WIDTH - 20.0 - 72.0, y - 6.0, 72.0, 28.0));
-        all.setAccessibilityLabel(Some(ns_string!("See all themes")));
+        let (look, _) = mica_core::looks::current_summary(&crate::state::settings());
+        let now = label(mtm, &look, 13.0, false, p.mute);
+        now.setFrame(rect(20.0, y + 22.0, WIDTH - 140.0, 18.0));
+        root.addSubview(&now);
+        let all = pill_button(mtm, "Looks…", me, sel!(looks:), false);
+        all.setFrame(rect(WIDTH - 20.0 - 88.0, y - 4.0, 88.0, 32.0));
+        all.setAccessibilityLabel(Some(ns_string!("Browse Looks")));
         root.addSubview(&all);
-        let (strip, sh) = crate::gallery::featured(mtm, WIDTH - 40.0);
-        strip.setFrame(rect(20.0, y + 28.0, WIDTH - 40.0, sh));
-        root.addSubview(&strip);
-        y += 28.0 + sh + 12.0;
+        y += 64.0;
         for id in IDS {
             let Some(s) = spec::find(id) else { continue };
             let Some(key) = s.key else { continue };

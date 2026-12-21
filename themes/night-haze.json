@@ -1,0 +1,26 @@
+{
+  "id": "night-haze",
+  "name": "Night haze",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "night-haze.jpg",
+  "dim": 55,
+  "mode": "dark",
+  "light": {
+    "bg": "#EDF0F4",
+    "ink": "#1B222C",
+    "mute": "#4D535C",
+    "line": "#CBCFD4",
+    "soft": "#E0E4E8",
+    "hov": "#D6D9DE"
+  },
+  "dark": {
+    "bg": "#14181F",
+    "ink": "#E4EAF2",
+    "mute": "#B2B8BF",
+    "line": "#353A41",
+    "soft": "#20252C",
+    "hov": "#2B2F36"
+  }
+}

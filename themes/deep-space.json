@@ -1,0 +1,26 @@
+{
+  "id": "deep-space",
+  "name": "Deep space",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "deep-space.jpg",
+  "mode": "dark",
+  "dim": 25,
+  "light": {
+    "bg": "#EAF0F6",
+    "ink": "#101C28",
+    "mute": "#444F59",
+    "line": "#C7CED5",
+    "soft": "#DDE3EA",
+    "hov": "#D2D9DF"
+  },
+  "dark": {
+    "bg": "#03070D",
+    "ink": "#DCE6F2",
+    "mute": "#A8B0BB",
+    "line": "#262B32",
+    "soft": "#10141B",
+    "hov": "#1B2026"
+  }
+}

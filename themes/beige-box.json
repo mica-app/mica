@@ -1,0 +1,25 @@
+{
+  "id": "beige-box",
+  "name": "Beige box",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "background": "dots",
+  "mode": "light",
+  "light": {
+    "bg": "#DDD6C1",
+    "ink": "#1F1E1A",
+    "mute": "#4D4A42",
+    "line": "#BFB9A6",
+    "soft": "#D2CBB7",
+    "hov": "#C8C2AF"
+  },
+  "dark": {
+    "bg": "#2B2A25",
+    "ink": "#D9D2BD",
+    "mute": "#AFAA99",
+    "line": "#47453D",
+    "soft": "#35342E",
+    "hov": "#3E3C36"
+  }
+}

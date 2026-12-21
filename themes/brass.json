@@ -1,0 +1,29 @@
+{
+  "id": "brass",
+  "name": "Brass",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "gradient": [
+    "#2B2012",
+    "#231A0E",
+    "#1B140A"
+  ],
+  "mode": "dark",
+  "light": {
+    "bg": "#F6EEDB",
+    "ink": "#2B2210",
+    "mute": "#5C5341",
+    "line": "#D6CDBB",
+    "soft": "#EAE2CF",
+    "hov": "#E0D8C5"
+  },
+  "dark": {
+    "bg": "#231A0E",
+    "ink": "#F3E7C8",
+    "mute": "#C1B69B",
+    "line": "#443B2C",
+    "soft": "#2F2619",
+    "hov": "#3A3122"
+  }
+}

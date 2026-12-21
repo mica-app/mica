@@ -1,0 +1,26 @@
+{
+  "id": "pine-mist",
+  "name": "Pine mist",
+  "author": "Mica",
+  "version": 1,
+  "accent": "green",
+  "image": "pine-mist.jpg",
+  "dim": 60,
+  "mode": "light",
+  "light": {
+    "bg": "#E9EEEA",
+    "ink": "#1B2A22",
+    "mute": "#4C5952",
+    "line": "#C8CFCA",
+    "soft": "#DDE2DE",
+    "hov": "#D2D8D4"
+  },
+  "dark": {
+    "bg": "#121A16",
+    "ink": "#E4EEE8",
+    "mute": "#B2BBB6",
+    "line": "#343C38",
+    "soft": "#1F2723",
+    "hov": "#29312D"
+  }
+}

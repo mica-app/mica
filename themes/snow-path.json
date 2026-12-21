@@ -1,0 +1,26 @@
+{
+  "id": "snow-path",
+  "name": "Snow path",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "snow-path.jpg",
+  "dim": 55,
+  "mode": "light",
+  "light": {
+    "bg": "#EAF0F5",
+    "ink": "#17252F",
+    "mute": "#4A565F",
+    "line": "#C8D0D5",
+    "soft": "#DDE4E9",
+    "hov": "#D3DADF"
+  },
+  "dark": {
+    "bg": "#111A22",
+    "ink": "#E3EDF4",
+    "mute": "#B1BAC2",
+    "line": "#333C44",
+    "soft": "#1E272F",
+    "hov": "#283139"
+  }
+}

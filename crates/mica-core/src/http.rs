@@ -60,6 +60,8 @@ pub enum Body {
     Addon,
     /// The theme store's index and theme files (a theme file is capped at 64 KB itself).
     Themes,
+    /// A Look's picture or its small preview (the picture is capped at 1.5 MB itself).
+    ThemeImage,
 }
 
 impl Body {
@@ -73,6 +75,7 @@ impl Body {
             Body::Image => 2 * MB,
             Body::Addon => 256 * 1024,
             Body::Themes => 128 * 1024,
+            Body::ThemeImage => 1536 * 1024,
         }
     }
 }

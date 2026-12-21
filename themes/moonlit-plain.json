@@ -1,0 +1,26 @@
+{
+  "id": "moonlit-plain",
+  "name": "Moonlit plain",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "moonlit-plain.jpg",
+  "dim": 65,
+  "mode": "dark",
+  "light": {
+    "bg": "#EDF1F6",
+    "ink": "#18222E",
+    "mute": "#4B545E",
+    "line": "#CBD0D6",
+    "soft": "#E0E5EA",
+    "hov": "#D6DAE0"
+  },
+  "dark": {
+    "bg": "#121923",
+    "ink": "#E3EBF4",
+    "mute": "#B1B9C2",
+    "line": "#333B44",
+    "soft": "#1F2630",
+    "hov": "#29303A"
+  }
+}

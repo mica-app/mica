@@ -1,0 +1,29 @@
+{
+  "id": "morning-haze",
+  "name": "Morning haze",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "gradient": [
+    "#DDE5EA",
+    "#EEF2F4",
+    "#F6F3EC"
+  ],
+  "mode": "light",
+  "light": {
+    "bg": "#EEF2F4",
+    "ink": "#1F2A30",
+    "mute": "#515A5F",
+    "line": "#CDD2D5",
+    "soft": "#E2E6E8",
+    "hov": "#D7DCDE"
+  },
+  "dark": {
+    "bg": "#161C20",
+    "ink": "#E4EAED",
+    "mute": "#B3B9BC",
+    "line": "#373D41",
+    "soft": "#22282C",
+    "hov": "#2D3337"
+  }
+}

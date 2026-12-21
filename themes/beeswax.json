@@ -1,0 +1,24 @@
+{
+  "id": "beeswax",
+  "name": "Beeswax",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "background": "grain",
+  "light": {
+    "bg": "#FBF2D8",
+    "ink": "#33260F",
+    "mute": "#63573F",
+    "line": "#DBD1B8",
+    "soft": "#EFE6CC",
+    "hov": "#E5DCC2"
+  },
+  "dark": {
+    "bg": "#221A0D",
+    "ink": "#F6EBCB",
+    "mute": "#C3B99D",
+    "line": "#443B2B",
+    "soft": "#2F2718",
+    "hov": "#393122"
+  }
+}

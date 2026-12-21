@@ -1,0 +1,24 @@
+{
+  "id": "caution",
+  "name": "Caution",
+  "author": "Mica",
+  "version": 1,
+  "accent": "yellow",
+  "mode": "dark",
+  "light": {
+    "bg": "#FFF7C7",
+    "ink": "#000000",
+    "mute": "#3D3B30",
+    "line": "#D6CFA7",
+    "soft": "#F0E8BB",
+    "hov": "#E3DCB1"
+  },
+  "dark": {
+    "bg": "#000000",
+    "ink": "#FFE14D",
+    "mute": "#C2AB3B",
+    "line": "#29240C",
+    "soft": "#0F0E05",
+    "hov": "#1C1908"
+  }
+}

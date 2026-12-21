@@ -126,6 +126,7 @@ const PER_PROFILE: &[&str] = &[
     "background_builtin",
     "background_picture",
     "look_surface",
+    "own_picture",
     "look_colour",
     "look_strength",
     "home_follows",

@@ -1,0 +1,26 @@
+{
+  "id": "bokeh-avenue",
+  "name": "Bokeh avenue",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "image": "bokeh-avenue.jpg",
+  "mode": "dark",
+  "dim": 30,
+  "light": {
+    "bg": "#E9F1F4",
+    "ink": "#10222C",
+    "mute": "#44545C",
+    "line": "#C6D0D4",
+    "soft": "#DCE5E8",
+    "hov": "#D1DADE"
+  },
+  "dark": {
+    "bg": "#06101A",
+    "ink": "#DCEBF0",
+    "mute": "#A9B6BD",
+    "line": "#28333C",
+    "soft": "#131D27",
+    "hov": "#1E2832"
+  }
+}

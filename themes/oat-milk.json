@@ -1,0 +1,24 @@
+{
+  "id": "oat-milk",
+  "name": "Oat milk",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "background": "linen",
+  "light": {
+    "bg": "#F4F0E6",
+    "ink": "#2B2A24",
+    "mute": "#5B5A53",
+    "line": "#D4D0C7",
+    "soft": "#E8E4DA",
+    "hov": "#DEDAD1"
+  },
+  "dark": {
+    "bg": "#1E1D19",
+    "ink": "#EDE9DD",
+    "mute": "#BBB8AE",
+    "line": "#3F3E38",
+    "soft": "#2A2925",
+    "hov": "#35332F"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "summer-meadow",
+  "name": "Summer meadow",
+  "author": "Mica",
+  "version": 1,
+  "accent": "green",
+  "image": "summer-meadow.jpg",
+  "dim": 58,
+  "mode": "light",
+  "light": {
+    "bg": "#EEF2E4",
+    "ink": "#232B14",
+    "mute": "#545B46",
+    "line": "#CED2C3",
+    "soft": "#E2E6D8",
+    "hov": "#D8DCCD"
+  },
+  "dark": {
+    "bg": "#161B10",
+    "ink": "#EAF0DE",
+    "mute": "#B7BDAD",
+    "line": "#383D31",
+    "soft": "#23281C",
+    "hov": "#2D3227"
+  }
+}

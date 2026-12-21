@@ -1,0 +1,24 @@
+{
+  "id": "frostline",
+  "name": "Frostline",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "background": "blend",
+  "light": {
+    "bg": "#EAF3F8",
+    "ink": "#12262F",
+    "mute": "#46575F",
+    "line": "#C7D2D8",
+    "soft": "#DDE7EC",
+    "hov": "#D2DCE2"
+  },
+  "dark": {
+    "bg": "#0E1A22",
+    "ink": "#E1F0F7",
+    "mute": "#AEBDC4",
+    "line": "#303C44",
+    "soft": "#1B272F",
+    "hov": "#253239"
+  }
+}

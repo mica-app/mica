@@ -69,7 +69,7 @@ impl Section {
             Section::Commands => "Commands",
             Section::GoTo => "Go to",
             Section::Settings => "Settings",
-            Section::Themes => "Themes",
+            Section::Themes => "Looks",
             Section::Shortcuts => "Shortcuts",
             Section::Library => "Your library",
             Section::Videos => "Videos",
@@ -216,7 +216,7 @@ pub fn dynamic_items(
             .unwrap_or_default();
         let go = crate::menus::destination(c.id).is_some();
         let title = if c.id == "view.theme" {
-            "Theme gallery…".to_owned()
+            "Looks and colours…".to_owned()
         } else {
             c.title.to_owned()
         };
@@ -270,20 +270,30 @@ pub fn static_items(implemented: impl Fn(&str) -> bool) -> Vec<Item> {
             );
         }
     }
-    for t in mica_core::themes::all() {
+    for b in mica_core::looks::builtins() {
         let mut it = Item::new(
-            Kind::Theme(t.id.into()),
+            Kind::Theme(b.id.clone()),
             Section::Themes,
-            t.name.into(),
-            if t.author.is_empty() {
-                t.group.to_owned()
-            } else {
-                format!("{} · {}", t.group, t.author)
-            },
-            "Theme".into(),
+            b.name.clone(),
+            mica_core::looks::style_name(b.style).to_owned(),
+            "Look".into(),
         )
-        .with_extra(format!("theme {} {}", t.group, t.author));
-        it.swatch = Some([t.bg, t.acc, t.ink]);
+        .with_extra(format!("look theme background {}", b.description));
+        if let mica_core::looks::Kind::Theme(t) = b.kind {
+            it.swatch = Some([t.bg, t.acc, t.ink]);
+        }
+        v.push(it);
+    }
+    for f in mica_core::themestore::embedded() {
+        let mut it = Item::new(
+            Kind::Theme(format!("{}{}", mica_core::themestore::PRESET_PREFIX, f.id)),
+            Section::Themes,
+            f.name.clone(),
+            "Look".into(),
+            "Look".into(),
+        )
+        .with_extra("look theme background".into());
+        it.swatch = Some([f.dark.bg, f.accent_colours().0, f.dark.ink]);
         v.push(it);
     }
     v
@@ -637,7 +647,7 @@ pub fn primary_label(kind: &Kind) -> &'static str {
         Kind::Go(_) => "Go",
         Kind::Setting(_) => "Open Setting",
         Kind::Shortcut(_) => "Change Shortcut",
-        Kind::Theme(_) => "Apply Theme",
+        Kind::Theme(_) => "Apply Look",
         Kind::Video(_) => "Open Video",
         Kind::Channel(_) => "Open Channel",
         Kind::Playlist(_) => "Open Playlist",

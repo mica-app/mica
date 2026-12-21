@@ -1,0 +1,26 @@
+{
+  "id": "dry-plateau",
+  "name": "Dry plateau",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "dry-plateau.jpg",
+  "dim": 50,
+  "mode": "dark",
+  "light": {
+    "bg": "#F5F0E6",
+    "ink": "#2B2418",
+    "mute": "#5B5549",
+    "line": "#D5CFC5",
+    "soft": "#E9E4DA",
+    "hov": "#DFDACF"
+  },
+  "dark": {
+    "bg": "#1D1913",
+    "ink": "#F0E9DC",
+    "mute": "#BDB7AC",
+    "line": "#3F3A33",
+    "soft": "#2A251F",
+    "hov": "#343029"
+  }
+}

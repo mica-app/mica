@@ -9,6 +9,7 @@ pub mod filter;
 pub mod http;
 pub mod lock;
 pub mod look;
+pub mod looks;
 pub mod loudness;
 pub mod personal;
 pub mod privacy;

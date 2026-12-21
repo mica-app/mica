@@ -1,0 +1,26 @@
+{
+  "id": "hoarfrost",
+  "name": "Hoarfrost",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "hoarfrost.jpg",
+  "mode": "light",
+  "dim": 20,
+  "light": {
+    "bg": "#EEF5F9",
+    "ink": "#15262F",
+    "mute": "#49585F",
+    "line": "#CBD4D9",
+    "soft": "#E1E9ED",
+    "hov": "#D6DEE3"
+  },
+  "dark": {
+    "bg": "#0F1A22",
+    "ink": "#E1EEF5",
+    "mute": "#AFBBC2",
+    "line": "#313C44",
+    "soft": "#1C272F",
+    "hov": "#263139"
+  }
+}

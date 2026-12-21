@@ -1,0 +1,26 @@
+{
+  "id": "karoo-night",
+  "name": "Karoo night",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "karoo-night.jpg",
+  "dim": 40,
+  "mode": "dark",
+  "light": {
+    "bg": "#F3F0EA",
+    "ink": "#272320",
+    "mute": "#585450",
+    "line": "#D2CFCA",
+    "soft": "#E7E4DE",
+    "hov": "#DDD9D4"
+  },
+  "dark": {
+    "bg": "#14120F",
+    "ink": "#EFEAE2",
+    "mute": "#BAB6AF",
+    "line": "#373531",
+    "soft": "#211F1C",
+    "hov": "#2C2A26"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "skyline-hush",
+  "name": "Skyline hush",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "skyline-hush.jpg",
+  "mode": "dark",
+  "dim": 30,
+  "light": {
+    "bg": "#EAF1F4",
+    "ink": "#12242E",
+    "mute": "#46555E",
+    "line": "#C7D0D4",
+    "soft": "#DDE5E8",
+    "hov": "#D2DADE"
+  },
+  "dark": {
+    "bg": "#08131D",
+    "ink": "#DFECF2",
+    "mute": "#ABB8BF",
+    "line": "#2A363F",
+    "soft": "#15202A",
+    "hov": "#202B34"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "autumn-hills",
+  "name": "Autumn hills",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "autumn-hills.jpg",
+  "dim": 55,
+  "mode": "dark",
+  "light": {
+    "bg": "#F4F1E4",
+    "ink": "#2A2616",
+    "mute": "#5A5747",
+    "line": "#D4D1C3",
+    "soft": "#E8E5D8",
+    "hov": "#DEDBCD"
+  },
+  "dark": {
+    "bg": "#1C1B13",
+    "ink": "#F0ECD9",
+    "mute": "#BDBAA9",
+    "line": "#3E3C33",
+    "soft": "#29281F",
+    "hov": "#333229"
+  }
+}

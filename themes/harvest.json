@@ -1,0 +1,26 @@
+{
+  "id": "harvest",
+  "name": "Harvest",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "harvest.jpg",
+  "mode": "dark",
+  "dim": 30,
+  "light": {
+    "bg": "#F7F0DC",
+    "ink": "#2B2110",
+    "mute": "#5C5341",
+    "line": "#D6CFBB",
+    "soft": "#EBE4D0",
+    "hov": "#E1D9C6"
+  },
+  "dark": {
+    "bg": "#1B1409",
+    "ink": "#F3E7C8",
+    "mute": "#BFB49A",
+    "line": "#3E3628",
+    "soft": "#282114",
+    "hov": "#332B1E"
+  }
+}

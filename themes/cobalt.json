@@ -1,0 +1,23 @@
+{
+  "id": "cobalt",
+  "name": "Cobalt",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "light": {
+    "bg": "#FFFFFF",
+    "ink": "#0B1A44",
+    "mute": "#465171",
+    "line": "#D8DAE1",
+    "soft": "#F0F1F4",
+    "hov": "#E4E6EA"
+  },
+  "dark": {
+    "bg": "#06102A",
+    "ink": "#FFFFFF",
+    "mute": "#C3C6CC",
+    "line": "#2E364C",
+    "soft": "#151E37",
+    "hov": "#212A41"
+  }
+}

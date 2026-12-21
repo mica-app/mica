@@ -141,7 +141,11 @@ fn gradient_stops() -> [u32; 3] {
     if state::get::<BackgroundBuiltin>() != BackgroundStyle::Gradient {
         return [0; 3];
     }
-    mica_core::themes::current(&state::settings()).map_or([0; 3], |t| t.grad)
+    let s = state::settings();
+    mica_core::themes::current(&s)
+        .map(|t| t.grad)
+        .or_else(|| mica_core::themestore::current(&s).and_then(|f| f.gradient))
+        .unwrap_or([0; 3])
 }
 
 fn contents(img: Option<&CFRetained<CGImage>>) -> Option<&AnyObject> {
@@ -702,6 +706,89 @@ pub(crate) fn picture_brightness(path: &str) -> Option<u8> {
         Some(&img),
     );
     Some((px.iter().map(|&v| u64::from(v)).sum::<u64>() / px.len() as u64) as u8)
+}
+
+/// What the store needs to know about a picture before it is used as a background.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PictureStats {
+    /// 2nd and 98th percentile grey values (0..=255): the hardest places for light and dark text.
+    pub p02: u8,
+    pub p98: u8,
+    /// Share of pixels in the banned hues (AGENTS.md rule 5).
+    pub banned: f64,
+}
+
+/// Decode a 64 px copy of the picture and measure it; None if it cannot be decoded.
+pub(crate) fn picture_stats(path: &str) -> Option<PictureStats> {
+    let img = picture_thumb(path, 64)?;
+    let (w, h) = (CGImage::width(Some(&img)), CGImage::height(Some(&img)));
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut px = vec![0xFF00_0000u32; w * h];
+    // SAFETY: framework constant, only read.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::NoneSkipFirst.0;
+    // SAFETY: the buffer is w * h * 4 bytes and outlives the context.
+    let ctx = unsafe {
+        CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), info)
+    }?;
+    CGContext::draw_image(
+        Some(&ctx),
+        CGRect::new(CGPoint::ZERO, CGSize::new(w as f64, h as f64)),
+        Some(&img),
+    );
+    let mut grey: Vec<u8> = px
+        .iter()
+        .map(|&c| {
+            let (r, g, b) = (
+                f64::from((c >> 16) & 255),
+                f64::from((c >> 8) & 255),
+                f64::from(c & 255),
+            );
+            (0.2126 * r + 0.7152 * g + 0.0722 * b).round() as u8
+        })
+        .collect();
+    let banned = mica_core::themestore::banned_share(px.iter().map(|c| c & 0xFF_FFFF));
+    grey.sort_unstable();
+    let at = |q: f64| grey[((grey.len() as f64 * q) as usize).min(grey.len() - 1)];
+    Some(PictureStats {
+        p02: at(0.02),
+        p98: at(0.98),
+        banned,
+    })
+}
+
+/// A small picture of what a built-in background looks like in `p` (for the store's
+/// cards): the texture's tile, the gradient or the surface, `w` x `h` px at most.
+pub(crate) fn swatch(
+    style: BackgroundStyle,
+    p: Palette,
+    grad: [u32; 3],
+    surface: &str,
+    w: usize,
+    h: usize,
+) -> Option<CFRetained<CGImage>> {
+    match style {
+        BackgroundStyle::Gradient => return gradient_image(grad),
+        BackgroundStyle::Rock => return surface_image(surface, false, true),
+        _ => {}
+    }
+    let mut px: Vec<u32> = (0..w * h)
+        .map(|i| builtin_px(style, p, i % w, i / w, w, h))
+        .collect();
+    image_of(&mut px, w, h)
+}
+
+fn image_of(px: &mut [u32], w: usize, h: usize) -> Option<CFRetained<CGImage>> {
+    // SAFETY: framework constant, only read.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::NoneSkipFirst.0;
+    // SAFETY: the buffer is w * h * 4 bytes and outlives the context; the image copies it.
+    let ctx = unsafe {
+        CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), info)
+    }?;
+    CGBitmapContextCreateImage(Some(&ctx))
 }
 
 /// A picture file as a small image for a tile (`max` px on the long side).

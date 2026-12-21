@@ -1,0 +1,26 @@
+{
+  "id": "alpine-spring",
+  "name": "Alpine spring",
+  "author": "Mica",
+  "version": 1,
+  "accent": "green",
+  "image": "alpine-spring.jpg",
+  "dim": 60,
+  "mode": "light",
+  "light": {
+    "bg": "#EDF2E6",
+    "ink": "#1E2A18",
+    "mute": "#505A49",
+    "line": "#CCD2C5",
+    "soft": "#E1E6DA",
+    "hov": "#D6DCCF"
+  },
+  "dark": {
+    "bg": "#141B12",
+    "ink": "#E8F0E2",
+    "mute": "#B5BDB0",
+    "line": "#363D33",
+    "soft": "#21281E",
+    "hov": "#2B3229"
+  }
+}

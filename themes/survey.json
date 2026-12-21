@@ -1,0 +1,26 @@
+{
+  "id": "survey",
+  "name": "Survey",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "survey.jpg",
+  "mode": "light",
+  "dim": 15,
+  "light": {
+    "bg": "#E7EEF3",
+    "ink": "#15242E",
+    "mute": "#47545D",
+    "line": "#C5CED3",
+    "soft": "#DAE2E7",
+    "hov": "#D0D8DD"
+  },
+  "dark": {
+    "bg": "#111A21",
+    "ink": "#E2EDF3",
+    "mute": "#B0BAC1",
+    "line": "#323C43",
+    "soft": "#1E272E",
+    "hov": "#283138"
+  }
+}

@@ -97,6 +97,7 @@ pub fn of_theme(t: &mica_core::themes::Theme) -> Palette {
 
 /// The palette of an installed store theme, in light or dark with its own accent.
 pub fn of_store(f: &mica_core::themestore::ThemeFile, dark: bool) -> Palette {
+    let dark = f.dark_only.unwrap_or(dark);
     let (t, (acc, on_acc)) = (f.tokens(dark), f.accent_colours());
     Palette {
         bg: t.bg,

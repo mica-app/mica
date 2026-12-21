@@ -1,0 +1,24 @@
+{
+  "id": "pitch",
+  "name": "Pitch",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "mode": "dark",
+  "light": {
+    "bg": "#F6F6F4",
+    "ink": "#121212",
+    "mute": "#494948",
+    "line": "#D2D2D0",
+    "soft": "#E8E8E6",
+    "hov": "#DDDDDB"
+  },
+  "dark": {
+    "bg": "#000000",
+    "ink": "#EAEAEA",
+    "mute": "#B2B2B2",
+    "line": "#252525",
+    "soft": "#0E0E0E",
+    "hov": "#1A1A1A"
+  }
+}

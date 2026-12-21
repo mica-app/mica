@@ -1,0 +1,25 @@
+{
+  "id": "coal",
+  "name": "Coal",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "background": "grain",
+  "mode": "dark",
+  "light": {
+    "bg": "#F5F2EA",
+    "ink": "#1A1814",
+    "mute": "#4F4C47",
+    "line": "#D2CFC8",
+    "soft": "#E8E5DD",
+    "hov": "#DDDAD2"
+  },
+  "dark": {
+    "bg": "#070707",
+    "ink": "#EEE9DC",
+    "mute": "#B7B3A9",
+    "line": "#2C2B29",
+    "soft": "#151514",
+    "hov": "#20201E"
+  }
+}

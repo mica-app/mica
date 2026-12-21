@@ -231,7 +231,7 @@ fn kind_label(kind: &Kind) -> &'static str {
         Kind::Go(_) => "Go to",
         Kind::Setting(_) => "Setting",
         Kind::Shortcut(_) => "Shortcut",
-        Kind::Theme(_) => "Theme",
+        Kind::Theme(_) => "Look",
         Kind::Video(_) => "Video",
         Kind::Channel(_) => "Channel",
         Kind::Playlist(_) => "Playlist",
@@ -1734,7 +1734,7 @@ fn open(mtm: MainThreadMarker, kind: &Kind) {
                 .map(|c| c.id);
             crate::settings::show(mtm, Some(Pane::Shortcuts), row);
         }
-        Kind::Theme(id) => crate::gallery::apply(id),
+        Kind::Theme(id) => crate::themestore::apply(id),
         Kind::Video(v) if data::valid_video_id(&v.id) => {
             let id = v.id.clone();
             crate::with_app(|d| d.navigate_front(Route::Watch(id)));

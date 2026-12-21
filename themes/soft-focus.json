@@ -1,0 +1,26 @@
+{
+  "id": "soft-focus",
+  "name": "Soft focus",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "image": "soft-focus.jpg",
+  "mode": "light",
+  "dim": 20,
+  "light": {
+    "bg": "#E9E9E7",
+    "ink": "#22262A",
+    "mute": "#525557",
+    "line": "#C9CAC9",
+    "soft": "#DDDDDC",
+    "hov": "#D3D4D2"
+  },
+  "dark": {
+    "bg": "#1C1E20",
+    "ink": "#E8E9EA",
+    "mute": "#B7B8BA",
+    "line": "#3D3E40",
+    "soft": "#282A2C",
+    "hov": "#323436"
+  }
+}

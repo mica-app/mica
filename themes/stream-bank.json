@@ -1,0 +1,26 @@
+{
+  "id": "stream-bank",
+  "name": "Stream bank",
+  "author": "Mica",
+  "version": 1,
+  "accent": "green",
+  "image": "stream-bank.jpg",
+  "dim": 45,
+  "mode": "dark",
+  "light": {
+    "bg": "#EDF2EC",
+    "ink": "#1A2A1E",
+    "mute": "#4D5A4F",
+    "line": "#CBD2CB",
+    "soft": "#E0E6E0",
+    "hov": "#D6DCD5"
+  },
+  "dark": {
+    "bg": "#131C16",
+    "ink": "#E6F0E8",
+    "mute": "#B3BDB6",
+    "line": "#353E38",
+    "soft": "#202923",
+    "hov": "#2A332D"
+  }
+}

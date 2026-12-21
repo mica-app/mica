@@ -1,0 +1,24 @@
+{
+  "id": "tintype",
+  "name": "Tintype",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "background": "grain",
+  "light": {
+    "bg": "#EADFC4",
+    "ink": "#2E2514",
+    "mute": "#5B523E",
+    "line": "#CCC1A8",
+    "soft": "#DFD4B9",
+    "hov": "#D5CBB1"
+  },
+  "dark": {
+    "bg": "#1E1912",
+    "ink": "#E6D8B8",
+    "mute": "#B6AA90",
+    "line": "#3E382D",
+    "soft": "#2A241C",
+    "hov": "#342E24"
+  }
+}

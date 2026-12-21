@@ -16,7 +16,6 @@ mod downloads;
 mod feedsync;
 mod fonts;
 mod frametext;
-mod gallery;
 mod google_import;
 mod handoff;
 mod hires;

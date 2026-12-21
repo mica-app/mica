@@ -1,0 +1,26 @@
+{
+  "id": "cape-sea",
+  "name": "Cape sea",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "image": "cape-sea.jpg",
+  "dim": 52,
+  "mode": "dark",
+  "light": {
+    "bg": "#EEF2F4",
+    "ink": "#1A2630",
+    "mute": "#4D575F",
+    "line": "#CCD1D5",
+    "soft": "#E1E6E8",
+    "hov": "#D7DCDE"
+  },
+  "dark": {
+    "bg": "#141C22",
+    "ink": "#E4EDF2",
+    "mute": "#B2BBC0",
+    "line": "#353D43",
+    "soft": "#20292E",
+    "hov": "#2B3339"
+  }
+}

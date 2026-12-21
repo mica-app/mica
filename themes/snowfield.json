@@ -1,0 +1,26 @@
+{
+  "id": "snowfield",
+  "name": "Snowfield",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "snowfield.jpg",
+  "dim": 55,
+  "mode": "light",
+  "light": {
+    "bg": "#ECEDEC",
+    "ink": "#232628",
+    "mute": "#535657",
+    "line": "#CCCDCD",
+    "soft": "#E0E1E0",
+    "hov": "#D6D7D6"
+  },
+  "dark": {
+    "bg": "#171A1C",
+    "ink": "#E8EBEC",
+    "mute": "#B6B9BA",
+    "line": "#383B3D",
+    "soft": "#242728",
+    "hov": "#2E3133"
+  }
+}

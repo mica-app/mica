@@ -1,0 +1,26 @@
+{
+  "id": "rainy-window",
+  "name": "Rainy window",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "rainy-window.jpg",
+  "mode": "dark",
+  "dim": 30,
+  "light": {
+    "bg": "#E8F0F4",
+    "ink": "#10222C",
+    "mute": "#44535C",
+    "line": "#C5CFD4",
+    "soft": "#DBE4E8",
+    "hov": "#D0D9DE"
+  },
+  "dark": {
+    "bg": "#07111A",
+    "ink": "#DCEAF0",
+    "mute": "#A9B6BD",
+    "line": "#29343C",
+    "soft": "#141E27",
+    "hov": "#1E2932"
+  }
+}

@@ -192,13 +192,7 @@ pub const COMMANDS: &[Command] = &[
         always
     ),
     c!("view.theme", "Theme", ["View", "Theme…"], [], always),
-    c!(
-        "view.theme_store",
-        "Browse themes",
-        ["View", "Browse themes…"],
-        [],
-        always
-    ),
+    c!("view.theme_store", "Looks", ["View", "Looks…"], [], always),
     c!(
         "view.focus_mode",
         "Focus mode",

@@ -1,0 +1,24 @@
+{
+  "id": "stoneware",
+  "name": "Stoneware",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "background": "grain",
+  "light": {
+    "bg": "#EEEDEA",
+    "ink": "#232426",
+    "mute": "#545455",
+    "line": "#CECDCB",
+    "soft": "#E2E1DE",
+    "hov": "#D8D7D4"
+  },
+  "dark": {
+    "bg": "#1B1C1D",
+    "ink": "#E6E6E3",
+    "mute": "#B5B6B3",
+    "line": "#3B3C3D",
+    "soft": "#272829",
+    "hov": "#313233"
+  }
+}

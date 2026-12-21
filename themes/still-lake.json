@@ -1,0 +1,26 @@
+{
+  "id": "still-lake",
+  "name": "Still lake",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "image": "still-lake.jpg",
+  "dim": 65,
+  "mode": "dark",
+  "light": {
+    "bg": "#EEF1F2",
+    "ink": "#1D2429",
+    "mute": "#4F5559",
+    "line": "#CDD0D2",
+    "soft": "#E1E5E6",
+    "hov": "#D7DADC"
+  },
+  "dark": {
+    "bg": "#161B1E",
+    "ink": "#E6EBEE",
+    "mute": "#B4B9BC",
+    "line": "#373C3F",
+    "soft": "#22272A",
+    "hov": "#2D3235"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "open-water",
+  "name": "Open water",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "image": "open-water.jpg",
+  "dim": 62,
+  "mode": "dark",
+  "light": {
+    "bg": "#EEF3F7",
+    "ink": "#172530",
+    "mute": "#4B5660",
+    "line": "#CCD2D7",
+    "soft": "#E1E7EB",
+    "hov": "#D6DCE1"
+  },
+  "dark": {
+    "bg": "#101B26",
+    "ink": "#E3EEF6",
+    "mute": "#B0BBC4",
+    "line": "#323D47",
+    "soft": "#1D2832",
+    "hov": "#27323D"
+  }
+}

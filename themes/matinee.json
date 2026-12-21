@@ -1,0 +1,26 @@
+{
+  "id": "matinee",
+  "name": "Matinee",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "matinee.jpg",
+  "mode": "dark",
+  "dim": 30,
+  "light": {
+    "bg": "#F4EEDF",
+    "ink": "#2A2112",
+    "mute": "#5A5243",
+    "line": "#D4CDBE",
+    "soft": "#E8E2D3",
+    "hov": "#DED7C8"
+  },
+  "dark": {
+    "bg": "#150F0A",
+    "ink": "#E8DABA",
+    "mute": "#B5A990",
+    "line": "#372F26",
+    "soft": "#221B15",
+    "hov": "#2C251D"
+  }
+}

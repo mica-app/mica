@@ -449,8 +449,8 @@ pub const SPECS: &[SettingSpec] = &[
     row!(
         "themes",
         Appearance,
-        "Themes",
-        "Ready-made looks: colours, background, corners and more in one click.",
+        "Looks",
+        "Colours and backgrounds in one click: built in, or installed from the online store.",
         &[
             "gallery",
             "preset",
@@ -1839,6 +1839,7 @@ mod tests {
         "home_categories_keep",
         "home_categories_never",
         "look_surface",
+        "own_picture",
         "look_colour",
         "look_strength",
         "picture_text",

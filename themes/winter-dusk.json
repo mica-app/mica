@@ -1,0 +1,26 @@
+{
+  "id": "winter-dusk",
+  "name": "Winter dusk",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "winter-dusk.jpg",
+  "dim": 55,
+  "mode": "dark",
+  "light": {
+    "bg": "#EEF1F5",
+    "ink": "#1D2630",
+    "mute": "#4F575F",
+    "line": "#CDD1D5",
+    "soft": "#E1E5E9",
+    "hov": "#D7DBDF"
+  },
+  "dark": {
+    "bg": "#151C25",
+    "ink": "#E6EDF4",
+    "mute": "#B4BBC2",
+    "line": "#363D46",
+    "soft": "#222931",
+    "hov": "#2C333C"
+  }
+}

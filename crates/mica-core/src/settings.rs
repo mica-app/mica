@@ -539,6 +539,8 @@ settings! {
     BackgroundPicture: String = "background_picture", String::new();
     /// The Look: which surface, colour and strength (see `surface`).
     LookSurface: String = "look_surface", "rock".to_owned();
+    /// The user's own picture, kept while a store Look with its own picture is applied.
+    OwnPicture: String = "own_picture", String::new();
     LookColour: String = "look_colour", "none".to_owned();
     LookStrength: u8 = "look_strength", 0, 0..=90;
     /// Lock in (see `lock`); "" for none.

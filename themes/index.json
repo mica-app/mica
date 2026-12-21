@@ -2,129 +2,314 @@
   "version": 1,
   "themes": [
     {
-      "id": "harbor",
-      "name": "Harbor",
+      "id": "abyss",
+      "name": "Abyss",
       "author": "Mica",
-      "file": "harbor.json",
-      "description": "Calm teal with a grain texture.",
+      "file": "abyss.json",
+      "description": "Blue-black with a faint grid and cool, pale text.",
       "tags": [
-        "calm",
+        "oled",
         "cool"
       ],
+      "style": "dark",
       "accent": "teal",
       "preview": [
-        "#101A1E",
-        "#E3EEF1",
-        "#F4F7F8",
-        "#16252B"
-      ]
-    },
-    {
-      "id": "lantern",
-      "name": "Lantern",
-      "author": "Mica",
-      "file": "lantern.json",
-      "description": "Warm lamplight on linen.",
-      "tags": [
-        "warm"
+        "#02080B",
+        "#DCEFF0",
+        "#EAF3F4",
+        "#0A2226"
       ],
-      "accent": "amber",
-      "preview": [
-        "#1E1A14",
-        "#F1E8D6",
-        "#F7F2E6",
-        "#2B2416"
-      ]
+      "background": "grid",
+      "mode": "dark"
     },
     {
-      "id": "fern",
-      "name": "Fern",
+      "id": "alpine-spring",
+      "name": "Alpine spring",
       "author": "Mica",
-      "file": "fern.json",
-      "description": "Quiet greens, easy on the eyes.",
+      "file": "alpine-spring.json",
+      "description": "Fresh green pasture below snowy peaks.",
       "tags": [
-        "calm",
+        "spring",
+        "mountains",
         "green"
       ],
+      "style": "seasonal",
       "accent": "green",
       "preview": [
-        "#111A14",
-        "#DDEBDF",
-        "#F0F5EE",
-        "#1C2A1F"
-      ]
+        "#141B12",
+        "#E8F0E2",
+        "#EDF2E6",
+        "#1E2A18"
+      ],
+      "image": "alpine-spring.jpg",
+      "thumb": "thumbs/alpine-spring.jpg",
+      "mode": "light",
+      "dim": 60
     },
     {
-      "id": "tidewater",
-      "name": "Tidewater",
+      "id": "autumn-hills",
+      "name": "Autumn hills",
       "author": "Mica",
-      "file": "tidewater.json",
-      "description": "Deep blue with a fine grid.",
+      "file": "autumn-hills.json",
+      "description": "Golden grass and turning leaves on a hillside.",
       "tags": [
-        "cool",
-        "blue"
+        "autumn",
+        "hills",
+        "gold"
       ],
-      "accent": "blue",
+      "style": "seasonal",
+      "accent": "amber",
       "preview": [
-        "#0F1722",
-        "#E1E9F4",
-        "#EEF3F9",
-        "#142033"
-      ]
+        "#1C1B13",
+        "#F0ECD9",
+        "#F4F1E4",
+        "#2A2616"
+      ],
+      "image": "autumn-hills.jpg",
+      "thumb": "thumbs/autumn-hills.jpg",
+      "mode": "dark",
+      "dim": 55
     },
     {
-      "id": "graphite",
-      "name": "Graphite",
+      "id": "backlot",
+      "name": "Backlot",
       "author": "Mica",
-      "file": "graphite.json",
-      "description": "Neutral grey, no texture, nothing in the way.",
+      "file": "backlot.json",
+      "description": "Very dim teal-black with grain, for watching in the dark.",
       "tags": [
-        "neutral",
-        "minimal"
+        "dim",
+        "teal"
       ],
-      "accent": "blue",
+      "style": "cinema",
+      "accent": "teal",
       "preview": [
-        "#17181A",
-        "#E6E7E8",
-        "#F3F3F4",
-        "#1C1D1F"
-      ]
+        "#0A1214",
+        "#C9DDDD",
+        "#E8EFEF",
+        "#10282A"
+      ],
+      "background": "grain",
+      "mode": "dark"
     },
     {
-      "id": "meadow",
-      "name": "Meadow",
+      "id": "beeswax",
+      "name": "Beeswax",
       "author": "Mica",
-      "file": "meadow.json",
-      "description": "Soft olive and daylight yellow.",
+      "file": "beeswax.json",
+      "description": "Pale honeycomb cream with a light grain.",
       "tags": [
-        "warm",
-        "green"
+        "honey",
+        "cream"
       ],
+      "style": "warm",
+      "accent": "amber",
+      "preview": [
+        "#221A0D",
+        "#F6EBCB",
+        "#FBF2D8",
+        "#33260F"
+      ],
+      "background": "grain"
+    },
+    {
+      "id": "beige-box",
+      "name": "Beige box",
+      "author": "Mica",
+      "file": "beige-box.json",
+      "description": "The beige case of an 80s home computer.",
+      "tags": [
+        "80s",
+        "beige"
+      ],
+      "style": "retro",
+      "accent": "teal",
+      "preview": [
+        "#2B2A25",
+        "#D9D2BD",
+        "#DDD6C1",
+        "#1F1E1A"
+      ],
+      "background": "dots",
+      "mode": "light"
+    },
+    {
+      "id": "bokeh-avenue",
+      "name": "Bokeh avenue",
+      "author": "Mica",
+      "file": "bokeh-avenue.json",
+      "description": "Out-of-focus cyan and amber street lights after dark.",
+      "tags": [
+        "night",
+        "lights"
+      ],
+      "style": "city",
+      "accent": "teal",
+      "preview": [
+        "#06101A",
+        "#DCEBF0",
+        "#E9F1F4",
+        "#10222C"
+      ],
+      "image": "bokeh-avenue.jpg",
+      "thumb": "thumbs/bokeh-avenue.jpg",
+      "mode": "dark",
+      "dim": 30
+    },
+    {
+      "id": "brass",
+      "name": "Brass",
+      "author": "Mica",
+      "file": "brass.json",
+      "description": "Dark brown fading to brass, lit like an old lamp.",
+      "tags": [
+        "brown",
+        "lamp"
+      ],
+      "style": "warm",
+      "accent": "amber",
+      "preview": [
+        "#231A0E",
+        "#F3E7C8",
+        "#F6EEDB",
+        "#2B2210"
+      ],
+      "gradient": [
+        "#2B2012",
+        "#231A0E",
+        "#1B140A"
+      ],
+      "mode": "dark"
+    },
+    {
+      "id": "cape-sea",
+      "name": "Cape sea",
+      "author": "Mica",
+      "file": "cape-sea.json",
+      "description": "Grey surf and green headland under high cloud.",
+      "tags": [
+        "ocean",
+        "coast",
+        "teal"
+      ],
+      "style": "nature",
+      "accent": "teal",
+      "preview": [
+        "#141C22",
+        "#E4EDF2",
+        "#EEF2F4",
+        "#1A2630"
+      ],
+      "image": "cape-sea.jpg",
+      "thumb": "thumbs/cape-sea.jpg",
+      "mode": "dark",
+      "dim": 52
+    },
+    {
+      "id": "caution",
+      "name": "Caution",
+      "author": "Mica",
+      "file": "caution.json",
+      "description": "Bright yellow text on pure black. Impossible to miss.",
+      "tags": [
+        "yellow",
+        "black"
+      ],
+      "style": "contrast",
       "accent": "yellow",
       "preview": [
-        "#1A1B12",
-        "#EBEBD8",
-        "#F6F5E8",
-        "#26271A"
+        "#000000",
+        "#FFE14D",
+        "#FFF7C7",
+        "#000000"
+      ],
+      "mode": "dark"
+    },
+    {
+      "id": "coal",
+      "name": "Coal",
+      "author": "Mica",
+      "file": "coal.json",
+      "description": "Near-black with grain and warm, paper-coloured text.",
+      "tags": [
+        "oled",
+        "warm"
+      ],
+      "style": "dark",
+      "accent": "amber",
+      "preview": [
+        "#070707",
+        "#EEE9DC",
+        "#F5F2EA",
+        "#1A1814"
+      ],
+      "background": "grain",
+      "mode": "dark"
+    },
+    {
+      "id": "cobalt",
+      "name": "Cobalt",
+      "author": "Mica",
+      "file": "cobalt.json",
+      "description": "Crisp white and deep navy, with blue accents.",
+      "tags": [
+        "navy",
+        "white"
+      ],
+      "style": "contrast",
+      "accent": "blue",
+      "preview": [
+        "#06102A",
+        "#FFFFFF",
+        "#FFFFFF",
+        "#0B1A44"
       ]
     },
     {
-      "id": "parchment",
-      "name": "Parchment",
+      "id": "deep-space",
+      "name": "Deep space",
       "author": "Mica",
-      "file": "parchment.json",
-      "description": "Paper tones with a highlighter accent.",
+      "file": "deep-space.json",
+      "description": "Black sky, a faint blue haze and a scatter of small stars.",
       "tags": [
-        "paper",
-        "warm"
+        "oled",
+        "stars"
       ],
-      "accent": "highlighter",
+      "style": "dark",
+      "accent": "blue",
       "preview": [
-        "#1B1C17",
-        "#ECEBDD",
-        "#F5F3EA",
-        "#22231C"
-      ]
+        "#03070D",
+        "#DCE6F2",
+        "#EAF0F6",
+        "#101C28"
+      ],
+      "image": "deep-space.jpg",
+      "thumb": "thumbs/deep-space.jpg",
+      "mode": "dark",
+      "dim": 25
+    },
+    {
+      "id": "dry-plateau",
+      "name": "Dry plateau",
+      "author": "Mica",
+      "file": "dry-plateau.json",
+      "description": "Dry ridges and sandstone under a deep blue sky.",
+      "tags": [
+        "desert",
+        "amber",
+        "rock"
+      ],
+      "style": "nature",
+      "accent": "amber",
+      "preview": [
+        "#1D1913",
+        "#F0E9DC",
+        "#F5F0E6",
+        "#2B2418"
+      ],
+      "image": "dry-plateau.jpg",
+      "thumb": "thumbs/dry-plateau.jpg",
+      "mode": "dark",
+      "dim": 50
     },
     {
       "id": "ember",
@@ -136,13 +321,878 @@
         "warm",
         "dark"
       ],
+      "style": "warm",
       "accent": "amber",
       "preview": [
         "#201712",
         "#EFE9E2",
         "#FAF1E6",
         "#2E1F14"
+      ],
+      "background": "blend"
+    },
+    {
+      "id": "fern",
+      "name": "Fern",
+      "author": "Mica",
+      "file": "fern.json",
+      "description": "Quiet greens, easy on the eyes.",
+      "tags": [
+        "calm",
+        "green"
+      ],
+      "style": "nature",
+      "accent": "green",
+      "preview": [
+        "#111A14",
+        "#DDEBDF",
+        "#F0F5EE",
+        "#1C2A1F"
+      ],
+      "background": "grain"
+    },
+    {
+      "id": "frostline",
+      "name": "Frostline",
+      "author": "Mica",
+      "file": "frostline.json",
+      "description": "Crisp ice-blue with a soft blended wash.",
+      "tags": [
+        "ice",
+        "blue"
+      ],
+      "style": "cool",
+      "accent": "blue",
+      "preview": [
+        "#0E1A22",
+        "#E1F0F7",
+        "#EAF3F8",
+        "#12262F"
+      ],
+      "background": "blend"
+    },
+    {
+      "id": "graphite",
+      "name": "Soft graphite",
+      "author": "Mica",
+      "file": "graphite.json",
+      "description": "Neutral grey, no texture, nothing in the way.",
+      "tags": [
+        "neutral",
+        "minimal"
+      ],
+      "style": "dark",
+      "accent": "blue",
+      "preview": [
+        "#17181A",
+        "#E6E7E8",
+        "#F3F3F4",
+        "#1C1D1F"
       ]
+    },
+    {
+      "id": "greenline",
+      "name": "Greenline",
+      "author": "Mica",
+      "file": "greenline.json",
+      "description": "Strong green-black and mint-white, with green accents.",
+      "tags": [
+        "green",
+        "bold"
+      ],
+      "style": "contrast",
+      "accent": "green",
+      "preview": [
+        "#001A09",
+        "#E6FFE9",
+        "#F2FFF0",
+        "#00240D"
+      ]
+    },
+    {
+      "id": "grey-ridge",
+      "name": "Grey ridge",
+      "author": "Mica",
+      "file": "grey-ridge.json",
+      "description": "Low cloud over bare hills, dim and still.",
+      "tags": [
+        "overcast",
+        "hills",
+        "dim"
+      ],
+      "style": "cinema",
+      "accent": "amber",
+      "preview": [
+        "#1B1A18",
+        "#EDEAE4",
+        "#F2F0EC",
+        "#262420"
+      ],
+      "image": "grey-ridge.jpg",
+      "thumb": "thumbs/grey-ridge.jpg",
+      "mode": "dark",
+      "dim": 55
+    },
+    {
+      "id": "harbor",
+      "name": "Harbor",
+      "author": "Mica",
+      "file": "harbor.json",
+      "description": "Calm teal with a grain texture.",
+      "tags": [
+        "calm",
+        "cool"
+      ],
+      "style": "cool",
+      "accent": "teal",
+      "preview": [
+        "#101A1E",
+        "#E3EEF1",
+        "#F4F7F8",
+        "#16252B"
+      ],
+      "background": "grain"
+    },
+    {
+      "id": "harvest",
+      "name": "Harvest",
+      "author": "Mica",
+      "file": "harvest.json",
+      "description": "Gold contour lines on autumn brown.",
+      "tags": [
+        "autumn",
+        "gold"
+      ],
+      "style": "seasonal",
+      "accent": "amber",
+      "preview": [
+        "#1B1409",
+        "#F3E7C8",
+        "#F7F0DC",
+        "#2B2110"
+      ],
+      "image": "harvest.jpg",
+      "thumb": "thumbs/harvest.jpg",
+      "mode": "dark",
+      "dim": 30
+    },
+    {
+      "id": "hoarfrost",
+      "name": "Hoarfrost",
+      "author": "Mica",
+      "file": "hoarfrost.json",
+      "description": "Frost patterns on a cold, bright winter morning.",
+      "tags": [
+        "winter",
+        "ice"
+      ],
+      "style": "seasonal",
+      "accent": "blue",
+      "preview": [
+        "#0F1A22",
+        "#E1EEF5",
+        "#EEF5F9",
+        "#15262F"
+      ],
+      "image": "hoarfrost.jpg",
+      "thumb": "thumbs/hoarfrost.jpg",
+      "mode": "light",
+      "dim": 20
+    },
+    {
+      "id": "karoo-night",
+      "name": "Karoo night",
+      "author": "Mica",
+      "file": "karoo-night.json",
+      "description": "Stars over dark rocks in the Karoo.",
+      "tags": [
+        "night",
+        "stars",
+        "desert"
+      ],
+      "style": "dark",
+      "accent": "amber",
+      "preview": [
+        "#14120F",
+        "#EFEAE2",
+        "#F3F0EA",
+        "#272320"
+      ],
+      "image": "karoo-night.jpg",
+      "thumb": "thumbs/karoo-night.jpg",
+      "mode": "dark",
+      "dim": 40
+    },
+    {
+      "id": "kelp-bed",
+      "name": "Kelp bed",
+      "author": "Mica",
+      "file": "kelp-bed.json",
+      "description": "Deep sea-green with a fine grain.",
+      "tags": [
+        "teal",
+        "sea"
+      ],
+      "style": "cool",
+      "accent": "teal",
+      "preview": [
+        "#0C1D1C",
+        "#DDF1EE",
+        "#E9F4F1",
+        "#11302C"
+      ],
+      "background": "grain"
+    },
+    {
+      "id": "lantern",
+      "name": "Lantern",
+      "author": "Mica",
+      "file": "lantern.json",
+      "description": "Warm lamplight on linen.",
+      "tags": [
+        "warm"
+      ],
+      "style": "warm",
+      "accent": "amber",
+      "preview": [
+        "#1E1A14",
+        "#F1E8D6",
+        "#F7F2E6",
+        "#2B2416"
+      ],
+      "background": "linen"
+    },
+    {
+      "id": "mainframe",
+      "name": "Mainframe",
+      "author": "Mica",
+      "file": "mainframe.json",
+      "description": "Green terminal text on black, with scan lines.",
+      "tags": [
+        "terminal",
+        "green"
+      ],
+      "style": "retro",
+      "accent": "green",
+      "preview": [
+        "#020A04",
+        "#7DFF9B",
+        "#F0F7EE",
+        "#0C2A12"
+      ],
+      "background": "lines",
+      "mode": "dark"
+    },
+    {
+      "id": "matinee",
+      "name": "Matinee",
+      "author": "Mica",
+      "file": "matinee.json",
+      "description": "Dim brushed brown, like the wall of an old cinema.",
+      "tags": [
+        "dim",
+        "brown"
+      ],
+      "style": "cinema",
+      "accent": "amber",
+      "preview": [
+        "#150F0A",
+        "#E8DABA",
+        "#F4EEDF",
+        "#2A2112"
+      ],
+      "image": "matinee.jpg",
+      "thumb": "thumbs/matinee.jpg",
+      "mode": "dark",
+      "dim": 30
+    },
+    {
+      "id": "meadow",
+      "name": "Meadow",
+      "author": "Mica",
+      "file": "meadow.json",
+      "description": "Soft olive and daylight yellow.",
+      "tags": [
+        "warm",
+        "green"
+      ],
+      "style": "nature",
+      "accent": "yellow",
+      "preview": [
+        "#1A1B12",
+        "#EBEBD8",
+        "#F6F5E8",
+        "#26271A"
+      ],
+      "background": "lines"
+    },
+    {
+      "id": "moonlit-plain",
+      "name": "Moonlit plain",
+      "author": "Mica",
+      "file": "moonlit-plain.json",
+      "description": "A bright moon and stars over open grassland.",
+      "tags": [
+        "night",
+        "moon",
+        "blue"
+      ],
+      "style": "dark",
+      "accent": "blue",
+      "preview": [
+        "#121923",
+        "#E3EBF4",
+        "#EDF1F6",
+        "#18222E"
+      ],
+      "image": "moonlit-plain.jpg",
+      "thumb": "thumbs/moonlit-plain.jpg",
+      "mode": "dark",
+      "dim": 65
+    },
+    {
+      "id": "morning-haze",
+      "name": "Morning haze",
+      "author": "Mica",
+      "file": "morning-haze.json",
+      "description": "A pale mist that brightens from cool grey to cream.",
+      "tags": [
+        "mist",
+        "soft"
+      ],
+      "style": "calm",
+      "accent": "blue",
+      "preview": [
+        "#161C20",
+        "#E4EAED",
+        "#EEF2F4",
+        "#1F2A30"
+      ],
+      "gradient": [
+        "#DDE5EA",
+        "#EEF2F4",
+        "#F6F3EC"
+      ],
+      "mode": "light"
+    },
+    {
+      "id": "new-leaf",
+      "name": "New leaf",
+      "author": "Mica",
+      "file": "new-leaf.json",
+      "description": "Fresh spring green, soft light and floating pollen.",
+      "tags": [
+        "spring",
+        "green"
+      ],
+      "style": "seasonal",
+      "accent": "green",
+      "preview": [
+        "#111A0F",
+        "#E4F0DC",
+        "#EDF4E1",
+        "#1C2E17"
+      ],
+      "image": "new-leaf.jpg",
+      "thumb": "thumbs/new-leaf.jpg",
+      "mode": "light",
+      "dim": 20
+    },
+    {
+      "id": "night-haze",
+      "name": "Night haze",
+      "author": "Mica",
+      "file": "night-haze.json",
+      "description": "A hazy plain under a moonlit evening sky.",
+      "tags": [
+        "night",
+        "haze",
+        "blue"
+      ],
+      "style": "cinema",
+      "accent": "blue",
+      "preview": [
+        "#14181F",
+        "#E4EAF2",
+        "#EDF0F4",
+        "#1B222C"
+      ],
+      "image": "night-haze.jpg",
+      "thumb": "thumbs/night-haze.jpg",
+      "mode": "dark",
+      "dim": 55
+    },
+    {
+      "id": "oat-milk",
+      "name": "Oat milk",
+      "author": "Mica",
+      "file": "oat-milk.json",
+      "description": "Soft oat cream on linen, easy on the eyes all day.",
+      "tags": [
+        "neutral",
+        "linen"
+      ],
+      "style": "calm",
+      "accent": "amber",
+      "preview": [
+        "#1E1D19",
+        "#EDE9DD",
+        "#F4F0E6",
+        "#2B2A24"
+      ],
+      "background": "linen"
+    },
+    {
+      "id": "open-water",
+      "name": "Open water",
+      "author": "Mica",
+      "file": "open-water.json",
+      "description": "Flat blue water out to a clear horizon.",
+      "tags": [
+        "lake",
+        "blue",
+        "calm"
+      ],
+      "style": "nature",
+      "accent": "blue",
+      "preview": [
+        "#101B26",
+        "#E3EEF6",
+        "#EEF3F7",
+        "#172530"
+      ],
+      "image": "open-water.jpg",
+      "thumb": "thumbs/open-water.jpg",
+      "mode": "dark",
+      "dim": 62
+    },
+    {
+      "id": "parchment",
+      "name": "Parchment",
+      "author": "Mica",
+      "file": "parchment.json",
+      "description": "Paper tones with a highlighter accent.",
+      "tags": [
+        "paper",
+        "warm"
+      ],
+      "style": "paper",
+      "accent": "highlighter",
+      "preview": [
+        "#1B1C17",
+        "#ECEBDD",
+        "#F5F3EA",
+        "#22231C"
+      ],
+      "background": "linen"
+    },
+    {
+      "id": "pine-mist",
+      "name": "Pine mist",
+      "author": "Mica",
+      "file": "pine-mist.json",
+      "description": "Fog drifting between pines on a quiet morning.",
+      "tags": [
+        "forest",
+        "fog",
+        "green"
+      ],
+      "style": "calm",
+      "accent": "green",
+      "preview": [
+        "#121A16",
+        "#E4EEE8",
+        "#E9EEEA",
+        "#1B2A22"
+      ],
+      "image": "pine-mist.jpg",
+      "thumb": "thumbs/pine-mist.jpg",
+      "mode": "light",
+      "dim": 60
+    },
+    {
+      "id": "pitch",
+      "name": "Pitch",
+      "author": "Mica",
+      "file": "pitch.json",
+      "description": "True black for OLED screens, with quiet grey text.",
+      "tags": [
+        "oled",
+        "black"
+      ],
+      "style": "dark",
+      "accent": "amber",
+      "preview": [
+        "#000000",
+        "#EAEAEA",
+        "#F6F6F4",
+        "#121212"
+      ],
+      "mode": "dark"
+    },
+    {
+      "id": "quiet-shore",
+      "name": "Quiet shore",
+      "author": "Mica",
+      "file": "quiet-shore.json",
+      "description": "Low tide and soft mist on an empty beach.",
+      "tags": [
+        "beach",
+        "fog",
+        "grey"
+      ],
+      "style": "calm",
+      "accent": "teal",
+      "preview": [
+        "#171B1F",
+        "#E6EBEF",
+        "#EDEFF1",
+        "#20272D"
+      ],
+      "image": "quiet-shore.jpg",
+      "thumb": "thumbs/quiet-shore.jpg",
+      "mode": "light",
+      "dim": 40
+    },
+    {
+      "id": "rainy-window",
+      "name": "Rainy window",
+      "author": "Mica",
+      "file": "rainy-window.json",
+      "description": "Raindrops on cold glass, city lights blurred behind.",
+      "tags": [
+        "night",
+        "rain"
+      ],
+      "style": "city",
+      "accent": "blue",
+      "preview": [
+        "#07111A",
+        "#DCEAF0",
+        "#E8F0F4",
+        "#10222C"
+      ],
+      "image": "rainy-window.jpg",
+      "thumb": "thumbs/rainy-window.jpg",
+      "mode": "dark",
+      "dim": 30
+    },
+    {
+      "id": "saffron",
+      "name": "Saffron",
+      "author": "Mica",
+      "file": "saffron.json",
+      "description": "Sunny saffron paper with a dotted texture.",
+      "tags": [
+        "yellow",
+        "paper"
+      ],
+      "style": "warm",
+      "accent": "yellow",
+      "preview": [
+        "#1F1808",
+        "#FBEFC4",
+        "#F8EDC6",
+        "#2E2308"
+      ],
+      "background": "dots"
+    },
+    {
+      "id": "skyline-hush",
+      "name": "Skyline hush",
+      "author": "Mica",
+      "file": "skyline-hush.json",
+      "description": "Quiet building silhouettes under a teal night sky.",
+      "tags": [
+        "night",
+        "skyline"
+      ],
+      "style": "city",
+      "accent": "amber",
+      "preview": [
+        "#08131D",
+        "#DFECF2",
+        "#EAF1F4",
+        "#12242E"
+      ],
+      "image": "skyline-hush.jpg",
+      "thumb": "thumbs/skyline-hush.jpg",
+      "mode": "dark",
+      "dim": 30
+    },
+    {
+      "id": "snow-path",
+      "name": "Snow path",
+      "author": "Mica",
+      "file": "snow-path.json",
+      "description": "A snowy park path in low winter sun.",
+      "tags": [
+        "snow",
+        "winter",
+        "blue"
+      ],
+      "style": "seasonal",
+      "accent": "blue",
+      "preview": [
+        "#111A22",
+        "#E3EDF4",
+        "#EAF0F5",
+        "#17252F"
+      ],
+      "image": "snow-path.jpg",
+      "thumb": "thumbs/snow-path.jpg",
+      "mode": "light",
+      "dim": 55
+    },
+    {
+      "id": "snowfield",
+      "name": "Snowfield",
+      "author": "Mica",
+      "file": "snowfield.json",
+      "description": "A wide frozen field under a soft grey sky.",
+      "tags": [
+        "snow",
+        "minimal",
+        "grey"
+      ],
+      "style": "calm",
+      "accent": "blue",
+      "preview": [
+        "#171A1C",
+        "#E8EBEC",
+        "#ECEDEC",
+        "#232628"
+      ],
+      "image": "snowfield.jpg",
+      "thumb": "thumbs/snowfield.jpg",
+      "mode": "light",
+      "dim": 55
+    },
+    {
+      "id": "soft-focus",
+      "name": "Soft focus",
+      "author": "Mica",
+      "file": "soft-focus.json",
+      "description": "Out-of-focus warm and cool greys, like light through frosted glass.",
+      "tags": [
+        "soft",
+        "light"
+      ],
+      "style": "calm",
+      "accent": "teal",
+      "preview": [
+        "#1C1E20",
+        "#E8E9EA",
+        "#E9E9E7",
+        "#22262A"
+      ],
+      "image": "soft-focus.jpg",
+      "thumb": "thumbs/soft-focus.jpg",
+      "mode": "light",
+      "dim": 20
+    },
+    {
+      "id": "square-night",
+      "name": "Square at night",
+      "author": "Mica",
+      "file": "square-night.json",
+      "description": "Warm street lamps on an empty town square.",
+      "tags": [
+        "city",
+        "night",
+        "amber"
+      ],
+      "style": "city",
+      "accent": "amber",
+      "preview": [
+        "#17140E",
+        "#F2ECDD",
+        "#F5F1E6",
+        "#2A2416"
+      ],
+      "image": "square-night.jpg",
+      "thumb": "thumbs/square-night.jpg",
+      "mode": "dark",
+      "dim": 55
+    },
+    {
+      "id": "still-lake",
+      "name": "Still lake",
+      "author": "Mica",
+      "file": "still-lake.json",
+      "description": "Dark hills mirrored in a lake under heavy cloud.",
+      "tags": [
+        "lake",
+        "overcast",
+        "teal"
+      ],
+      "style": "cinema",
+      "accent": "teal",
+      "preview": [
+        "#161B1E",
+        "#E6EBEE",
+        "#EEF1F2",
+        "#1D2429"
+      ],
+      "image": "still-lake.jpg",
+      "thumb": "thumbs/still-lake.jpg",
+      "mode": "dark",
+      "dim": 65
+    },
+    {
+      "id": "stoneware",
+      "name": "Stoneware",
+      "author": "Mica",
+      "file": "stoneware.json",
+      "description": "Warm grey stone with a fine grain.",
+      "tags": [
+        "neutral",
+        "stone"
+      ],
+      "style": "calm",
+      "accent": "teal",
+      "preview": [
+        "#1B1C1D",
+        "#E6E6E3",
+        "#EEEDEA",
+        "#232426"
+      ],
+      "background": "grain"
+    },
+    {
+      "id": "stream-bank",
+      "name": "Stream bank",
+      "author": "Mica",
+      "file": "stream-bank.json",
+      "description": "A clear stream under green woodland.",
+      "tags": [
+        "river",
+        "forest",
+        "green"
+      ],
+      "style": "nature",
+      "accent": "green",
+      "preview": [
+        "#131C16",
+        "#E6F0E8",
+        "#EDF2EC",
+        "#1A2A1E"
+      ],
+      "image": "stream-bank.jpg",
+      "thumb": "thumbs/stream-bank.jpg",
+      "mode": "dark",
+      "dim": 45
+    },
+    {
+      "id": "summer-meadow",
+      "name": "Summer meadow",
+      "author": "Mica",
+      "file": "summer-meadow.json",
+      "description": "A mown path through bright summer grass.",
+      "tags": [
+        "summer",
+        "meadow",
+        "green"
+      ],
+      "style": "seasonal",
+      "accent": "green",
+      "preview": [
+        "#161B10",
+        "#EAF0DE",
+        "#EEF2E4",
+        "#232B14"
+      ],
+      "image": "summer-meadow.jpg",
+      "thumb": "thumbs/summer-meadow.jpg",
+      "mode": "light",
+      "dim": 58
+    },
+    {
+      "id": "survey",
+      "name": "Survey",
+      "author": "Mica",
+      "file": "survey.json",
+      "description": "Pale blue paper marked with map contour lines.",
+      "tags": [
+        "map",
+        "paper"
+      ],
+      "style": "cool",
+      "accent": "blue",
+      "preview": [
+        "#111A21",
+        "#E2EDF3",
+        "#E7EEF3",
+        "#15242E"
+      ],
+      "image": "survey.jpg",
+      "thumb": "thumbs/survey.jpg",
+      "mode": "light",
+      "dim": 15
+    },
+    {
+      "id": "tidewater",
+      "name": "Tidewater",
+      "author": "Mica",
+      "file": "tidewater.json",
+      "description": "Deep blue with a fine grid.",
+      "tags": [
+        "cool",
+        "blue"
+      ],
+      "style": "cool",
+      "accent": "blue",
+      "preview": [
+        "#0F1722",
+        "#E1E9F4",
+        "#EEF3F9",
+        "#142033"
+      ],
+      "background": "grid"
+    },
+    {
+      "id": "tintype",
+      "name": "Tintype",
+      "author": "Mica",
+      "file": "tintype.json",
+      "description": "Old photograph browns with a worn grain.",
+      "tags": [
+        "sepia",
+        "photo"
+      ],
+      "style": "retro",
+      "accent": "amber",
+      "preview": [
+        "#1E1912",
+        "#E6D8B8",
+        "#EADFC4",
+        "#2E2514"
+      ],
+      "background": "grain"
+    },
+    {
+      "id": "winter-dusk",
+      "name": "Winter dusk",
+      "author": "Mica",
+      "file": "winter-dusk.json",
+      "description": "Pale gold light fading over a frozen lake.",
+      "tags": [
+        "winter",
+        "dusk",
+        "blue"
+      ],
+      "style": "seasonal",
+      "accent": "amber",
+      "preview": [
+        "#151C25",
+        "#E6EDF4",
+        "#EEF1F5",
+        "#1D2630"
+      ],
+      "image": "winter-dusk.jpg",
+      "thumb": "thumbs/winter-dusk.jpg",
+      "mode": "dark",
+      "dim": 55
     }
   ]
 }

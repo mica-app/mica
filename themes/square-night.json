@@ -1,0 +1,26 @@
+{
+  "id": "square-night",
+  "name": "Square at night",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "image": "square-night.jpg",
+  "dim": 55,
+  "mode": "dark",
+  "light": {
+    "bg": "#F5F1E6",
+    "ink": "#2A2416",
+    "mute": "#5B5548",
+    "line": "#D5D0C5",
+    "soft": "#E9E5DA",
+    "hov": "#DFDACF"
+  },
+  "dark": {
+    "bg": "#17140E",
+    "ink": "#F2ECDD",
+    "mute": "#BDB8AB",
+    "line": "#3A372F",
+    "soft": "#24211A",
+    "hov": "#2F2C25"
+  }
+}
