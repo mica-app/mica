@@ -31,6 +31,8 @@ pub struct UiState {
     pub has_video: bool,
     /// The watch page is playing something (false until playback exists).
     pub playing: bool,
+    /// The open video is a live stream or a replay with a chat.
+    pub has_chat: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
 }
@@ -57,6 +59,9 @@ fn has_video(s: &UiState) -> bool {
 }
 fn playing(s: &UiState) -> bool {
     s.screen == Screen::Watch && s.playing
+}
+fn chat(s: &UiState) -> bool {
+    s.screen == Screen::Watch && s.has_chat
 }
 fn on_watch(s: &UiState) -> bool {
     s.screen == Screen::Watch
@@ -427,6 +432,13 @@ pub const COMMANDS: &[Command] = &[
         ["Playback", "Transcript"],
         [],
         playing
+    ),
+    c!(
+        "playback.chat",
+        "Show chat",
+        ["Playback", "Show chat"],
+        [],
+        chat
     ),
     c!(
         "playback.pip",

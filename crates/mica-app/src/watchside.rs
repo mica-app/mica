@@ -146,6 +146,11 @@ fn show_tab(s: &mut Side) {
     layout_rows(s);
     s.scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
     s.scroll.reflectScrolledClipView(&s.scroll.contentView());
+    let chat_on = s
+        .panels
+        .get(s.tab.wrapping_sub(2))
+        .is_some_and(|p| p.title == crate::chat::TITLE);
+    crate::chat::panel_changed(chat_on);
 }
 
 /// Add a tab and its view to the column (or put the view in place of an earlier one with
@@ -435,6 +440,7 @@ pub(crate) fn fill(rows: Vec<Retained<FlipView>>, chapters: &[(u64, String)]) {
 
 pub(crate) fn clear() {
     crate::transcript::clear();
+    crate::chat::clear();
     if let Some(s) = SIDE.with_borrow_mut(Option::take) {
         s.root.removeFromSuperview();
     }
@@ -494,6 +500,7 @@ pub(crate) fn layout(frame: NSRect) {
         layout_rows(s);
     });
     crate::transcript::resized();
+    crate::chat::resized();
 }
 
 /// The player's host moves to the top of the column.

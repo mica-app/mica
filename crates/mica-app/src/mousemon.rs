@@ -46,6 +46,7 @@ fn moved(ev: &NSEvent) {
     crate::watchside::moved(ev);
     let mut scrolls: Vec<Retained<NSScrollView>> = Vec::new();
     scrolls.extend(crate::watchside::scroll_view());
+    scrolls.extend(crate::chat::scroll_view());
     crate::with_app(|d| {
         let v = d.views();
         if !v.watch_scroll.isHidden() {

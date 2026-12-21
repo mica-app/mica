@@ -1,0 +1,108 @@
+{
+ "continuationContents": {
+  "liveChatContinuation": {
+   "continuations": [
+    {
+     "liveChatReplayContinuationData": {
+      "timeUntilLastMessageMsec": 5000,
+      "continuation": "TOKEN_replay_next"
+     }
+    },
+    {
+     "playerSeekContinuationData": {
+      "continuation": "TOKEN_seek"
+     }
+    }
+   ],
+   "actions": [
+    {
+     "clickTrackingParams": "X",
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "clickTrackingParams": "X",
+        "addChatItemAction": {
+         "item": {
+          "liveChatViewerEngagementMessageRenderer": {
+           "id": "e1",
+           "message": {
+            "runs": [
+             {
+              "text": "Welcome to live chat!"
+             }
+            ]
+           }
+          }
+         }
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "0"
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "clickTrackingParams": "X",
+        "addChatItemAction": {
+         "item": {
+          "liveChatTextMessageRenderer": {
+           "id": "r1",
+           "timestampUsec": "1700000000000000",
+           "authorName": {
+            "simpleText": "@one"
+           },
+           "authorExternalChannelId": "UCfake",
+           "message": {
+            "runs": [
+             {
+              "text": "first words"
+             }
+            ]
+           }
+          }
+         },
+         "clientId": "c"
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "44547"
+     }
+    },
+    {
+     "clickTrackingParams": "X",
+     "replayChatItemAction": {
+      "actions": [
+       {
+        "clickTrackingParams": "X",
+        "addChatItemAction": {
+         "item": {
+          "liveChatTextMessageRenderer": {
+           "id": "r2",
+           "timestampUsec": "1700000000000000",
+           "authorName": {
+            "simpleText": "@two"
+           },
+           "authorExternalChannelId": "UCfake",
+           "message": {
+            "runs": [
+             {
+              "text": "second"
+             }
+            ]
+           }
+          }
+         },
+         "clientId": "c"
+        }
+       }
+      ],
+      "videoOffsetTimeMsec": "47137"
+     }
+    }
+   ]
+  }
+ }
+}

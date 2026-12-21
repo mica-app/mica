@@ -388,6 +388,7 @@ impl Delegate {
             .collect();
         crate::playback::set_chapters(chapters.clone());
         crate::watchside::build(mtm, rows, &chapters);
+        crate::chat::set_source(self.mtm(), &page.id, page.chat.clone());
         if loading {
             crate::timed("side loading", crate::watchside::set_loading);
         }
@@ -631,6 +632,7 @@ impl Delegate {
         crate::playback::set_next(&page.id, next);
         crate::playback::set_channel(&page.id, page.channel_id.clone());
         crate::timed("side fill", || crate::watchside::fill(rows, &chapters));
+        crate::chat::set_source(self.mtm(), &page.id, page.chat.clone());
         if let Some(s) = skel {
             crate::ui::remove_after_fade(s.outer);
         }

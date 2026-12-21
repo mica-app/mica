@@ -1,0 +1,48 @@
+{
+ "contents": {
+  "twoColumnWatchNextResults": {
+   "conversationBar": {
+    "liveChatRenderer": {
+     "continuations": [
+      {
+       "reloadContinuationData": {
+        "continuation": "TOKEN_start",
+        "clickTrackingParams": "X"
+       }
+      }
+     ],
+     "header": {
+      "liveChatHeaderRenderer": {
+       "viewSelector": {
+        "sortFilterSubMenuRenderer": {
+         "subMenuItems": [
+          {
+           "title": "Top chat",
+           "selected": true,
+           "continuation": {
+            "reloadContinuationData": {
+             "continuation": "TOKEN_top"
+            }
+           }
+          },
+          {
+           "title": "Live chat",
+           "selected": false,
+           "continuation": {
+            "reloadContinuationData": {
+             "continuation": "TOKEN_all"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "initialDisplayState": "LIVE_CHAT_DISPLAY_STATE_EXPANDED",
+     "isReplay": true
+    }
+   }
+  }
+ }
+}

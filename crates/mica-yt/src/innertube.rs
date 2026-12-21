@@ -798,6 +798,8 @@ pub enum Endpoint {
     Browse,
     Next,
     Search,
+    LiveChat,
+    LiveChatReplay,
 }
 
 impl Endpoint {
@@ -806,6 +808,8 @@ impl Endpoint {
             Endpoint::Browse => "browse",
             Endpoint::Next => "next",
             Endpoint::Search => "search",
+            Endpoint::LiveChat => "live_chat/get_live_chat",
+            Endpoint::LiveChatReplay => "live_chat/get_live_chat_replay",
         }
     }
 }
