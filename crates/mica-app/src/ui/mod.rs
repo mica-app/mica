@@ -1871,6 +1871,14 @@ impl Delegate {
                         }
                         other if other.starts_with("mark:") => d.test_mark(other),
                         "captions" => crate::playback::toggle_captions(),
+                        // `stats`, `zoomfill`, `copytext`, `pinch:1.8` (a pinch to that factor),
+                        // `pan:40;-20`, `zoomreset`: the player features of 1.1.
+                        "stats" | "zoomfill" | "copytext" | "zoomreset" => {
+                            crate::playback::test_feature(what.as_str())
+                        }
+                        other if other.starts_with("pinch:") || other.starts_with("pan:") => {
+                            crate::playback::test_feature(other)
+                        }
                         "mac" => crate::macsub::toggle(),
                         w if crate::soundtrack::is_step(w) => crate::soundtrack::test_step(w),
                         other if other.starts_with("cap") => crate::captions::test_step(other),

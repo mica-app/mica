@@ -735,18 +735,25 @@ fn sample(epoch: u32) {
 
 /// The 160 by 90 grid of the player's current frame, with the grid's width and height.
 fn read_grid(out: &AVPlayerItemVideoOutput) -> Option<(Vec<u8>, usize, usize)> {
-    // SAFETY: the buffer the output hands over is locked while it is read, and the slice
-    // covers exactly its rows.
-    unsafe {
+    // SAFETY: the output hands over a retained buffer.
+    let buf = unsafe {
         let t = out.itemTimeForHostTime(objc2_quartz_core::CACurrentMediaTime());
-        let buf = out.copyPixelBufferForItemTime_itemTimeForDisplay(t, std::ptr::null_mut())?;
-        CVPixelBufferLockBaseAddress(&buf, CVPixelBufferLockFlags::ReadOnly);
+        out.copyPixelBufferForItemTime_itemTimeForDisplay(t, std::ptr::null_mut())?
+    };
+    grid_of(&buf)
+}
+
+/// The grid of a BGRA frame.
+fn grid_of(buf: &objc2_core_video::CVPixelBuffer) -> Option<(Vec<u8>, usize, usize)> {
+    // SAFETY: the buffer is locked while it is read, and the slice covers exactly its rows.
+    unsafe {
+        CVPixelBufferLockBaseAddress(buf, CVPixelBufferLockFlags::ReadOnly);
         let (w, h, stride) = (
-            CVPixelBufferGetWidth(&buf),
-            CVPixelBufferGetHeight(&buf),
-            CVPixelBufferGetBytesPerRow(&buf),
+            CVPixelBufferGetWidth(buf),
+            CVPixelBufferGetHeight(buf),
+            CVPixelBufferGetBytesPerRow(buf),
         );
-        let base = CVPixelBufferGetBaseAddress(&buf).cast::<u8>();
+        let base = CVPixelBufferGetBaseAddress(buf).cast::<u8>();
         let grid = (!base.is_null() && w > 0 && h > 0).then(|| {
             let px = std::slice::from_raw_parts(base, stride * h);
             (
@@ -755,10 +762,20 @@ fn read_grid(out: &AVPlayerItemVideoOutput) -> Option<(Vec<u8>, usize, usize)> {
                 GRID.1.min(h),
             )
         });
-        CVPixelBufferUnlockBaseAddress(&buf, CVPixelBufferLockFlags::ReadOnly);
+        CVPixelBufferUnlockBaseAddress(buf, CVPixelBufferLockFlags::ReadOnly);
         grid
     }
 }
+
+/// The black bars of one frame (zoom to fill): what four identical looks would agree on.
+pub(crate) fn crop_of_frame(buf: &objc2_core_video::CVPixelBuffer) -> Option<Crop> {
+    let (g, w, h) = grid_of(buf)?;
+    let b = bars_of(&g, w, h)?;
+    agree(&[b; SAMPLES], GRID.0, GRID.1)
+}
+
+/// The frame size Cinema's looks use.
+pub(crate) const LOOK_SIZE: (usize, usize) = GRID;
 
 #[cfg(test)]
 mod tests {

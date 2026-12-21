@@ -1,5 +1,6 @@
 //! Mica — the AppKit binary. See docs/technical-plan.md §3–4.
 
+mod airplay;
 mod appicon;
 mod background;
 mod captions;
@@ -13,6 +14,7 @@ mod dearrow;
 mod downloads;
 mod feedsync;
 mod fonts;
+mod frametext;
 mod gallery;
 mod google_import;
 mod handoff;
@@ -61,6 +63,7 @@ mod sponsor;
 mod spotlight;
 mod startup;
 mod state;
+mod stats;
 mod system;
 mod theme;
 mod ui;
@@ -70,6 +73,7 @@ mod watched;
 mod watchside;
 mod webkit;
 mod ytsync;
+mod zoom;
 
 use std::cell::OnceCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
