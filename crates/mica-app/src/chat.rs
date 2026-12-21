@@ -477,10 +477,8 @@ pub(crate) fn panel_changed(shown: bool) {
     if OPEN.with_borrow(Option::is_some) {
         return;
     }
-    let (Some(mtm), Some(parent)) = (
-        MainThreadMarker::new(),
-        CONTAINER.with_borrow(Clone::clone),
-    ) else {
+    let (Some(mtm), Some(parent)) = (MainThreadMarker::new(), CONTAINER.with_borrow(Clone::clone))
+    else {
         return;
     };
     let Some((_, cref)) = SOURCE.with_borrow(Clone::clone) else {
@@ -548,9 +546,11 @@ pub(crate) fn resized() {
     let (w, h) = (f.size.width, f.size.height);
     v.root.setFrame(f);
     v.scroll.setFrame(rect(0.0, 0.0, w, h));
-    v.status.setFrame(rect(16.0, 20.0, (w - 32.0).max(0.0), 20.0));
+    v.status
+        .setFrame(rect(16.0, 20.0, (w - 32.0).max(0.0), 20.0));
     let pw = 140.0;
-    v.pill.setFrame(rect((w - pw) / 2.0, (h - 44.0).max(0.0), pw, 32.0));
+    v.pill
+        .setFrame(rect((w - pw) / 2.0, (h - 44.0).max(0.0), pw, 32.0));
 }
 
 pub(crate) fn scroll_view() -> Option<Retained<NSScrollView>> {
