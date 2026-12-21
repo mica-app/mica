@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 
+use objc2::Message;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -18,9 +19,18 @@ pub(crate) const SIDE_W: f64 = 352.0;
 const TABS_H: f64 = 36.0;
 const CHAPTER_H: f64 = 32.0;
 
+/// A panel another module owns (Transcript, Chat): a tab beside Up next and Chapters, and
+/// a view that fills the area under the tabs while it is picked.
+struct Panel {
+    title: &'static str,
+    tab: Retained<NSButton>,
+    view: Retained<NSView>,
+}
+
 struct Side {
     root: Retained<FlipView>,
     tabs: [Retained<NSButton>; 2],
+    panels: Vec<Panel>,
     refresh: Retained<NSButton>,
     scroll: Retained<NSScrollView>,
     doc: Retained<FlipView>,
@@ -29,7 +39,7 @@ struct Side {
     hover: Vec<Retained<objc2_quartz_core::CALayer>>,
     hot: Option<usize>,
     chapters: Vec<Retained<NSButton>>,
-    /// 0 Up next, 1 Chapters.
+    /// 0 Up next, 1 Chapters, 2 and up the panels in the order they were added.
     tab: usize,
     /// The player's host while it sits at the top of this column.
     docked: Option<Retained<NSView>>,
@@ -60,6 +70,15 @@ define_class!(
         #[unsafe(method(tabChapters:))]
         fn tab_chapters(&self, _s: Option<&AnyObject>) {
             guard(|| pick(1))
+        }
+
+        #[unsafe(method(tabPanel:))]
+        fn tab_panel(&self, s: Option<&NSButton>) {
+            guard(|| {
+                if let Some(t) = s.and_then(|b| b.identifier()) {
+                    show_panel(&t.to_string());
+                }
+            })
         }
 
         #[unsafe(method(refreshNext:))]
@@ -96,9 +115,10 @@ fn pick(tab: usize) {
 }
 
 fn show_tab(s: &mut Side) {
-    for (i, b) in s.tabs.iter().enumerate() {
+    let tabs = s.tabs.iter().zip(["Up next", "Chapters"]);
+    let panels = s.panels.iter().map(|p| (&p.tab, p.title));
+    for (i, (b, t)) in tabs.chain(panels).enumerate() {
         let on = i == s.tab;
-        let t = if i == 0 { "Up next" } else { "Chapters" };
         b.setAttributedTitle(&attributed(
             t,
             14.0,
@@ -111,7 +131,12 @@ fn show_tab(s: &mut Side) {
             ));
         }
     }
+    let list = s.tab < 2;
     s.refresh.setHidden(s.tab != 0);
+    s.scroll.setHidden(!list);
+    for (i, p) in s.panels.iter().enumerate() {
+        p.view.setHidden(s.tab != 2 + i);
+    }
     for r in &s.rows {
         r.setHidden(s.tab != 0);
     }
@@ -121,6 +146,85 @@ fn show_tab(s: &mut Side) {
     layout_rows(s);
     s.scroll.contentView().scrollToPoint(NSPoint::new(0.0, 0.0));
     s.scroll.reflectScrolledClipView(&s.scroll.contentView());
+}
+
+/// Add a tab and its view to the column (or put the view in place of an earlier one with
+/// the same title). The view fills the area under the tabs and is sized by the column.
+pub(crate) fn add_panel(mtm: MainThreadMarker, title: &'static str, view: &NSView) {
+    SIDE.with_borrow_mut(|s| {
+        let Some(s) = s else { return };
+        remove(s, title);
+        let t: &AnyObject = &s._target;
+        let tab = pill_button(mtm, title, Some(t), sel!(tabPanel:), false);
+        tab.setIdentifier(Some(&NSString::from_str(title)));
+        s.root.addSubview(&tab);
+        s.root.addSubview(view);
+        view.setHidden(true);
+        s.panels.push(Panel {
+            title,
+            tab,
+            view: view.retain(),
+        });
+        show_tab(s);
+    });
+    // Frames for the new tab and view.
+    if let Some(f) = SIDE.with_borrow(|s| s.as_ref().map(|s| s.root.frame())) {
+        layout(f);
+    }
+}
+
+fn remove(s: &mut Side, title: &str) {
+    if let Some(i) = s.panels.iter().position(|p| p.title == title) {
+        let p = s.panels.remove(i);
+        p.tab.removeFromSuperview();
+        p.view.removeFromSuperview();
+        if s.tab >= 2 + i {
+            s.tab = if s.tab == 2 + i { 0 } else { s.tab - 1 };
+        }
+    }
+}
+
+/// Take a panel away; the column goes back to Up next if it was showing.
+pub(crate) fn remove_panel(title: &str) {
+    SIDE.with_borrow_mut(|s| {
+        if let Some(s) = s {
+            remove(s, title);
+            show_tab(s);
+        }
+    });
+}
+
+/// Switch to the panel called `title`.
+pub(crate) fn show_panel(title: &str) {
+    SIDE.with_borrow_mut(|s| {
+        if let Some(s) = s
+            && let Some(i) = s.panels.iter().position(|p| p.title == title)
+        {
+            s.tab = 2 + i;
+            show_tab(s);
+        }
+    });
+}
+
+/// Whether the panel called `title` is the one in view.
+pub(crate) fn panel_shown(title: &str) -> bool {
+    SIDE.with_borrow(|s| {
+        s.as_ref().is_some_and(|s| {
+            s.panels
+                .get(s.tab.wrapping_sub(2))
+                .is_some_and(|p| p.title == title)
+        })
+    })
+}
+
+/// Back to Up next.
+pub(crate) fn show_up_next() {
+    pick(0);
+}
+
+/// Whether the column exists (a video page is open).
+pub(crate) fn exists() -> bool {
+    SIDE.with_borrow(Option::is_some)
 }
 
 fn layout_rows(s: &Side) {
@@ -187,6 +291,7 @@ pub(crate) fn build(
     let mut side = Side {
         root,
         tabs: [t0, t1],
+        panels: Vec::new(),
         refresh,
         scroll,
         doc,
@@ -329,6 +434,7 @@ pub(crate) fn fill(rows: Vec<Retained<FlipView>>, chapters: &[(u64, String)]) {
 }
 
 pub(crate) fn clear() {
+    crate::transcript::clear();
     if let Some(s) = SIDE.with_borrow_mut(Option::take) {
         s.root.removeFromSuperview();
     }
@@ -365,24 +471,29 @@ pub(crate) fn layout(frame: NSRect) {
                 .setFrame(rect(0.0, 0.0, w, dh - crate::playback::STRIP_H));
             y = dh + 10.0;
         }
-        let tw = [("Up next", 0), ("Chapters", 1)]
-            .map(|(t, _)| attributed(t, 14.0, true, pal().ink).size().width.ceil() + 32.0);
-        s.tabs[0].setFrame(rect(0.0, y, tw[0], TABS_H));
-        s.tabs[1].setFrame(rect(tw[0] + 8.0, y, tw[1], TABS_H));
-        let rw = attributed("Refresh", 14.0, true, pal().ink)
-            .size()
-            .width
-            .ceil()
-            + 32.0;
+        let width = |t: &str| attributed(t, 14.0, true, pal().ink).size().width.ceil() + 32.0;
+        let mut x = 0.0;
+        let tabs = s.tabs.iter().zip(["Up next", "Chapters"]);
+        let panels = s.panels.iter().map(|p| (&p.tab, p.title));
+        for (b, t) in tabs.chain(panels) {
+            let tw = width(t);
+            b.setFrame(rect(x, y, tw, TABS_H));
+            if !b.isHidden() {
+                x += tw + 8.0;
+            }
+        }
+        // The refresh button is its word, or only its icon when the tabs leave no room.
+        let rw = width("Refresh");
+        let rw = if x + rw <= w { rw } else { TABS_H };
         s.refresh.setFrame(rect(w - rw, y, rw, TABS_H));
-        s.scroll.setFrame(rect(
-            0.0,
-            y + TABS_H + 10.0,
-            w,
-            (h - y - TABS_H - 10.0).max(0.0),
-        ));
+        let below = rect(0.0, y + TABS_H + 10.0, w, (h - y - TABS_H - 10.0).max(0.0));
+        s.scroll.setFrame(below);
+        for p in &s.panels {
+            p.view.setFrame(below);
+        }
         layout_rows(s);
     });
+    crate::transcript::resized();
 }
 
 /// The player's host moves to the top of the column.

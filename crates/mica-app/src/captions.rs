@@ -236,6 +236,7 @@ fn stop_output() {
 
 /// Leaving the video: the output and the view go.
 pub(crate) fn clear() {
+    crate::translate::clear();
     crate::macsub::clear();
     crate::captions_yt::clear();
     stop_output();
@@ -253,7 +254,13 @@ pub(crate) fn reset_profile() {
     HELD_SIZE.set(None);
 }
 
+/// Draw `t`, translated when translating is on.
 pub(crate) fn set_text(t: String) {
+    set_text_raw(crate::translate::shown(t));
+}
+
+/// Draw `t` as it is.
+pub(crate) fn set_text_raw(t: String) {
     if TEXT.with_borrow(|s| *s == t) {
         return;
     }
@@ -835,6 +842,11 @@ pub(crate) fn test_step(step: &str) {
             }
         }
         (Some("capback"), ..) => put_back(),
+        (Some("capnth"), Some(n), _) => {
+            if let Ok(n) = n.parse() {
+                crate::playback::test_pick_caption(n);
+            }
+        }
         (Some("capsize"), Some(n), _) => {
             if let Ok(s) = serde_json::from_value(serde_json::Value::from(n)) {
                 save_size(s);

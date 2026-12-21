@@ -63,6 +63,8 @@ mod startup;
 mod state;
 mod system;
 mod theme;
+mod transcript;
+mod translate;
 mod ui;
 mod updater;
 mod watch;

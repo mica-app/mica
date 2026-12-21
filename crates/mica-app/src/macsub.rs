@@ -448,6 +448,11 @@ pub(crate) fn supported() -> bool {
     *YES.get_or_init(speech::supported)
 }
 
+/// The language the captions made on this Mac are in.
+pub(crate) fn language() -> Option<String> {
+    RUN.with_borrow(|r| r.as_ref().map(|r| r.made.lang.clone()))
+}
+
 pub(crate) fn active() -> bool {
     RUN.with_borrow(Option::is_some)
 }

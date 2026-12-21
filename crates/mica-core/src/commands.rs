@@ -408,6 +408,13 @@ pub const COMMANDS: &[Command] = &[
         playing
     ),
     c!(
+        "playback.transcript",
+        "Transcript",
+        ["Playback", "Transcript"],
+        [],
+        playing
+    ),
+    c!(
         "playback.pip",
         "Picture in picture",
         ["Playback", "Picture in picture"],

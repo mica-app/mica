@@ -30,6 +30,8 @@ thread_local! {
     /// Lines somebody else keeps adding to (captions made on this Mac, a notice).
     static SHARED: RefCell<Option<Arc<Mutex<Vec<Cue>>>>> = const { RefCell::new(None) };
     static MAC: Cell<bool> = const { Cell::new(false) };
+    /// The lines in SHARED are one of our own notices, drawn as they are.
+    static NOTICE: Cell<bool> = const { Cell::new(false) };
     static TIMER: RefCell<Option<Retained<NSTimer>>> = const { RefCell::new(None) };
     /// Bumped on every pick and on leaving, so a late answer is dropped.
     static EPOCH: Cell<u32> = const { Cell::new(0) };
@@ -159,6 +161,7 @@ pub(crate) fn notice(text: &str) {
     CUES.take();
     SHARED.set(Some(Arc::new(Mutex::new(vec![cue]))));
     MAC.set(false);
+    NOTICE.set(true);
     start_timer();
     tick();
 }
@@ -217,11 +220,15 @@ fn tick() {
     };
     let t = (pos * 1000.0) as u32;
     let text = match shared {
-        Some(c) => text_at(
-            &c.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
-            t,
-        ),
-        None => CUES.with_borrow(|c| text_at(c, t)),
+        Some(c) => {
+            let c = c.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::translate::ahead(&c, t);
+            text_at(&c, t)
+        }
+        None => CUES.with_borrow(|c| {
+            crate::translate::ahead(c, t);
+            text_at(c, t)
+        }),
     };
     if MAC.get() {
         crate::macsub::position(pos);
@@ -236,7 +243,53 @@ fn tick() {
             }
         });
     }
-    crate::captions::set_text(text);
+    if NOTICE.get() {
+        crate::captions::set_text_raw(text);
+    } else {
+        crate::captions::set_text(text);
+    }
+}
+
+/// The lines now behind the captions (YouTube's track or the ones made on this Mac).
+pub(crate) fn lines() -> Option<Vec<Cue>> {
+    if NOTICE.get() {
+        return None;
+    }
+    if let Some(c) = SHARED.with_borrow(Clone::clone) {
+        return Some(
+            c.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
+    }
+    SELECTED.get().map(|_| CUES.with_borrow(Clone::clone))
+}
+
+/// Which lines [`lines`] gives: changes when the person picks other captions.
+pub(crate) fn source_key() -> (Option<usize>, bool, bool) {
+    (
+        SELECTED.get(),
+        MAC.get(),
+        SHARED.with_borrow(Option::is_some),
+    )
+}
+
+/// The language of the captions on screen (YouTube's track, or the one made on this Mac).
+pub(crate) fn shown_language() -> Option<String> {
+    if MAC.get() {
+        return crate::macsub::language();
+    }
+    let i = SELECTED.get()?;
+    TRACKS.with_borrow(|t| t.get(i).map(|t| t.language_code.clone()))
+}
+
+/// The track a transcript is made from when no captions are on: the best of what the video
+/// offers (the person's language first, manual before automatic).
+pub(crate) fn transcript_track(id: &str) -> Option<CaptionTrack> {
+    let offered = OFFERED
+        .with_borrow(|o| o.iter().find(|(i, _)| i == id).map(|(_, t)| t.clone()))
+        .unwrap_or_default();
+    ordered(offered, &preferred_languages()).into_iter().next()
 }
 
 /// Timer, lines and pick gone; the tracks stay for the menu.
@@ -246,6 +299,7 @@ fn stop() {
     CUES.take();
     SHARED.take();
     MAC.set(false);
+    NOTICE.set(false);
     if let Some(t) = TIMER.take() {
         t.invalidate();
     }

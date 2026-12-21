@@ -1891,6 +1891,7 @@ fn captions_tick() {
         c.captions.setEnabled(true);
         if let Some(mtm) = MainThreadMarker::new() {
             crate::macsub::extend_menu(&c.captions, mtm);
+            crate::translate::extend_menu(&c.captions, mtm);
             crate::captions::extend_menu(&c.captions, mtm);
         }
         // The stream marks a default track that AVPlayer shows on its own; the setting decides.
@@ -1943,6 +1944,30 @@ pub(crate) fn mac_input() -> Option<MacInput> {
     .flatten()
 }
 
+/// Test step `capnth:<i>`: show entry `i` of the captions menu (the stream's tracks, then
+/// YouTube's) and list the entries.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn test_pick_caption(i: usize) {
+    with(|s| {
+        let Some(p) = &s.player else { return };
+        let mut names = p.captions();
+        names.extend(crate::captions_yt::menu_for(&s.id, !names.is_empty()));
+        eprintln!("captions menu: {names:?}");
+        set_caption(p, Some(i));
+    });
+    show_captions();
+}
+
+/// The id of the video on screen.
+pub(crate) fn video_id() -> Option<String> {
+    with(|s| s.player.as_ref().map(|_| s.id.clone())).flatten()
+}
+
+/// The language of the stream's own caption track on screen.
+pub(crate) fn caption_language() -> Option<String> {
+    with(|s| s.player.as_ref().and_then(Player::caption_language)).flatten()
+}
+
 /// Where the video is, in seconds (for the captions of our own).
 pub(crate) fn position() -> Option<f64> {
     with(|s| s.player.as_ref().map(Player::position)).flatten()
@@ -1954,6 +1979,7 @@ pub(crate) fn show_captions() {
             && c.captions.isEnabled()
         {
             crate::macsub::sync_item(&c.captions);
+            crate::translate::sync_item(&c.captions);
             if !crate::macsub::active() {
                 c.captions
                     .selectItemAtIndex(caption_selected(p).map_or(0, |i| i as isize + 1));

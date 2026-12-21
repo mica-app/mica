@@ -821,6 +821,19 @@ impl Player {
         }
     }
 
+    /// The language (as the system names it, "en_US") of the caption track on screen.
+    pub fn caption_language(&self) -> Option<String> {
+        // SAFETY: property reads.
+        unsafe {
+            let g = self.legible()?;
+            let cur = self
+                .item
+                .currentMediaSelection()
+                .selectedMediaOptionInMediaSelectionGroup(&g)?;
+            cur.locale().map(|l| l.localeIdentifier().to_string())
+        }
+    }
+
     /// Show caption track `i`, or turn captions off.
     pub fn set_caption(&self, i: Option<usize>) {
         // SAFETY: plain calls with an option taken from the same group.

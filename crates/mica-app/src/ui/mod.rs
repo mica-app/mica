@@ -1873,6 +1873,10 @@ impl Delegate {
                         "captions" => crate::playback::toggle_captions(),
                         "mac" => crate::macsub::toggle(),
                         w if crate::soundtrack::is_step(w) => crate::soundtrack::test_step(w),
+                        other if other.starts_with("trans:") => {
+                            crate::transcript::test_step(d.mtm(), other)
+                        }
+                        w @ ("trtoggle" | "trstate") => crate::translate::test_step(w),
                         other if other.starts_with("cap") => crate::captions::test_step(other),
                         // `wheel:600:500:-300`: a scroll wheel turned over that spot.
                         other if other.starts_with("wheel:") => d.test_wheel(other),
