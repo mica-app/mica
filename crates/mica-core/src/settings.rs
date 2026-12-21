@@ -480,6 +480,14 @@ settings! {
     ShowProgress: bool = "show_progress", true;
     ThumbRadius: u8 = "thumb_radius", 12, 0..=20;
     ListView: bool = "list_view", false;
+    /// Lists show text only: no thumbnails, channel pictures or Home's large picture.
+    ThinMode: bool = "thin_mode", false;
+    /// Daily viewing limit: "off", minutes as a number ("30", "60", ...) or "custom".
+    DailyLimit: String = "daily_limit", "off".to_owned();
+    /// Minutes of the "custom" daily limit.
+    DailyLimitCustom: u8 = "daily_limit_custom", 45, 5..=200;
+    /// Reaching the daily limit locks the app until tomorrow (Lock in) instead of a reminder.
+    DailyLimitStop: bool = "daily_limit_stop", false;
     HideWatched: bool = "hide_watched", false;
     HomeContinue: bool = "home_continue", true;
     HomeSubscriptions: bool = "home_subscriptions", true;

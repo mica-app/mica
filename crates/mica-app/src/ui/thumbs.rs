@@ -88,21 +88,25 @@ impl Delegate {
             return;
         };
         crate::dearrow::want(&v.id);
+        let thin = thin();
+        thumb.setHidden(thin);
         let key = crate::dearrow::thumb_key(&v.id);
         thumb.setIdentifier(Some(&NSString::from_str(&key)));
         let small_key = format!("{key}#s");
-        let img = {
+        let img = if thin {
+            None
+        } else {
             let mut c = self.ivars().cache.borrow_mut();
             c.get(&key).or_else(|| c.get(&small_key))
         };
         set_image(&thumb, img.as_deref());
-        pulse(&thumb, img.is_none());
+        pulse(&thumb, img.is_none() && !thin);
         if let Some(l) = thumb.layer() {
             l.setCornerRadius(f64::from(crate::state::get::<
                 mica_core::settings::ThumbRadius,
             >()));
         }
-        if img.is_none() {
+        if img.is_none() && !thin {
             // Decode at the display's real pixel size (2× on Retina): softness showed at
             // 1.5× (owner, 2026-12-08).
             let short = cell.map_or(
@@ -163,16 +167,20 @@ impl Delegate {
             l.setBackgroundColor(Some(&color(avatar_hue(&v.channel)).CGColor()));
         }
         avatar.setHidden(
-            self.ivars().grid_kind.get() == crate::pages::GridKind::Playlists
+            thin || self.ivars().grid_kind.get() == crate::pages::GridKind::Playlists
                 || !crate::state::get::<mica_core::settings::ShowAvatar>(),
         );
         avatar.setIdentifier(None);
         set_image(&avatar, None);
-        if let Some(url) = &v.avatar {
+        if let Some(url) = v.avatar.as_ref().filter(|_| !thin) {
             self.image_into(&avatar, url, url, 108);
         }
         let meta_text = join(
             [
+                v.length
+                    .as_deref()
+                    .or(v.live.then_some("Live"))
+                    .filter(|_| thin),
                 v.views
                     .as_deref()
                     .filter(|_| crate::state::get::<mica_core::settings::ShowViews>()),
@@ -511,7 +519,7 @@ pub(crate) fn is_hero(key: &str) -> bool {
 /// from 520, else 1 (plan §4).
 pub(crate) fn cols_for(grid_w: f64) -> usize {
     use mica_core::settings::{CardSize, ListView, VideosPerRow};
-    if crate::state::get::<ListView>() {
+    if crate::state::get::<ListView>() || thin() {
         1
     } else if grid_w >= 860.0 {
         let n = usize::from(crate::state::get::<VideosPerRow>());
@@ -529,6 +537,9 @@ pub(crate) fn cols_for(grid_w: f64) -> usize {
 
 /// Shorts: five across from 860 pt, three from 520, else two (the prototype's row).
 pub(crate) fn short_width(grid_w: f64) -> f64 {
+    if thin() {
+        return col_width(grid_w);
+    }
     let n: f64 = if grid_w >= 860.0 {
         5.0
     } else if grid_w >= 520.0 {
@@ -543,6 +554,9 @@ pub(crate) fn short_width(grid_w: f64) -> f64 {
 
 /// A 9:16 thumbnail, two lines of title and the views line.
 pub(crate) fn short_height(w: f64) -> f64 {
+    if thin() {
+        return card_height(w);
+    }
     (w * 16.0 / 9.0).round() + 10.0 + title_cap() + 22.0 * crate::fonts::scale()
 }
 
@@ -557,11 +571,11 @@ pub(crate) fn col_width(grid_w: f64) -> f64 {
 pub(crate) fn layout_card(view: &NSView) {
     let w = view.frame().size.width;
     // Shorts cards are sized taller than wide by the grid (see `short_height`).
-    let tall = view.frame().size.height > w * 1.3;
+    let tall = view.frame().size.height > w * 1.3 && !thin();
     let th = if tall {
         (w * 16.0 / 9.0).round()
     } else {
-        (w * 9.0 / 16.0).round()
+        thumb_height(w)
     };
     let subs = view.subviews();
     let sub = |k: usize| subs.iter().nth(k);
@@ -582,6 +596,7 @@ pub(crate) fn layout_card(view: &NSView) {
         badge.setFrame(rect(w - 8.0 - bw, th - 8.0 - 20.0, bw, 20.0));
     }
     avatar.setFrame(rect(0.0, th + 12.0, 36.0, 36.0));
+    let top = if th == 0.0 { 4.0 } else { th + 12.0 };
     if tall {
         // Shorts: title and views only, full width (DESIGN.md "Shorts row").
         avatar.setHidden(true);
@@ -596,7 +611,7 @@ pub(crate) fn layout_card(view: &NSView) {
     // Without the channel picture the text starts at the card's edge.
     let x = if avatar.isHidden() { 0.0 } else { 48.0 };
     let tw = w - x - 8.0;
-    let mut y = th + 12.0;
+    let mut y = top;
     let h = text_height(&title, tw).min(title_cap());
     title.setFrame(rect(x, y, tw, h));
     y += h + 4.0;
@@ -616,7 +631,25 @@ pub(crate) fn layout_card(view: &NSView) {
 }
 
 pub(crate) fn card_height(w: f64) -> f64 {
-    (w * 9.0 / 16.0).round() + 12.0 + title_cap() + 4.0 + 36.0 * crate::fonts::scale()
+    thumb_height(w)
+        + if thin() { 4.0 } else { 12.0 }
+        + title_cap()
+        + 4.0
+        + 36.0 * crate::fonts::scale()
+}
+
+/// Thin mode: lists are text only, with no thumbnails, channel pictures or large Home picture.
+pub(crate) fn thin() -> bool {
+    crate::state::get::<mica_core::settings::ThinMode>()
+}
+
+/// The picture's height in a 16:9 card `w` wide; none in Thin mode.
+pub(crate) fn thumb_height(w: f64) -> f64 {
+    if thin() {
+        0.0
+    } else {
+        (w * 9.0 / 16.0).round()
+    }
 }
 
 pub(crate) fn thumb(card: &NSView) -> Option<Retained<NSView>> {

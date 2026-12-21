@@ -285,6 +285,7 @@ impl Delegate {
         }
         player.addSubview(&host);
         crate::system::set_meta(&page.id, &page.title, &page.channel);
+        crate::stats::note_channel(&page.id, &page.channel);
 
         crate::dearrow::want(&page.id);
         let shown = crate::dearrow::title(&page.id);
@@ -623,6 +624,7 @@ impl Delegate {
             w.skel.take()
         };
         crate::system::set_meta(&page.id, &page.title, &page.channel);
+        crate::stats::note_channel(&page.id, &page.channel);
         crate::playback::set_chapters(chapters.clone());
         let next = crate::playlists::next_after(&page.id)
             .unwrap_or_else(|| page.related.first().map(|r| r.id.clone()));
@@ -821,13 +823,21 @@ impl Delegate {
         let mtm = self.mtm();
         let row = flip(mtm, None, 0.0);
         let (tw, th) = UP_NEXT_THUMB;
+        let thin = crate::ui::thin();
         let thumb = flip(mtm, Some(pal().soft), 8.0);
         thumb.setFrame(rect(0.0, 0.0, tw, th));
+        // Thin mode keeps the (empty) view so the row's parts keep their places.
+        thumb.setHidden(thin);
         if let Some(l) = thumb.layer() {
             // SAFETY: framework constants, only read.
             l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspectFill });
         }
-        if let Some(len) = r.length.as_deref().or(r.live.then_some("Live")) {
+        if let Some(len) = r
+            .length
+            .as_deref()
+            .or(r.live.then_some("Live"))
+            .filter(|_| !thin)
+        {
             let b = badge(mtm);
             b.setStringValue(&NSString::from_str(len));
             b.sizeToFit();
@@ -837,7 +847,7 @@ impl Delegate {
         }
         let px = tw * self.backing_scale();
         let urls = crate::images::card_sources(&r.id, false, px, None);
-        if !urls.is_empty() {
+        if !urls.is_empty() && !thin {
             crate::timed("row image", || {
                 self.image_into_any(&thumb, &r.id, urls, px.ceil() as i32)
             });
@@ -849,7 +859,17 @@ impl Delegate {
         let channel = label(mtm, &r.channel, 12.5, false, pal().mute);
         let meta = label(
             mtm,
-            &join([r.views.as_deref(), r.published.as_deref()], " · "),
+            &join(
+                [
+                    r.length
+                        .as_deref()
+                        .or(r.live.then_some("Live"))
+                        .filter(|_| thin),
+                    r.views.as_deref(),
+                    r.published.as_deref(),
+                ],
+                " · ",
+            ),
             12.5,
             false,
             pal().mute,
@@ -1664,13 +1684,25 @@ pub(crate) fn layout_up_next_row(row: &NSView, w: f64) -> f64 {
             .setFrame(rect(0.0, 0.0, w, crate::lockpage::INLINE_H));
         return crate::lockpage::INLINE_H;
     }
-    let (tw, th) = UP_NEXT_THUMB;
+    let (mut tw, mut th) = UP_NEXT_THUMB;
+    let thin = crate::ui::thin();
+    if thin {
+        tw = -8.0;
+    }
     let tx = tw + 8.0;
     let text_w = (w - tx).max(80.0);
+    if thin {
+        // Text only: as tall as the title and the two lines under it.
+        let title = subs
+            .iter()
+            .nth(1)
+            .map_or(0.0, |t| text_height(&t, text_w).min(38.0));
+        th = title + 4.0 + 34.0;
+    }
     let mut y = 0.0;
     for (i, v) in subs.iter().enumerate() {
         match i {
-            0 => v.setFrame(rect(0.0, 0.0, tw, th)),
+            0 => v.setFrame(rect(0.0, 0.0, tw.max(0.0), th)),
             1 => {
                 let h = text_height(&v, text_w).min(38.0);
                 v.setFrame(rect(tx, 0.0, text_w, h));

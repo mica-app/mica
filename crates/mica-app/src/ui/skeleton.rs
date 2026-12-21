@@ -18,10 +18,10 @@ fn bar(parent: &CALayer, r: NSRect, radius: f64, fill: &NSColor) {
 fn card_shapes(parent: &CALayer, grid_w: f64, rows: usize, fill: &NSColor, shelf: bool) {
     let cols = cols_for(grid_w);
     let w = col_width(grid_w);
-    let th = (w * 9.0 / 16.0).round();
+    let th = thumb_height(w);
     let lines = usize::from(crate::state::get::<mica_core::settings::TitleLines>());
     let line_h = TITLE_2_LINES / 2.0 * crate::fonts::scale();
-    let avatar = crate::state::get::<mica_core::settings::ShowAvatar>();
+    let avatar = crate::state::get::<mica_core::settings::ShowAvatar>() && th > 0.0;
     let x = if avatar { 48.0 } else { 0.0 };
     let tw = w - x - 8.0;
     let step = card_height(w) + gap_y();
@@ -44,11 +44,13 @@ fn card_shapes(parent: &CALayer, grid_w: f64, rows: usize, fill: &NSColor, shelf
         for c in 0..cols {
             let extra = if r >= 1 { shelf_h } else { 0.0 };
             let (cx, cy) = (PAD + c as f64 * (w + GAP_X), 12.0 + r as f64 * step + extra);
-            bar(parent, rect(cx, cy, w, th), CARD_RADIUS, fill);
-            if avatar {
+            if th > 0.0 {
+                bar(parent, rect(cx, cy, w, th), CARD_RADIUS, fill);
+            }
+            if avatar && th > 0.0 {
                 bar(parent, rect(cx, cy + th + 12.0, 36.0, 36.0), 18.0, fill);
             }
-            let mut y = cy + th + 12.0;
+            let mut y = cy + if th > 0.0 { th + 12.0 } else { 4.0 };
             for i in 0..lines {
                 let lw = if i + 1 == lines { tw * 0.6 } else { tw };
                 bar(parent, rect(cx + x, y + 3.0, lw, line_h - 8.0), 4.0, fill);
@@ -267,9 +269,11 @@ pub(crate) fn grid(mtm: MainThreadMarker, width: f64, height: f64) -> Retained<N
         for r in 0..rows {
             for c in 0..cols {
                 let (x, y) = (PAD + c as f64 * (w + GAP_X), 12.0 + r as f64 * step);
-                let th = (w * 9.0 / 16.0).round();
-                bar(p, rect(x, y, w, th), CARD_RADIUS, f);
-                text_lines(p, x, y + th + 12.0, w - 8.0, f);
+                let th = thumb_height(w);
+                if th > 0.0 {
+                    bar(p, rect(x, y, w, th), CARD_RADIUS, f);
+                }
+                text_lines(p, x, y + if th > 0.0 { th + 12.0 } else { 4.0 }, w - 8.0, f);
             }
         }
     })

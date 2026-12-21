@@ -46,6 +46,7 @@ const IMPLEMENTED: &[&str] = &[
     "go.playlists",
     "go.watch_later",
     "go.downloads",
+    "go.viewing_time",
     "video.watch_later",
     "video.copy_link",
     "video.download",
@@ -85,6 +86,7 @@ pub(crate) fn destination(id: &str) -> Option<&'static str> {
         "go.playlists" => "Playlists",
         "go.watch_later" => "Watch later",
         "go.downloads" => "Downloads",
+        "go.viewing_time" => "Viewing time",
         _ => return None,
     })
 }

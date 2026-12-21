@@ -487,6 +487,7 @@ fn finish(d: &Delegate, id: &str, store: std::sync::Arc<mica_store::Store>) {
     // A private session ends with the profile, as it ended when Mica quit.
     crate::state::settings().set::<mica_core::settings::PrivateSession>(false);
     d.spaces_persist_now();
+    crate::stats::flush();
     if let Some(old) = crate::startup::store()
         && old.flush().is_err()
     {

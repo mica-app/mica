@@ -200,6 +200,43 @@ pub const SPECS: &[SettingSpec] = &[
         Now
     ),
     row!(
+        "daily_limit",
+        General,
+        "Daily limit",
+        "A gentle reminder when you have watched this long in a day. Off until you choose. Nothing is counted in Incognito.",
+        &["viewing", "time", "screen", "watch", "limit", "stats"],
+        Choice(&[
+            ("off", "Off"),
+            ("30", "30 minutes"),
+            ("60", "1 hour"),
+            ("120", "2 hours"),
+            ("180", "3 hours"),
+            ("custom", "Custom"),
+        ]),
+        Some("daily_limit"),
+        Now
+    ),
+    row!(
+        "daily_limit_custom",
+        General,
+        "Custom limit in minutes",
+        "Used when the daily limit is Custom, 5 to 200 minutes.",
+        &["viewing", "time", "limit", "minutes"],
+        Stepper { min: 5, max: 200 },
+        Some("daily_limit_custom"),
+        Now
+    ),
+    row!(
+        "daily_limit_stop",
+        General,
+        "Stop when the limit is reached",
+        "Lock Mica until tomorrow instead of only reminding you. You can still unlock it by waiting a minute.",
+        &["viewing", "time", "limit", "lock"],
+        Toggle,
+        Some("daily_limit_stop"),
+        Now
+    ),
+    row!(
         "autoplay",
         Playback,
         "Autoplay next video",
@@ -1198,6 +1235,16 @@ pub const SPECS: &[SettingSpec] = &[
         &["grid", "rows"],
         Toggle,
         Some("list_view"),
+        Now
+    ),
+    row!(
+        "thin_mode",
+        Appearance,
+        "Thin mode: lists without thumbnails",
+        "Home, search, Subscriptions and Up next show text rows with no pictures. Uses less memory and data.",
+        &["text", "images", "pictures", "memory", "data", "lite"],
+        Toggle,
+        Some("thin_mode"),
         Now
     ),
     row!(

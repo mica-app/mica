@@ -598,7 +598,9 @@ impl Delegate {
         ui.rows
             .scroll_view()
             .setScrollerStyle(NSScrollerStyle::Overlay);
-        let hh = Hero::height_for(w, h);
+        let thin = thin();
+        let hh = if thin { 0.0 } else { Hero::height_for(w, h) };
+        ui.hero.borrow().view().setHidden(thin);
         ui.hero.borrow().layout(w, hh);
         ui.hero.borrow().view().setFrame(rect(0.0, 0.0, w, hh));
         ui.search.place(0.0, w);
@@ -1172,7 +1174,7 @@ impl Delegate {
         crate::playlists::drop_hidden_home(&mut ui.input);
         crate::watched::drop_watched_home(&mut ui.input);
         let plan = crate::timed("home plan", || home::plan(&ui.input));
-        let hero = home::hero(&ui.input);
+        let hero = home::hero(&ui.input).filter(|_| !thin());
         if plan.is_empty() && hero.is_none() {
             return;
         }

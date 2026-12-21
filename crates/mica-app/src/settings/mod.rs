@@ -123,6 +123,8 @@ fn shown(s: &SettingSpec) -> bool {
     s.availability == Availability::Now
         && (s.id != "smooth_motion" || crate::picture::smooth_supported())
         && s.control != Control::Themes
+        && (s.id != "daily_limit_custom"
+            || crate::state::get::<mica_core::settings::DailyLimit>() == "custom")
         && (s.id == "sidebar_badges" || !gone.iter().any(|g| s.id.starts_with(g)))
         && !replaced.contains(&s.id)
 }
@@ -1357,7 +1359,7 @@ impl Controller {
         if key == "spotlight_history" {
             crate::spotlight::replace();
         }
-        if key == "layout_preset" {
+        if matches!(key, "layout_preset" | "daily_limit") {
             // The preset changed other rows: show their new values.
             self.render();
         }
@@ -1405,6 +1407,7 @@ impl Controller {
                         |s| s.delete_history(None),
                         |_, _| crate::spotlight::forget(),
                     );
+                    crate::stats::reset();
                     crate::picstore::clear();
                     crate::macsub::clear_files();
                 }

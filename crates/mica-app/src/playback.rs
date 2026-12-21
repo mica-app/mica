@@ -2668,6 +2668,7 @@ fn tick() {
         if s.ticks.is_multiple_of(2) && crate::timed("tick player", || p.tick()) {
             eprintln!("mica: playback nudged after a freeze");
         }
+        crate::stats::watching(&s.id, p.is_playing());
         let (pos, dur) = (p.position(), p.duration());
         crate::handoff::tick(&s.id, pos, p.is_playing(), p.is_live());
         if let Some(to) = crate::timed("tick sponsor", || crate::sponsor::tick(&s.host, pos, dur)) {

@@ -892,6 +892,7 @@ fn tick() {
             if ticks.is_multiple_of(2) && p.tick() {
                 eprintln!("mica: Short nudged after a freeze");
             }
+            crate::stats::watching_short(&sl.item.channel, p.is_playing());
         }
         false
     })
