@@ -750,7 +750,7 @@ mod tests {
         let s = r.on_page(f2.epoch, Ok(page(vec![msg("z", 599_000)], "m", 5_000)), t0);
         assert_eq!(ids(&s), ["z"]);
         // A short step back is a jump too; a normal tick is not.
-        assert!(r.step(Some(600_500), t0 + Duration::from_secs(1)).clear == false);
+        assert!(!r.step(Some(600_500), t0 + Duration::from_secs(1)).clear);
         assert!(r.step(Some(590_000), t0 + Duration::from_secs(2)).clear);
     }
 
