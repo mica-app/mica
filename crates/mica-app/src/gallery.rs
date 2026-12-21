@@ -117,8 +117,17 @@ thread_local! {
 /// Apply a theme through the normal settings path; every open view repaints from the
 /// settings change.
 pub fn apply(id: &str) {
-    if let Some(t) = themes::find(id) {
-        themes::apply(&crate::state::settings(), t);
+    let s = crate::state::settings();
+    if let Some(id) = id.strip_prefix(mica_core::themestore::PRESET_PREFIX) {
+        if let Some(f) = mica_core::themestore::installed(&s)
+            .into_iter()
+            .find(|f| f.id == id)
+        {
+            mica_core::themestore::apply(&s, &f);
+            crate::customize::redraw_open();
+        }
+    } else if let Some(t) = themes::find(id) {
+        themes::apply(&s, t);
         crate::customize::redraw_open();
     }
 }
@@ -139,7 +148,15 @@ pub fn refresh_all() {
 }
 
 fn current_id() -> String {
-    themes::current(&crate::state::settings()).map_or(String::new(), |t| t.id.to_owned())
+    let s = crate::state::settings();
+    themes::current(&s).map_or_else(
+        || {
+            mica_core::themestore::applied_id(&s).map_or(String::new(), |id| {
+                format!("{}{id}", mica_core::themestore::PRESET_PREFIX)
+            })
+        },
+        |t| t.id.to_owned(),
+    )
 }
 
 /// `MICA_TEST_GALLERY=text` starts the gallery filtered, for hidden screenshot runs.
@@ -279,6 +296,14 @@ impl Grid {
                 y += self.pitch();
             }
         };
+        let dark = pal().dark;
+        let installed: Vec<&'static Theme> =
+            mica_core::themestore::installed(&crate::state::settings())
+                .iter()
+                .map(|f| mica_core::themestore::as_theme(f, dark))
+                .filter(|t| Self::matches(t, &q))
+                .collect();
+        section("Installed".to_owned(), installed, false, false);
         for g in themes::GROUPS {
             let items = themes::HAND
                 .iter()
@@ -432,6 +457,10 @@ impl Grid {
 
     fn refresh(&self) {
         let iv = self.ivars();
+        if iv.full {
+            // Installed themes may have come or gone.
+            self.relayout();
+        }
         let p = pal();
         let cur = current_id();
         for (i, b) in iv.live.borrow().iter() {

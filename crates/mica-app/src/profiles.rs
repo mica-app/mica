@@ -48,6 +48,8 @@ const PER_PROFILE: &[&str] = &[
     "appearance",
     "accent",
     "theme_preset",
+    "installed_themes",
+    "theme_index_cache",
     "font",
     "text_size",
     "density",

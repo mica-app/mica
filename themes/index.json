@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "themes": [
+    {
+      "id": "harbor",
+      "name": "Harbor",
+      "author": "Mica",
+      "file": "harbor.json",
+      "description": "Calm teal with a grain texture.",
+      "tags": [
+        "calm",
+        "cool"
+      ],
+      "accent": "teal",
+      "preview": [
+        "#101A1E",
+        "#E3EEF1",
+        "#F4F7F8",
+        "#16252B"
+      ]
+    },
+    {
+      "id": "lantern",
+      "name": "Lantern",
+      "author": "Mica",
+      "file": "lantern.json",
+      "description": "Warm lamplight on linen.",
+      "tags": [
+        "warm"
+      ],
+      "accent": "amber",
+      "preview": [
+        "#1E1A14",
+        "#F1E8D6",
+        "#F7F2E6",
+        "#2B2416"
+      ]
+    },
+    {
+      "id": "fern",
+      "name": "Fern",
+      "author": "Mica",
+      "file": "fern.json",
+      "description": "Quiet greens, easy on the eyes.",
+      "tags": [
+        "calm",
+        "green"
+      ],
+      "accent": "green",
+      "preview": [
+        "#111A14",
+        "#DDEBDF",
+        "#F0F5EE",
+        "#1C2A1F"
+      ]
+    },
+    {
+      "id": "tidewater",
+      "name": "Tidewater",
+      "author": "Mica",
+      "file": "tidewater.json",
+      "description": "Deep blue with a fine grid.",
+      "tags": [
+        "cool",
+        "blue"
+      ],
+      "accent": "blue",
+      "preview": [
+        "#0F1722",
+        "#E1E9F4",
+        "#EEF3F9",
+        "#142033"
+      ]
+    },
+    {
+      "id": "graphite",
+      "name": "Graphite",
+      "author": "Mica",
+      "file": "graphite.json",
+      "description": "Neutral grey, no texture, nothing in the way.",
+      "tags": [
+        "neutral",
+        "minimal"
+      ],
+      "accent": "blue",
+      "preview": [
+        "#17181A",
+        "#E6E7E8",
+        "#F3F3F4",
+        "#1C1D1F"
+      ]
+    },
+    {
+      "id": "meadow",
+      "name": "Meadow",
+      "author": "Mica",
+      "file": "meadow.json",
+      "description": "Soft olive and daylight yellow.",
+      "tags": [
+        "warm",
+        "green"
+      ],
+      "accent": "yellow",
+      "preview": [
+        "#1A1B12",
+        "#EBEBD8",
+        "#F6F5E8",
+        "#26271A"
+      ]
+    },
+    {
+      "id": "parchment",
+      "name": "Parchment",
+      "author": "Mica",
+      "file": "parchment.json",
+      "description": "Paper tones with a highlighter accent.",
+      "tags": [
+        "paper",
+        "warm"
+      ],
+      "accent": "highlighter",
+      "preview": [
+        "#1B1C17",
+        "#ECEBDD",
+        "#F5F3EA",
+        "#22231C"
+      ]
+    },
+    {
+      "id": "ember",
+      "name": "Ember",
+      "author": "Mica",
+      "file": "ember.json",
+      "description": "Dark brown with a glowing amber.",
+      "tags": [
+        "warm",
+        "dark"
+      ],
+      "accent": "amber",
+      "preview": [
+        "#201712",
+        "#EFE9E2",
+        "#FAF1E6",
+        "#2E1F14"
+      ]
+    }
+  ]
+}

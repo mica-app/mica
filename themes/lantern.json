@@ -1,0 +1,24 @@
+{
+  "id": "lantern",
+  "name": "Lantern",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "background": "linen",
+  "light": {
+    "bg": "#F7F2E6",
+    "ink": "#2B2416",
+    "mute": "#605A4C",
+    "line": "#D8D3C7",
+    "soft": "#EBE6DA",
+    "hov": "#E1DBCF"
+  },
+  "dark": {
+    "bg": "#1E1A14",
+    "ink": "#F1E8D6",
+    "mute": "#BAB2A4",
+    "line": "#3E3931",
+    "soft": "#2B2620",
+    "hov": "#353129"
+  }
+}

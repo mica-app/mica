@@ -431,6 +431,10 @@ settings! {
     ThemePreset: String = "theme_preset", "stone".to_string();
     /// Set once the one-time switch to Stone has run (see startup).
     StoneSwitched: bool = "stone_switched", false;
+    /// Theme files installed from the online store (see `themestore`).
+    InstalledThemes: String = "installed_themes", "[]".to_owned();
+    /// The theme store's last index and its ETag.
+    ThemeIndexCache: String = "theme_index_cache", String::new();
     Font: FontName = "font", FontName::Inter;
     /// Base text size in points.
     TextSize: u8 = "text_size", 14, 12..=18;

@@ -1,0 +1,24 @@
+{
+  "id": "tidewater",
+  "name": "Tidewater",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "background": "grid",
+  "light": {
+    "bg": "#EEF3F9",
+    "ink": "#142033",
+    "mute": "#4D5766",
+    "line": "#CDD3DB",
+    "soft": "#E1E6ED",
+    "hov": "#D6DCE3"
+  },
+  "dark": {
+    "bg": "#0F1722",
+    "ink": "#E1E9F4",
+    "mute": "#AAB2BD",
+    "line": "#2E3642",
+    "soft": "#1C242F",
+    "hov": "#262E39"
+  }
+}

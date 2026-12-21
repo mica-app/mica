@@ -95,6 +95,22 @@ pub fn of_theme(t: &mica_core::themes::Theme) -> Palette {
     }
 }
 
+/// The palette of an installed store theme, in light or dark with its own accent.
+pub fn of_store(f: &mica_core::themestore::ThemeFile, dark: bool) -> Palette {
+    let (t, (acc, on_acc)) = (f.tokens(dark), f.accent_colours());
+    Palette {
+        bg: t.bg,
+        ink: t.ink,
+        mute: t.mute,
+        line: t.line,
+        soft: t.soft,
+        hov: t.hov,
+        acc,
+        on_acc,
+        dark,
+    }
+}
+
 /// Stone takes its colours from the Look: surface, colour and, for an own picture, the text.
 fn look_palette() -> Palette {
     use mica_core::settings::{LookColour, LookSurface, PictureText};
@@ -122,7 +138,10 @@ pub fn resolve(theme: ThemeName, dark: bool, acc: AccentName) -> Palette {
     match mica_core::themes::current(&crate::state::settings()) {
         Some(t) if t.id == "stone" => look_palette(),
         Some(t) => of_theme(t),
-        None => palette(theme, dark, acc),
+        None => match mica_core::themestore::current(&crate::state::settings()) {
+            Some(f) => of_store(&f, dark),
+            None => palette(theme, dark, acc),
+        },
     }
 }
 

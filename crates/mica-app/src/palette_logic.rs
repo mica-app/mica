@@ -216,7 +216,7 @@ pub fn dynamic_items(
             .unwrap_or_default();
         let go = crate::menus::destination(c.id).is_some();
         let title = if c.id == "view.theme" {
-            "Browse themes…".to_owned()
+            "Theme gallery…".to_owned()
         } else {
             c.title.to_owned()
         };

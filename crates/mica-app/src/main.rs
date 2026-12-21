@@ -65,6 +65,7 @@ mod stats;
 mod statsview;
 mod system;
 mod theme;
+mod themestore;
 mod transcript;
 mod translate;
 mod ui;

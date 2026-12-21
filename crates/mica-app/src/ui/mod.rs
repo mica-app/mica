@@ -1872,6 +1872,9 @@ impl Delegate {
                         "refresh" => d.refresh(),
                         "audit" => d.test_audit(),
                         "spacing" => d.test_spacing(),
+                        other if other.starts_with("themes:") => {
+                            crate::themestore::test_step(d.mtm(), &other[7..])
+                        }
                         other if other.starts_with("settings:") => {
                             crate::settings::test_section(d.mtm(), &other[9..])
                         }

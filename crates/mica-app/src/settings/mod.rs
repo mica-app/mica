@@ -343,6 +343,11 @@ define_class!(
             })
         }
 
+        #[unsafe(method(browseThemes:))]
+        fn browse_themes(&self, _s: Option<&AnyObject>) {
+            guard(|| crate::themestore::toggle(self.mtm()))
+        }
+
         #[unsafe(method(refreshCache:))]
         fn refresh_cache(&self, _s: Option<&AnyObject>) {
             guard(|| self.render())
@@ -372,6 +377,7 @@ thread_local! {
 /// text size change. (The page is a subview of the main window, which restyles it too;
 /// this is for what a colour map cannot reach.)
 pub(crate) fn restyle(_mtm: MainThreadMarker, _old: crate::theme::Palette, _old_scale: f64) {
+    crate::themestore::refresh();
     CURRENT.with(|c| {
         let Some(c) = c.borrow().clone() else { return };
         c.restyle_nav();
@@ -968,6 +974,17 @@ impl Controller {
             let t = label(mtm, "Themes", 16.0, true, pal().ink);
             t.setFrame(rect(x0, y, cw, 24.0));
             doc.addSubview(&t);
+            let more =
+                crate::ui::text_button(mtm, "Browse themes…", Some(self), sel!(browseThemes:));
+            more.setAttributedTitle(&crate::ui::attributed(
+                "Browse themes…",
+                13.0,
+                true,
+                pal().ink,
+            ));
+            more.setFrame(rect(x0 + cw - 130.0, y, 130.0, 24.0));
+            more.setAccessibilityLabel(Some(ns_string!("Browse online themes")));
+            doc.addSubview(&more);
             y += 34.0;
             let g = crate::gallery::build(mtm, cw, 420.0);
             g.setFrame(rect(x0, y, cw, 420.0));

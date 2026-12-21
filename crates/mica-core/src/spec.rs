@@ -1827,6 +1827,8 @@ mod tests {
         "focus_mode",
         "intro_done",
         "stone_switched",
+        "installed_themes",
+        "theme_index_cache",
         "sponsorblock_migrated",
         "background_picture",
         "shortcut_overrides",
