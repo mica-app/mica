@@ -169,6 +169,21 @@ fn lines_of(stream_inf: &str) -> Option<u32> {
     size.split_once('x')?.1.parse().ok()
 }
 
+/// The frame rate the master gives the variant `lines` high (the track often reports none).
+pub fn master_fps(master: &str, lines: u32) -> Option<f64> {
+    master
+        .lines()
+        .filter(|l| l.starts_with("#EXT-X-STREAM-INF") && lines_of(l) == Some(lines))
+        .find_map(|l| {
+            l.split("FRAME-RATE=")
+                .nth(1)?
+                .split(',')
+                .next()?
+                .parse()
+                .ok()
+        })
+}
+
 /// Leave out the variants under `floor` lines, when there are others: one short dip of the
 /// network sent the player straight to 144 lines, and the way back took 15 seconds.
 fn without_low(master: &str, floor: u32) -> String {
@@ -596,6 +611,10 @@ impl Player {
     /// The filtered HLS master this player plays.
     pub fn master_text(&self) -> &str {
         &self.master
+    }
+
+    pub fn av(&self) -> &Retained<AVPlayer> {
+        &self.player
     }
 
     pub fn item(&self) -> &Retained<AVPlayerItem> {
@@ -1030,7 +1049,6 @@ impl Player {
         self.buffer.get()
     }
 
-    #[cfg(feature = "test-hooks")]
     /// Seconds buffered ahead of the position.
     pub fn buffered_ahead(&self) -> f64 {
         use objc2_av_foundation::NSValueAVFoundationExtensions;
@@ -1239,7 +1257,7 @@ impl Drop for Player {
             self.player.pause();
             self.player.replaceCurrentItemWithPlayerItem(None);
             self.layer.setPlayer(None);
-            self.layer.removeFromSuperlayer();
+            crate::zoom::detach(&self.layer);
         }
     }
 }

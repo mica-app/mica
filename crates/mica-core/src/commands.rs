@@ -450,6 +450,27 @@ pub const COMMANDS: &[Command] = &[
         playing
     ),
     c!(
+        "playback.zoom_fill",
+        "Zoom to fill",
+        ["Playback", "Zoom to fill"],
+        [],
+        playing
+    ),
+    c!(
+        "playback.copy_text",
+        "Copy text from frame",
+        ["Playback", "Copy text from frame"],
+        [],
+        playing
+    ),
+    c!(
+        "playback.stats",
+        "Stats overlay",
+        ["Playback", "Stats overlay"],
+        ["cmd+shift+s"],
+        playing
+    ),
+    c!(
         "playback.audio_only",
         "Audio only",
         ["Playback", "Audio only"],

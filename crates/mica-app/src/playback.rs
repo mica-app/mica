@@ -146,6 +146,46 @@ define_class!(
             }
         }
 
+        /// A trackpad pinch on the picture zooms it (zoom.rs).
+        #[unsafe(method(magnifyWithEvent:))]
+        fn magnify(&self, e: &NSEvent) {
+            guard(|| {
+                let at = self.convertPoint_fromView(e.locationInWindow(), None);
+                if MINI.get() || !has_player() || at.y > pic_rect(self).size.height {
+                    // SAFETY: calling the superclass implementation.
+                    let _: () = unsafe { msg_send![super(self), magnifyWithEvent: e] };
+                    return;
+                }
+                let pic = pic_rect(self);
+                let from_middle = NSPoint::new(
+                    at.x - pic.size.width / 2.0,
+                    at.y - pic.size.height / 2.0,
+                );
+                let ended = e.phase().contains(NSEventPhase::Ended)
+                    || e.phase().contains(NSEventPhase::Cancelled);
+                crate::zoom::pinch(e.magnification(), from_middle, ended);
+                relayout();
+            })
+        }
+
+        /// Two fingers on a zoomed picture move it; otherwise the page scrolls.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, e: &NSEvent) {
+            guard(|| {
+                let at = self.convertPoint_fromView(e.locationInWindow(), None);
+                let over = !MINI.get() && has_player() && at.y <= pic_rect(self).size.height;
+                if over
+                    && e.hasPreciseScrollingDeltas()
+                    && crate::zoom::pan(e.scrollingDeltaX(), e.scrollingDeltaY())
+                {
+                    relayout();
+                    return;
+                }
+                // SAFETY: calling the superclass implementation.
+                let _: () = unsafe { msg_send![super(self), scrollWheel: e] };
+            })
+        }
+
         /// A click on the picture plays or pauses; the second click of a double click undoes
         /// that and changes full screen, as on YouTube.
         #[unsafe(method(mouseDown:))]
@@ -160,6 +200,10 @@ define_class!(
                 }
                 match e.clickCount() {
                     1 => act(Act::PlayPause),
+                    2 if e.modifierFlags().contains(NSEventModifierFlags::Option) => {
+                        toggle();
+                        act(Act::ZoomFill);
+                    }
                     2 => {
                         toggle();
                         toggle_full_screen();
@@ -311,6 +355,8 @@ struct Controls {
     quality: Retained<NSPopUpButton>,
     captions: Retained<NSPopUpButton>,
     pip: Retained<NSButton>,
+    /// AirPlay; the system's own picker, hidden (so asleep) while the controls are away.
+    air: Retained<objc2_av_kit::AVRoutePickerView>,
     full: Retained<NSButton>,
     wide: Retained<NSButton>,
     speed: Retained<NSButton>,
@@ -756,7 +802,7 @@ fn launch(mtm: MainThreadMarker, at: Option<f64>) -> Result<(), YtError> {
     if let Some(root) = host.layer() {
         // SAFETY: nil clears the thumbnail.
         unsafe { root.setContents(None) };
-        root.addSublayer(p.layer());
+        crate::zoom::attach(&root, p.layer());
     }
     // Nothing of the player shows before it has a picture: the page's poster stays.
     p.layer().setOpacity(0.0);
@@ -862,6 +908,10 @@ fn build_controls(mtm: MainThreadMarker) {
         "Picture in picture",
         sel!(togglePip:),
     );
+    let air = crate::airplay::picker(
+        mtm,
+        with(|s| s.player.as_ref().map(|p| p.av().clone())).flatten(),
+    );
     let captions = NSPopUpButton::initWithFrame_pullsDown(
         NSPopUpButton::alloc(mtm),
         rect(0.0, 0.0, 100.0, 26.0),
@@ -890,6 +940,7 @@ fn build_controls(mtm: MainThreadMarker) {
         &quality,
         &captions,
         &pip,
+        &air,
         &full,
         &wide,
         &speed,
@@ -951,6 +1002,7 @@ fn build_controls(mtm: MainThreadMarker) {
             quality,
             captions,
             pip,
+            air,
             full,
             wide,
             speed,
@@ -1166,6 +1218,11 @@ fn on_key(ev: &NSEvent) -> bool {
     let Some(a) = crate::keys::act(&name, shift, &rebound) else {
         return false;
     };
+    if a == Act::Leave && crate::zoom::active() {
+        crate::zoom::reset();
+        relayout();
+        return true;
+    }
     if a == Act::Leave && !is_full_screen() && !crate::keyhud::help_open() {
         return false;
     }
@@ -1363,6 +1420,44 @@ fn run_act(mtm: MainThreadMarker, a: Act) {
         }
         Act::Cinema => {
             crate::cinema::toggle();
+            None
+        }
+        Act::ZoomFill => {
+            if !has_player() {
+                return;
+            }
+            if !crate::zoom::toggle_fill() {
+                relayout();
+                say(mtm, "Whole picture");
+                return;
+            }
+            relayout();
+            // The bars drawn into the picture itself are found on the frame on screen.
+            crate::frametext::when_ready(Some(crate::cinema::LOOK_SIZE), move |frame| {
+                if let Some(c) = frame.and_then(|f| crate::cinema::crop_of_frame(&f)) {
+                    crate::zoom::set_bars(c.rows, c.cols);
+                }
+                relayout();
+                say(
+                    mtm,
+                    if crate::zoom::active_zoom() {
+                        "Zoomed to fill"
+                    } else {
+                        "Already fills the screen"
+                    },
+                );
+            });
+            None
+        }
+        Act::Stats => {
+            if !has_player() {
+                return;
+            }
+            crate::stats_overlay::toggle();
+            None
+        }
+        Act::CopyText => {
+            crate::frametext::copy_from_frame();
             None
         }
         Act::Fill => {
@@ -1685,6 +1780,66 @@ pub(crate) fn with_player<R>(f: impl FnOnce(&Player) -> R) -> Option<R> {
                 .and_then(|p| f.take().map(|f| f(p)))
         })
         .or_else(|| system::with_held(|h| f.take().map(|f| f(&h.player))).flatten())
+}
+
+/// Test hooks for stats, zoom and copy text; the state goes to stderr.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn test_feature(step: &str) {
+    use crate::keys::Act;
+    let pic = with(|s| pic_rect(&s.host)).unwrap_or_default();
+    let at = NSPoint::new(0.0, 0.0);
+    match step {
+        "stats" => act(Act::Stats),
+        "zoomfill" => act(Act::ZoomFill),
+        "copytext" => act(Act::CopyText),
+        "zoomreset" => {
+            crate::zoom::reset();
+            relayout();
+        }
+        s if s.starts_with("pinch:") => {
+            let f = s[6..].parse::<f64>().unwrap_or(1.0);
+            crate::zoom::pinch(f - 1.0, at, true);
+            relayout();
+        }
+        s if s.starts_with("pan:") => {
+            let (dx, dy) = s[4..].split_once(';').unwrap_or(("0", "0"));
+            crate::zoom::pan(dx.parse().unwrap_or(0.0), dy.parse().unwrap_or(0.0));
+            relayout();
+        }
+        _ => {}
+    }
+    eprintln!(
+        "feature {step}: {} area={:.0}x{:.0} stats={}",
+        crate::zoom::describe(),
+        pic.size.width,
+        pic.size.height,
+        crate::stats_overlay::shown()
+    );
+}
+
+/// The video area, for panels that sit over the picture.
+pub(crate) fn picture_host() -> Option<Retained<NSView>> {
+    with(|s| {
+        s.player
+            .is_some()
+            .then(|| Retained::into_super(s.host.clone()))
+    })
+    .flatten()
+}
+
+/// Which way this video reached the player, for the stats overlay.
+pub(crate) fn route_name() -> String {
+    with(|s| {
+        if s.local_path.is_some() {
+            "Offline download"
+        } else if s.local_playlists.is_some() {
+            "Route 2, HLS built from DASH"
+        } else {
+            "Route 1, YouTube HLS"
+        }
+    })
+    .unwrap_or("-")
+    .to_owned()
 }
 
 pub(crate) fn sync_now_playing() {
@@ -2870,7 +3025,7 @@ impl Controls {
         objc2_quartz_core::CATransaction::commit();
     }
 
-    fn views(&self) -> [&NSView; 16] {
+    fn views(&self) -> [&NSView; 17] {
         [
             &self.rail,
             &self.gap_view,
@@ -2883,6 +3038,7 @@ impl Controls {
             &self.quality,
             &self.captions,
             &self.pip,
+            &self.air,
             &self.full,
             &self.wide,
             &self.speed,
@@ -2918,6 +3074,7 @@ fn auto_hide() {
             for v in c.views() {
                 crate::keyhud::set_opacity_in(v, if want { 1.0 } else { 0.0 }, secs);
             }
+            c.air.setHidden(!want);
             crate::keyhud::fade_layer(&c.shade, if want { 1.0 } else { 0.0 }, secs);
             crate::cinema::controls_shown(&s.host, want, secs);
             crate::captions::lift(want);
@@ -2995,8 +3152,9 @@ pub(crate) fn relayout() {
             // A frame is only well defined while the layer is not scaled.
             p.layer()
                 .setTransform(objc2_quartz_core::CATransform3D::new_scale(1.0, 1.0, 1.0));
-            p.layer().setFrame(pic);
+            crate::zoom::place(p.layer(), pic, if full { 0.0 } else { CARD_RADIUS });
             filled = crate::cinema::fit(p.layer(), pic, p.shape(), full);
+            filled |= crate::zoom::apply(p.layer(), pic, p.video_rect());
             p.layer()
                 .setCornerRadius(if full { 0.0 } else { CARD_RADIUS });
             p.layer().setMasksToBounds(true);
@@ -3052,6 +3210,9 @@ pub(crate) fn relayout() {
             // The time must end before the speed button begins: the volume slider goes
             // first, then everything but the basics.
             let left = if full { 40.0 } else { 80.0 };
+            // The AirPlay button sits next to Picture in picture; the rest moves over for it.
+            let air_x = w - 84.0 - left - 40.0;
+            let left = left + 40.0;
             let speed_x = w - 348.0 - left;
             let slim = time_x + 130.0 + time_w + 8.0 > speed_x;
             let compact = w < 600.0 || time_x + 40.0 + time_w + 8.0 > speed_x;
@@ -3072,6 +3233,7 @@ pub(crate) fn relayout() {
                 v.setHidden(compact || mini);
             }
             c.wide.setHidden(compact || mini || full);
+            c.air.setHidden(compact || mini || (full && !s.shown));
             objc2_quartz_core::CATransaction::begin();
             objc2_quartz_core::CATransaction::setDisableActions(true);
             c.shade.setHidden(!full);
@@ -3123,8 +3285,10 @@ pub(crate) fn relayout() {
                 .setHidden(mini || compact || s.live || speed_x - x - tw < 90.0);
             c.full.setFrame(rect(w - 44.0, row, 36.0, 36.0));
             c.wide.setFrame(rect(w - 84.0, row, 36.0, 36.0));
-            crate::cinema::layout(w, row, left, compact || mini);
-            c.pip.setFrame(rect(w - 84.0 - left, row, 36.0, 36.0));
+            crate::cinema::layout(w, row, left - 40.0, compact || mini);
+            c.pip
+                .setFrame(rect(w - 84.0 - (left - 40.0), row, 36.0, 36.0));
+            c.air.setFrame(rect(air_x, row, 36.0, 36.0));
             c.quality
                 .setFrame(rect(w - 184.0 - left, row + 5.0, 92.0, 26.0));
             c.captions
@@ -3145,6 +3309,8 @@ pub(crate) fn stop() {
     // Audio-only is for the video it was chosen on, not every video after it.
     AUDIO_ONLY.set(false);
     crate::picture::stop();
+    crate::zoom::reset();
+    crate::stats_overlay::hide();
     crate::cinema::forget_fill();
     crate::keyhud::clear();
     crate::captions::clear();
@@ -3610,6 +3776,10 @@ fn real_step(mtm: MainThreadMarker, step: &str) {
     if step == "slow" {
         with(|s| s.player.as_ref().map(Player::test_stalls));
         eprintln!("real {step}");
+        return;
+    }
+    if step == "zoomlog" {
+        eprintln!("real {}", crate::zoom::describe());
         return;
     }
     if step == "hide" || step == "show" {
