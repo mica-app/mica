@@ -96,14 +96,10 @@ fn run_text(p: &Value) -> String {
             let unicode = e["emojiId"]
                 .as_str()
                 .filter(|id| !e["isCustomEmoji"].as_bool().unwrap_or(false) && !id.is_ascii());
-            let name = e["shortcuts"][0].as_str().map(str::to_owned).or_else(|| {
-                let l = e["image"]["accessibility"]["accessibilityData"]["label"].as_str()?;
-                Some(format!(":{}:", l.replace(' ', "-")))
-            });
-            match (unicode, name) {
-                (Some(u), _) => out.push_str(u),
-                (None, Some(n)) => out.push_str(&n),
-                (None, None) => {}
+            // Channel and YouTube custom emoji are pictures; their ":names:" read as noise, so
+            // only real Unicode emoji are kept.
+            if let Some(u) = unicode {
+                out.push_str(u);
             }
         }
     }
@@ -258,7 +254,7 @@ mod tests {
         let p = parse_chat(&fixture("chat_live.json"));
         let by = |id: &str| p.messages.iter().find(|m| m.id == id).unwrap();
         assert_eq!(by("t1").author, "@first");
-        assert_eq!(by("t1").text, "hello :face-green-smiling: there 😀");
+        assert_eq!(by("t1").text, "hello there 😀");
         let paid = by("p1");
         assert_eq!(paid.kind, ChatKind::Paid);
         assert_eq!(paid.amount.as_deref(), Some("$5.00"));
