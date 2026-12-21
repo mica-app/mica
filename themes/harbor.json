@@ -1,0 +1,24 @@
+{
+  "id": "harbor",
+  "name": "Harbor",
+  "author": "Mica",
+  "version": 1,
+  "accent": "teal",
+  "background": "grain",
+  "light": {
+    "bg": "#F4F7F8",
+    "ink": "#16252B",
+    "mute": "#505C60",
+    "line": "#D3D8D9",
+    "soft": "#E7EAEC",
+    "hov": "#DCE0E1"
+  },
+  "dark": {
+    "bg": "#101A1E",
+    "ink": "#E3EEF1",
+    "mute": "#ACB7BA",
+    "line": "#303A3E",
+    "soft": "#1D272B",
+    "hov": "#273135"
+  }
+}

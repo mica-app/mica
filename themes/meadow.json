@@ -1,0 +1,24 @@
+{
+  "id": "meadow",
+  "name": "Meadow",
+  "author": "Mica",
+  "version": 1,
+  "accent": "yellow",
+  "background": "lines",
+  "light": {
+    "bg": "#F6F5E8",
+    "ink": "#26271A",
+    "mute": "#5C5D50",
+    "line": "#D7D6C9",
+    "soft": "#EAE9DC",
+    "hov": "#DFDED1"
+  },
+  "dark": {
+    "bg": "#1A1B12",
+    "ink": "#EBEBD8",
+    "mute": "#B5B5A5",
+    "line": "#393A30",
+    "soft": "#27271E",
+    "hov": "#313228"
+  }
+}

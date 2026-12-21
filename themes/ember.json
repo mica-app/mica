@@ -1,0 +1,24 @@
+{
+  "id": "ember",
+  "name": "Ember",
+  "author": "Mica",
+  "version": 1,
+  "accent": "amber",
+  "background": "blend",
+  "light": {
+    "bg": "#FAF1E6",
+    "ink": "#2E1F14",
+    "mute": "#63564B",
+    "line": "#DBD2C6",
+    "soft": "#EEE4D9",
+    "hov": "#E4DACF"
+  },
+  "dark": {
+    "bg": "#201712",
+    "ink": "#EFE9E2",
+    "mute": "#B9B2AC",
+    "line": "#3F3631",
+    "soft": "#2C241E",
+    "hov": "#372E29"
+  }
+}

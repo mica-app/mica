@@ -1,0 +1,23 @@
+{
+  "id": "graphite",
+  "name": "Graphite",
+  "author": "Mica",
+  "version": 1,
+  "accent": "blue",
+  "light": {
+    "bg": "#F3F3F4",
+    "ink": "#1C1D1F",
+    "mute": "#545556",
+    "line": "#D3D3D4",
+    "soft": "#E6E6E7",
+    "hov": "#DBDBDD"
+  },
+  "dark": {
+    "bg": "#17181A",
+    "ink": "#E6E7E8",
+    "mute": "#B0B1B2",
+    "line": "#363739",
+    "soft": "#232426",
+    "hov": "#2E2F31"
+  }
+}

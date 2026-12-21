@@ -1,0 +1,24 @@
+{
+  "id": "parchment",
+  "name": "Parchment",
+  "author": "Mica",
+  "version": 1,
+  "accent": "highlighter",
+  "background": "linen",
+  "light": {
+    "bg": "#F5F3EA",
+    "ink": "#22231C",
+    "mute": "#595952",
+    "line": "#D5D4CB",
+    "soft": "#E8E7DE",
+    "hov": "#DEDCD3"
+  },
+  "dark": {
+    "bg": "#1B1C17",
+    "ink": "#ECEBDD",
+    "mute": "#B6B5AA",
+    "line": "#3A3B35",
+    "soft": "#282823",
+    "hov": "#32332D"
+  }
+}

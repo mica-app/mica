@@ -19,6 +19,7 @@ pub mod sidebar;
 pub mod spec;
 pub mod surface;
 pub mod themes;
+pub mod themestore;
 pub mod words;
 
 pub use http::{Body, Http, HttpError};

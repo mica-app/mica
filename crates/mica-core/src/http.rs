@@ -58,6 +58,8 @@ pub enum Body {
     Image,
     /// Add-on JSON (SponsorBlock, RYD, DeArrow).
     Addon,
+    /// The theme store's index and theme files (a theme file is capped at 64 KB itself).
+    Themes,
 }
 
 impl Body {
@@ -70,6 +72,7 @@ impl Body {
             Body::Rules => 256 * 1024,
             Body::Image => 2 * MB,
             Body::Addon => 256 * 1024,
+            Body::Themes => 128 * 1024,
         }
     }
 }
@@ -95,6 +98,10 @@ const HOSTS: &[&str] = &[
     // Channel avatars in WEB responses come from here as well.
     "yt3.googleusercontent.com",
 ];
+
+/// The theme store's one place: this host, this path prefix, nothing else on it.
+const THEME_HOST: &str = "raw.githubusercontent.com";
+pub const THEME_PREFIX: &str = "/mica-app/mica/main/themes/";
 
 #[derive(Debug, Default)]
 pub struct Policy {
@@ -155,7 +162,14 @@ impl Policy {
             return u.host_str() == Some("127.0.0.1")
                 && u.port().is_some_and(|p| self.loopback_ports.contains(&p));
         }
-        u.scheme() == "https" && u.port().is_none() && u.host_str().is_some_and(|h| self.host_ok(h))
+        u.scheme() == "https"
+            && u.port().is_none()
+            && u.host_str().is_some_and(|h| {
+                self.host_ok(h)
+                    || (h == THEME_HOST
+                        && u.path().starts_with(THEME_PREFIX)
+                        && !u.path().contains('%'))
+            })
     }
 }
 
@@ -281,13 +295,46 @@ impl Http {
         self.send(req, body).await
     }
 
+    /// A GET that sends `If-None-Match` when `etag` is known: `Fetched::NotModified` on 304,
+    /// else the body and its new ETag.
+    pub async fn get_if_changed(
+        &self,
+        url: &str,
+        body: Body,
+        etag: Option<&str>,
+    ) -> Result<Fetched, HttpError> {
+        let u = self.check(url)?;
+        let mut req = self.client.get(u);
+        if let Some(e) = etag {
+            req = req.header("If-None-Match", e);
+        }
+        self.send_full(req, body).await
+    }
+
     async fn send(&self, req: reqwest::RequestBuilder, body: Body) -> Result<Vec<u8>, HttpError> {
+        match self.send_full(req, body).await? {
+            Fetched::Body { bytes, .. } => Ok(bytes),
+            Fetched::NotModified => Err(HttpError::Status(304)),
+        }
+    }
+
+    async fn send_full(
+        &self,
+        req: reqwest::RequestBuilder,
+        body: Body,
+    ) -> Result<Fetched, HttpError> {
         let mut resp = req.send().await.map_err(HttpError::from_reqwest)?;
         match resp.status().as_u16() {
             200..=299 => {}
+            304 => return Ok(Fetched::NotModified),
             429 => return Err(HttpError::RateLimited),
             s => return Err(HttpError::Status(s)),
         }
+        let etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let cap = body.cap();
         if resp.content_length().is_some_and(|n| n > cap as u64) {
             return Err(HttpError::TooLarge);
@@ -299,8 +346,18 @@ impl Http {
             }
             out.extend_from_slice(&c);
         }
-        Ok(out)
+        Ok(Fetched::Body { bytes: out, etag })
     }
+}
+
+/// The answer to a conditional GET.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fetched {
+    NotModified,
+    Body {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+    },
 }
 
 #[cfg(test)]
@@ -323,6 +380,25 @@ mod tests {
         assert!(!p.allows(&url("https://www.youtube.com:444/")));
         assert!(!p.allows(&url("https://user@www.youtube.com/")));
         assert!(!p.allows(&url("https://www.youtube.com.evil.example/")));
+    }
+
+    #[test]
+    fn theme_store_policy_is_one_host_and_one_path_prefix() {
+        let p = Policy::default();
+        let base = "https://raw.githubusercontent.com/mica-app/mica/main/themes/";
+        assert!(p.allows(&url(&format!("{base}index.json"))));
+        assert!(p.allows(&url(&format!("{base}harbor.json"))));
+        for bad in [
+            "https://raw.githubusercontent.com/mica-app/mica/main/README.md",
+            "https://raw.githubusercontent.com/other/mica/main/themes/x.json",
+            "https://raw.githubusercontent.com/mica-app/mica/main/themes/../src/x",
+            "https://raw.githubusercontent.com/mica-app/mica/main/themes/%2e%2e/x",
+            "https://raw.githubusercontent.com/mica-app/mica/mainx/themes/x.json",
+            "http://raw.githubusercontent.com/mica-app/mica/main/themes/x.json",
+            "https://gist.githubusercontent.com/mica-app/mica/main/themes/x.json",
+        ] {
+            assert!(!p.allows(&url(bad)), "{bad}");
+        }
     }
 
     #[test]

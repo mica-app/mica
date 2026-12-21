@@ -31,6 +31,9 @@ jobs:
       - name: Test core crates
         run: cargo test -p mica-core -p mica-yt -p mica-store
 
+      - name: Validate every theme in themes/
+        run: cargo test -p mica-core themestore
+
   macos-workspace:
     name: macOS workspace checks
     runs-on: macos-15
